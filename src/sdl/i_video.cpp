@@ -73,6 +73,8 @@
 #include "ogl_sdl.h"
 #endif
 
+#include "../m_avrecorder.h"
+
 #ifdef HAVE_DISCORDRPC
 #include "../discord.h"
 #endif
@@ -1349,6 +1351,8 @@ void I_FinishUpdate(void)
 		if (cv_mindelay.value && consoleplayer == serverplayer && Playing())
 			SCR_DisplayLocalPing();
 	}
+
+	M_AVRecorder_DrawFrameRate();
 
 	if (marathonmode)
 		SCR_DisplayMarathonInfo();

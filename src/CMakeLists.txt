@@ -33,6 +33,7 @@ add_executable(BLANKART MACOSX_BUNDLE WIN32
 	m_aatree.c
 	m_anigif.c
 	m_argv.c
+	m_avrecorder.cpp
 	m_bbox.c
 	m_cheat.c
 	m_cond.c
@@ -277,6 +278,7 @@ add_subdirectory(objects)
 add_subdirectory(core)
 add_subdirectory(acs)
 add_subdirectory(monocypher)
+add_subdirectory(media)
 
 # OS macros
 if (UNIX)

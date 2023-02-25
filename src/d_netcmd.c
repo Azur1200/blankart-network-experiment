@@ -72,6 +72,8 @@
 #include "k_items.h"
 #include "k_itemlist.hpp"
 #include "k_vote.h"
+#include "m_avrecorder.h"
+
 
 #define CV_RESTRICT CV_NETVAR
 
@@ -1304,6 +1306,7 @@ void D_RegisterClientCommands(void)
 	CV_RegisterVar(&cv_moviemode);
 	CV_RegisterVar(&cv_movie_option);
 	CV_RegisterVar(&cv_movie_folder);
+	M_AVRecorder_AddCommands();
 	// PNG variables
 	CV_RegisterVar(&cv_zlib_level);
 	CV_RegisterVar(&cv_zlib_memory);

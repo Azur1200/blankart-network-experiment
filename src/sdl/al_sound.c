@@ -2378,4 +2378,12 @@ void I_InitEFXArray(efx_t *efx)
 #undef RESET_EFFECT_FVEC3
 #undef VAL
 
+void I_UpdateAudioRecorder(void)
+{
+	// must be locked since av_recorder is used by audio_callback
+	//SdlAudioLockHandle _;
+
+	//av_recorder = g_av_recorder;
+}
+
 #endif // defined(HAVE_OPENAL)
