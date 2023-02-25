@@ -330,6 +330,10 @@ target_link_libraries(BLANKART PRIVATE Opus::opus)
 target_link_libraries(BLANKART PRIVATE Ogg::ogg)
 endif()
 
+target_link_libraries(BLANKART PRIVATE webm::libwebm webm::libvpx)
+target_link_libraries(BLANKART PRIVATE libyuv::libyuv)
+target_link_libraries(BLANKART PRIVATE Vorbis::vorbis Vorbis::vorbisenc)
+
 if(SRB2_CONFIG_UPNP)
 	target_compile_definitions(BLANKART PRIVATE -DHAVE_MINIUPNPC)
 	target_link_libraries(BLANKART PRIVATE miniupnpc)

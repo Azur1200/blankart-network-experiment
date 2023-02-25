@@ -17,8 +17,14 @@ if(NOT "${SRB2_CONFIG_SYSTEM_LIBRARIES}")
 	include("cpm-openmpt.cmake")
 	include("cpm-libgme.cmake")
 	include("cpm-openal-soft.cmake")
+	include("cpm-libvpx.cmake")
+	include("cpm-ogg.cmake") # libvorbis depends
+	include("cpm-libvorbis.cmake")
 	include("cpm-libsndfile.cmake")
 endif()
+
+include("cpm-libwebm.cmake")
+include("cpm-libyuv.cmake")
 
 if(SRB2_CONFIG_ENABLE_DISCORDRPC)
 	add_subdirectory(discord-rpc)
@@ -28,6 +34,7 @@ add_subdirectory(tracy)
 add_subdirectory(tcbrindle_span)
 add_subdirectory(fmt)
 add_subdirectory(xxhash)
+
 
 if(SRB2_CONFIG_UPNP)
 	set(UPNPC_BUILD_STATIC ${NOT_SRB2_CONFIG_SHARED_INTERNAL_LIBRARIES})
