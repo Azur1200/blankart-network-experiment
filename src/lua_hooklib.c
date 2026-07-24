@@ -29,6 +29,8 @@
 
 #include "v_video.h" // V_ClearClipRect
 
+#include <tracy/tracy/TracyC.h>
+
 /* =========================================================================
                                   ABSTRACTION
    ========================================================================= */
@@ -530,8 +532,46 @@ static int call_string_hooks(Hook_State *hook)
 
 static int call_mobj_type_hooks(Hook_State *hook, mobjtype_t mobj_type)
 {
+	static UINT8 seen = 0; // so we dont have to check all this shit constantly
+	int numCalls = call_mapped(hook, &mobjHookIds[mobj_type][hook->hook_type]);
+
+	if (!seen && numCalls > 0 && mobj_type == MT_NULL && (
+		   hook->hook_type == MOBJ_HOOK(MobjThinker    )
+		|| hook->hook_type == MOBJ_HOOK(MobjCollide    )
+		|| hook->hook_type == MOBJ_HOOK(MobjMoveCollide)
+		|| hook->hook_type == MOBJ_HOOK(MobjFuse       )
+		|| hook->hook_type == MOBJ_HOOK(MobjThinker    )
+		|| hook->hook_type == MOBJ_HOOK(BossThinker    )
+	))
+	{
+		seen = 1;
+		CONS_Alert(
+			CONS_WARNING, "%s\n", va(
+			"%s hooks not attached to a specific mobj type may cause performance issues!",
+			mobjHookNames[hook->hook_type])
+		);
+
+		// print which script triggered it, ty indev <3
+		for (int k = 0; k < mobjHookIds[mobj_type][hook->hook_type].numHooks; ++k)
+		{
+			lua_getref(gL, hookRefs[mobjHookIds[mobj_type][hook->hook_type].ids[k]]);
+
+			lua_Debug ar;
+			lua_getinfo(gL, ">S", &ar);
+
+			CONS_Printf("%s:%d\n", ar.short_src, ar.linedefined);
+		}
+	}
+
+	return numCalls;
+}
+
+/*
+FUNCINLINE static ATTRINLINE int call_mobj_type_hooks(Hook_State *hook, mobjtype_t mobj_type)
+{
 	return call_mapped(hook, &mobjHookIds[mobj_type][hook->hook_type]);
 }
+*/
 
 static int call_hooks
 (
@@ -553,7 +593,7 @@ static int call_hooks
 		calls += call_mobj_type_hooks(hook, MT_NULL);
 		calls += call_mobj_type_hooks(hook, hook->mobj_type);
 
-		ps_lua_mobjhooks += calls;
+		ps_lua_mobjhooks.value.i += calls;
 	}
 	else
 		calls += call_mapped(hook, &hookIds[hook->hook_type]);
@@ -718,7 +758,12 @@ void LUA_HookHUD(huddrawlist_h list, int hook_type)
 		init_hook_call(&hook, 0, res_none);
 		call_mapped_hud(&hook, map);
 
+		lua_settop(gL, 0);
+
 		hud_running = false;
+
+		lua_pushnil(gL);
+		lua_setfield(gL, LUA_REGISTRYINDEX, "HUD_DRAW_LIST");
 	}
 }
 
@@ -726,9 +771,54 @@ void LUA_HookHUD(huddrawlist_h list, int hook_type)
                                SPECIALIZED HOOKS
    ========================================================================= */
 
-void LUA_HookThinkFrame(void)
+void LUA_HookPlayerThink(player_t *player)
 {
-	const int type = HOOK(ThinkFrame);
+	TracyCZone(__zone, true);
+	const int type = HOOK(PlayerThink);
+	Hook_State hook = {};
+
+	const hook_t * map = &hookIds[type];
+	int k;
+
+	if (prepare_hook(&hook, false, type))
+	{
+		LUA_PushUserdata(gL, player, META_PLAYER);
+		// call_hooks(&hook, 1, res_true);
+
+		init_hook_call(&hook, 0, res_none);
+		for (k = 0; k < map->numHooks; ++k)
+		{
+			get_hook(&hook, map->ids, k);
+
+			if (cv_perfstats.value == PS_THINKFRAME)
+			{
+				lua_pushvalue(gL, -1);/* need the function again */
+			}
+
+			{
+				TracyCZoneN(__zone, "LUA_HookPlayerThink (call_single_hook)", true);
+				call_single_hook(&hook);
+
+				if (cv_perfstats.value == PS_THINKFRAME)
+				{
+					lua_Debug ar;
+					lua_getinfo(gL, ">S", &ar);
+					TracyCMessage(ar.short_src, strlen(ar.short_src));
+				}
+
+				TracyCZoneEnd(__zone);
+			}
+		}
+
+		lua_settop(gL, 0);
+	}
+	
+	TracyCZoneEnd(__zone);
+}
+
+static void thinkframe_hook_base(const int type, INT32 ps_type, const char *debugstring, void (*perfstatfunc)(int, precise_t, char *))
+{
+	TracyCZone(__zone, true);
 
 	// variables used by perf stats
 	int hook_index = 0;
@@ -747,26 +837,49 @@ void LUA_HookThinkFrame(void)
 		{
 			get_hook(&hook, map->ids, k);
 
-			if (cv_perfstats.value == PS_THINKFRAME)
+			if (cv_perfstats.value == ps_type)
 			{
 				lua_pushvalue(gL, -1);/* need the function again */
 				time_taken = I_GetPreciseTime();
 			}
 
-			call_single_hook(&hook);
-
-			if (cv_perfstats.value == PS_THINKFRAME)
 			{
-				lua_Debug ar;
-				time_taken = I_GetPreciseTime() - time_taken;
-				lua_getinfo(gL, ">S", &ar);
-				PS_SetThinkFrameHookInfo(hook_index, time_taken, ar.short_src);
-				hook_index++;
+				TracyCZoneN(__zone, debugstring, true);
+				call_single_hook(&hook);
+
+				if (cv_perfstats.value == ps_type)
+				{
+					lua_Debug ar;
+					time_taken = I_GetPreciseTime() - time_taken;
+					lua_getinfo(gL, ">S", &ar);
+					perfstatfunc(hook_index, time_taken, ar.short_src);
+					TracyCMessage(ar.short_src, strlen(ar.short_src));
+					hook_index++;
+				}
+
+				TracyCZoneEnd(__zone);
 			}
 		}
 
 		lua_settop(gL, 0);
 	}
+
+	TracyCZoneEnd(__zone);
+}
+
+void LUA_HookPreThinkFrame(void)
+{
+	thinkframe_hook_base(HOOK(PreThinkFrame), PS_PRETHINKFRAME, "LUA_HookPreThinkFrame (call_single_hook)", PS_SetPreThinkFrameHookInfo);
+}
+
+void LUA_HookThinkFrame(void)
+{
+	thinkframe_hook_base(HOOK(ThinkFrame), PS_THINKFRAME, "LUA_HookThinkFrame (call_single_hook)", PS_SetThinkFrameHookInfo);
+}
+
+void LUA_HookPostThinkFrame(void)
+{
+	thinkframe_hook_base(HOOK(PostThinkFrame), PS_POSTTHINKFRAME, "LUA_HookPostThinkFrame (call_single_hook)", PS_SetPostThinkFrameHookInfo);
 }
 
 int LUA_HookMobjLineCollide(mobj_t *mobj, line_t *line)
@@ -919,7 +1032,7 @@ void LUA_HookLinedefExecute(line_t *line, mobj_t *mo, sector_t *sector)
 		LUA_PushUserdata(gL, sector, META_SECTOR);
 #if 0
 		// but this isn't a mobj hook...?
-		ps_lua_mobjhooks += call_hooks(&hook, 0, res_none);
+		ps_lua_mobjhooks.value.i += call_hooks(&hook, 0, res_none);
 #else
 		call_hooks(&hook, 0, res_none);
 #endif
@@ -944,7 +1057,7 @@ void LUA_HookSpecialExecute(activator_t *activator, INT32 *args, char **stringar
 		LUA_PushUserdata(gL, stringargs, META_LINESTRINGARGS);
 #if 0
 		// but this isn't a mobj hook...?
-		ps_lua_mobjhooks += call_hooks(&hook, 0, res_none);
+		ps_lua_mobjhooks.value.i += call_hooks(&hook, 0, res_none);
 #else
 		call_hooks(&hook, 0, res_none);
 #endif
@@ -971,6 +1084,10 @@ int LUA_HookPlayerMsg(int source, int target, int flags, char *msg)
 			LUA_PushUserdata(gL, &players[target-1], META_PLAYER); // target
 		}
 		lua_pushstring(gL, msg); // msg
+
+		// stand-in for spam protect that doesn't exist here
+		// todo / need help: compatmode?
+		lua_pushboolean(gL, false);
 
 		call_hooks(&hook, 1, res_true);
 	}
@@ -1041,6 +1158,18 @@ int LUA_HookFollowMobj(player_t *player, mobj_t *mobj)
 	{
 		LUA_PushUserdata(gL, player, META_PLAYER);
 		LUA_PushUserdata(gL, mobj, META_MOBJ);
+		call_hooks(&hook, 1, res_true);
+	}
+	return hook.status;
+}
+
+int LUA_HookCameraThinker(player_t *player, camera_t *thiscam)
+{
+	Hook_State hook;
+	if (prepare_hook(&hook, false, HOOK(CameraThinker)))
+	{
+		LUA_PushUserdata(gL, player, META_PLAYER);
+		LUA_PushUserdata(gL, thiscam, META_CAMERA);
 		call_hooks(&hook, 1, res_true);
 	}
 	return hook.status;
@@ -1291,6 +1420,74 @@ boolean LUA_HookPlayerItem(player_t *player, UINT8 itemType, boolean wasHoldingI
 
 	*force = state.force;
 	return state.override;
+}
+
+boolean LUA_HookPlayerItemThink(player_t *player, UINT8 itemType)
+{
+	Hook_State hook = {};
+	if (prepare_hook(&hook, false, HOOK(PlayerItemThink)))
+	{
+		LUA_PushUserdata(gL, player, META_PLAYER);
+		lua_pushinteger(gL, itemType);
+
+		call_hooks(&hook, 1, res_true);
+	}
+	
+	return hook.status;
+}
+
+boolean LUA_HookPlayerItemUse(player_t *player, UINT8 itemType, boolean attackJustDown, boolean onground, boolean force, boolean noHyudoro)
+{
+	Hook_State hook = {};
+	if (prepare_hook(&hook, false, HOOK(PlayerItemUse)))
+	{
+		LUA_PushUserdata(gL, player, META_PLAYER);
+		lua_pushinteger(gL, itemType);
+		lua_pushboolean(gL, attackJustDown);
+		lua_pushboolean(gL, onground);
+		lua_pushboolean(gL, force);
+		lua_pushboolean(gL, noHyudoro);
+
+		call_hooks(&hook, 1, res_true);
+	}
+	
+	return hook.status;
+}
+
+boolean LUA_HookPlayerItemHoldUse(player_t *player, UINT8 itemType, boolean attackJustDown, boolean onground, boolean force, boolean noHyudoro)
+{
+	Hook_State hook = {};
+	if (prepare_hook(&hook, false, HOOK(PlayerItemHoldUse)))
+	{
+		LUA_PushUserdata(gL, player, META_PLAYER);
+		lua_pushinteger(gL, itemType);
+		lua_pushboolean(gL, attackJustDown);
+		lua_pushboolean(gL, onground);
+		lua_pushboolean(gL, force);
+		lua_pushboolean(gL, noHyudoro);
+
+		call_hooks(&hook, 1, res_true);
+	}
+	
+	return hook.status;
+}
+
+boolean LUA_HookPlayerItemReleaseUse(player_t *player, UINT8 itemType, boolean attackJustDown, boolean onground, boolean force, boolean noHyudoro)
+{
+	Hook_State hook = {};
+	if (prepare_hook(&hook, false, HOOK(PlayerItemReleaseUse)))
+	{
+		LUA_PushUserdata(gL, player, META_PLAYER);
+		lua_pushinteger(gL, itemType);
+		lua_pushboolean(gL, attackJustDown);
+		lua_pushboolean(gL, onground);
+		lua_pushboolean(gL, force);
+		lua_pushboolean(gL, noHyudoro);
+
+		call_hooks(&hook, 1, res_true);
+	}
+	
+	return hook.status;
 }
 
 typedef struct {

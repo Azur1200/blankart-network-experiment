@@ -16,6 +16,7 @@
 ///        parameters, and call the startup functions.
 
 #include "g_mapnum.h"
+#include "g_state.h"
 #if (defined (__unix__) && !defined (MSDOS)) || defined(__APPLE__) || defined (UNIXCOMMON)
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -47,6 +48,7 @@
 #include "i_time.h"
 #include "i_threads.h"
 #include "i_video.h"
+#include "i_gamepad.h"
 #include "m_argv.h"
 #include "m_menu.h"
 #include "m_misc.h"
@@ -54,6 +56,7 @@
 #include "p_saveg.h"
 #include "r_main.h"
 #include "r_local.h"
+#include "r_voicepreference.hpp" // Preferences directory
 #include "s_sound.h"
 #include "st_stuff.h"
 #include "v_video.h"
@@ -102,8 +105,8 @@
 #define ASSET_HASH_TEXTURES_KART       0xb4211b2f32b6a291
 #define ASSET_HASH_CHARS_KART          0x1e68a3e01aa5c68b
 #define ASSET_HASH_MAPS_KART           0x38558ed00da41ce9
-#define ASSET_HASH_MAIN_PK3            0xa83b5f0cfc1ffd7b
-#define ASSET_HASH_MAPPATCH_PK3        0x1745690024efbaf8
+#define ASSET_HASH_MAIN_PK3            0x32a19f0d750c6270
+#define ASSET_HASH_MAPPATCH_PK3        0x0d2ebf812a5bf60d
 #define ASSET_HASH_BONUSCHARS_KART     0x60e6f13d822a7461
 #ifdef USE_PATCH_FILE
 #define ASSET_HASH_PATCH_PK3           0x0000000000000000
@@ -124,9 +127,9 @@
 // Version numbers for netplay :upside_down_face:
 int    VERSION;
 int SUBVERSION;
-#ifdef COMMITVERSION
+// #ifdef COMMITVERSION
 UINT8 comprevision_abbrev_bin[GIT_SHA_ABBREV];
-#endif
+// #endif
 
 #ifdef HAVE_DISCORDRPC
 #include "discord.h"
@@ -217,6 +220,7 @@ static boolean recursioncheck = false;
 //
 void D_ProcessEvents(void)
 {
+	INT32 i;
 	event_t *ev;
 
 	boolean eaten = false;
@@ -248,38 +252,6 @@ void D_ProcessEvents(void)
 		if (M_ScreenshotResponder(ev))
 			continue; // ate the event
 
-		if (gameaction == ga_nothing && gamestate == GS_TITLESCREEN)
-		{
-			if (cht_Responder(ev))
-				continue;
-		}
-
-		if (demo.savemode == demovars_s::DSM_TITLEENTRY)
-		{
-			if (G_DemoTitleResponder(ev))
-				continue;
-		}
-
-		// Menu input
-		if (WipeInAction < 2)
-		{
-#ifdef HAVE_THREADS
-			I_lock_mutex(&m_menu_mutex);
-#endif
-			eaten = M_Responder(ev);
-#ifdef HAVE_THREADS
-			I_unlock_mutex(m_menu_mutex);
-#endif
-		}
-
-		if (eaten)
-			continue; // menu ate the event
-
-		// Demo input:
-		if (demo.playback)
-			if (M_DemoResponder(ev))
-				continue;	// demo ate the event
-
 		// console input
 #ifdef HAVE_THREADS
 		I_lock_mutex(&con_mutex);
@@ -297,7 +269,66 @@ void D_ProcessEvents(void)
 			continue; // ate the event
 		}
 
+		if (gameaction == ga_nothing && gamestate == GS_MENU)
+		{
+			if (cht_Responder(ev))
+				continue;
+		}
+
+		// Menu input
+		if (WipeInAction < 2)
+		{
+			// FIXME: Make this support 4p if we ever add menus that allow multiple controllers at once.
+			if (ev->type == ev_keydown && ev->data1 >= KEY_JOY1 && ev->data1 < JOYINPUTEND)
+			{
+				// Record dpad presses
+				switch (ev->data1)
+				{
+					case KEY_HAT1+0:
+						menucmd[0].ev_dpad_ud = -1;
+						break;
+					case KEY_HAT1+1:
+						menucmd[0].ev_dpad_ud = 1;
+						break;
+					case KEY_HAT1+2:
+						menucmd[0].ev_dpad_lr = -1;
+						break;
+					case KEY_HAT1+3:
+						menucmd[0].ev_dpad_lr = 1;
+						break;
+					default:
+						break;
+				}
+
+			}
+
+			// update keys current state
+			G_MapEventsToControls(ev);
+
+#ifdef HAVE_THREADS
+			I_lock_mutex(&m_menu_mutex);
+#endif
+			eaten = M_Responder(ev);
+#ifdef HAVE_THREADS
+			I_unlock_mutex(m_menu_mutex);
+#endif
+		}
+
+		if (eaten)
+			continue; // menu ate the event
+
+		// Demo input:
+		if (demo.playback)
+			if (M_DemoResponder(ev))
+				continue;	// demo ate the event
+
 		G_Responder(ev);
+	}
+
+	// Update menu CMD
+	for (i = 0; i < MAXSPLITSCREENPLAYERS; i++)
+	{
+		M_UpdateMenuCMD(i, false);
 	}
 
 	recursioncheck = false;
@@ -317,7 +348,7 @@ boolean D_RenderLevel(void)
 
 	objectsdrawn = 0;
 
-	ps_rendercalltime = I_GetPreciseTime();
+	PS_START_TIMING(ps_rendercalltime);
 
 	if (rendermode == render_soft)
 	{
@@ -338,13 +369,12 @@ boolean D_RenderLevel(void)
 		if (r_splitscreen == 2) // Draw over the fourth screen so you don't have to stare at a HOM :V
 		{
 			// V_DrawPatchFill, but for the fourth screen only
-			patch_t *pat = static_cast<patch_t*>(W_CachePatchName("SRB2BACK", PU_CACHE));
-			INT32 x, y, pw = SHORT(pat->width) * vid.dup, ph = SHORT(pat->height) * vid.dup;
+			INT32 x, y, pw = SHORT(srb2back->width) * vid.dup, ph = SHORT(srb2back->height) * vid.dup;
 
 			for (x = vid.width>>1; x < vid.width; x += pw)
 			{
 				for (y = vid.height>>1; y < vid.height; y += ph)
-					V_DrawScaledPatch(x, y, V_NOSCALESTART, pat);
+					V_DrawScaledPatch(x, y, V_NOSCALESTART, srb2back);
 			}
 		}
 	}
@@ -408,7 +438,7 @@ boolean D_RenderLevel(void)
 		}
 	}
 
-	ps_rendercalltime = I_GetPreciseTime() - ps_rendercalltime;
+	PS_STOP_TIMING(ps_rendercalltime);
 	R_RestoreLevelInterpolators();
 	return true;
 }
@@ -490,8 +520,8 @@ static void D_Display(void)
 	{
 		// set for all later
 		wipedefindex = gamestate; // wipe_xxx_toblack
-		if (gamestate == GS_TITLESCREEN && wipegamestate != GS_INTRO)
-			wipedefindex = wipe_timeattack_toblack;
+		if (gamestate == GS_MENU && wipegamestate != GS_INTRO)
+			wipedefindex = wipe_menu_toblack;
 
 		if (wipetypepre < 0 || !F_WipeExists(wipetypepre))
 			wipetypepre = wipedefs[wipedefindex];
@@ -506,7 +536,7 @@ static void D_Display(void)
 				F_WipeColorFill(31);
 				F_WipeEndScreen();
 			}
-			F_RunWipe(wipetypepre, gamestate != GS_TIMEATTACK && gamestate != GS_TITLESCREEN);
+			F_RunWipe(wipetypepre, gamestate != GS_TITLESCREEN && gamestate != GS_MENU);
 		}
 
 		if (rendermode != render_none)
@@ -553,6 +583,9 @@ static void D_Display(void)
 			AM_Drawer();
 			break;
 
+		case GS_MENU:
+			break;
+
 		case GS_INTERMISSION:
 			Y_IntermissionDrawer();
 			HU_Drawer();
@@ -561,9 +594,6 @@ static void D_Display(void)
 		case GS_VOTING:
 			Y_VoteDrawer();
 			HU_Drawer();
-			break;
-
-		case GS_TIMEATTACK:
 			break;
 
 		case GS_INTRO:
@@ -620,25 +650,32 @@ static void D_Display(void)
 
 		// clean up border stuff
 		// see if the border needs to be initially drawn
-		if (gamestate == GS_LEVEL || (gamestate == GS_TITLESCREEN && titlemapinaction && curbghide && (!hidetitlemap)))
+		if (G_GamestateUsesLevel() == true || (gamestate == GS_TITLESCREEN && titlemapinaction && curbghide && (!hidetitlemap)))
 		{
 
 			D_RenderLevel();
 
-			ps_uitime = I_GetPreciseTime();
+			PS_START_TIMING(ps_uitime);
 
-			if (gamestate == GS_LEVEL)
+			switch (gamestate)
 			{
-				ST_Drawer();
-				F_TextPromptDrawer();
-				HU_Drawer();
+				case GS_LEVEL:
+					ST_Drawer();
+					F_TextPromptDrawer();
+					HU_Drawer();
+					break;
+
+				case GS_TITLESCREEN:
+					F_TitleScreenDrawer();
+					break;
+
+				default:
+					break;
 			}
-			else
-				F_TitleScreenDrawer();
 		}
 		else
 		{
-			ps_uitime = I_GetPreciseTime();
+			PS_START_TIMING(ps_uitime);
 		}
 	}
 
@@ -657,7 +694,7 @@ static void D_Display(void)
 		else
 			py = viewwindowy + 4;
 		patch = static_cast<patch_t*>(W_CachePatchName("M_PAUSE", PU_PATCH));
-		V_DrawScaledPatch(viewwindowx + (BASEVIDWIDTH - patch->width)/2, py, 0, patch);
+		V_DrawScaledPatch(viewwindowx + (BASEVIDWIDTH - patch->width)/2, py, V_SNAPTOTOP, patch);
 	}
 
 	if (demo.rewinding)
@@ -679,7 +716,7 @@ static void D_Display(void)
 
 	CON_Drawer();
 
-	ps_uitime = I_GetPreciseTime() - ps_uitime;
+	PS_STOP_TIMING(ps_uitime);
 
 	//
 	// wipe update
@@ -697,7 +734,7 @@ dedipostwipe:
 		if (rendermode != render_none)
 			F_WipeEndScreen();
 
-		F_RunWipe(wipetypepost, gamestate != GS_TIMEATTACK && gamestate != GS_INTRO);
+		F_RunWipe(wipetypepost, gamestate != GS_MENU && gamestate != GS_INTRO);
 
 		// reset counters so timedemo doesn't count the wipe duration
 		if (demo.timing)
@@ -751,16 +788,19 @@ dedipostwipe:
 			M_DrawPerfStats();
 		}
 
-		ps_swaptime = I_GetPreciseTime();
+		PS_START_TIMING(ps_swaptime);
 		I_FinishUpdate(); // page flip or blit buffer
-		ps_swaptime = I_GetPreciseTime() - ps_swaptime;
+		PS_STOP_TIMING(ps_swaptime);
 	}
 }
 
 static void D_WipeTick(boolean menu)
 {
 	I_OsPolling();
-	D_ProcessEvents();
+
+	// Lets not get all recursive now.
+	if (titlemapinaction == false)
+		D_ProcessEvents();
 
 	// Update the network so we don't cause timeouts
 	NetKeepAlive();
@@ -844,6 +884,12 @@ static double D_EndFrame(precise_t enterprecise, int *frameskip)
 	// Capture the time once more to get the real delta time.
 	finishprecise = I_GetPreciseTime();
 	deltasecs = (double)((INT64)(finishprecise - enterprecise)) / I_GetPrecisePrecision();
+
+	// I looked at the possibility of putting in a float drawer for
+	// perfstats and it's very complicated, so we'll just do this instead...
+	ps_interp_frac.value.p = (precise_t)((FIXED_TO_FLOAT(g_time.timefrac)) * 1000.0f);
+	ps_interp_lag.value.p = (precise_t)((deltasecs) * 1000.0);
+
 	return deltasecs * NEWTICRATE;
 }
 
@@ -868,7 +914,7 @@ void D_WipeLoop(wipelooptype_t type, UINT8 wipetype, boolean drawMenu)
 	nowtime = lastwipetic = I_GetTime();
 	endtime = nowtime + endtimes[type];
 
-	if (gamestate != GS_TITLESCREEN && gamestate != GS_TIMEATTACK && gamestate != GS_INTRO)
+	if (gamestate != GS_TITLESCREEN && gamestate != GS_INTRO && gamestate != GS_MENU)
 		drawMenu = true;
 
 	WipeInAction = 1 + !drawMenu;
@@ -947,6 +993,10 @@ void D_WipeLoop(wipelooptype_t type, UINT8 wipetype, boolean drawMenu)
 
 tic_t rendergametic;
 
+#ifdef TRACY_ENABLE
+const char * const sl_Tic = " Tic " ;
+#endif
+
 void D_SRB2Loop(void)
 {
 	tic_t entertic = 0, oldentertics = 0, realtics = 0, rendertimeout = INFTICS;
@@ -1012,6 +1062,8 @@ void D_SRB2Loop(void)
 		if (I_Interrupted())
 			I_Quit();
 
+		FrameMark;
+
 		precise_t enterprecise = I_GetPreciseTime();
 
 		memset(&g_dc, 0, sizeof(g_dc));
@@ -1044,11 +1096,13 @@ void D_SRB2Loop(void)
 				debugload--;
 #endif
 
-		interp = !dedicated && (R_GetFramerateCap() != TICRATE || cv_timescale.value < FRACUNIT);
+		interp = !dedicated && R_UsingFrameInterpolation();
 		doDisplay = false;
 
 		if (realtics > 0 || singletics)
 		{
+			FrameMarkStart(sl_Tic);
+
 			// don't skip more than 10 frames at a time
 			// (fadein / fadeout cause massive frame skip!)
 			if (realtics > 8)
@@ -1085,6 +1139,7 @@ void D_SRB2Loop(void)
 			}
 
 			renderisnewtic = true;
+			FrameMarkEnd(sl_Tic);
 		}
 		else
 		{
@@ -1135,8 +1190,6 @@ void D_SRB2Loop(void)
 		if (renderisnewtic)
 			S_UpdateClosedCaptions();
 
-		LUA_Step();
-
 #ifdef HAVE_DISCORDRPC
 		if (! dedicated)
 		{
@@ -1155,6 +1208,11 @@ void D_SRB2Loop(void)
 			frameskip = 0;
 			ranwipe = false;
 		}
+
+		// {
+		// 	ZoneScopedN("LUA_Step");
+		// 	LUA_Step();
+		// }
 	}
 }
 
@@ -1163,37 +1221,20 @@ void D_SRB2Loop(void)
 // =========================================================================
 
 //
-// D_StartTitle
+// D_ClearState
 //
-void D_StartTitle(void)
+void D_ClearState(void)
 {
 	if (dedicated)
 		I_Error("D_StartTitle is called on dedicated server");
 
 	INT32 i;
 
-	S_StopMusic();
-
-	if (netgame)
-	{
-		G_SetGamestate(GS_WAITINGPLAYERS); // hack to prevent a command repeat
-
-		if (server)
-		{
-			i = G_GetFirstMapOfGametype(gametype)+1;
-
-			if (i > nummapheaders)
-				I_Error("D_StartTitle: No valid map ID found!?");
-
-			COM_BufAddText(va("map %s\n", G_BuildMapName((mapnum_t)(i))));
-		}
-
-		return;
-	}
-
 	// okay, stop now
 	// (otherwise the game still thinks we're playing!)
+#ifdef HAVE_CURL
 	CURLAbortFile();
+#endif
 	SV_StopServer();
 	SV_ResetServer();
 
@@ -1234,7 +1275,7 @@ void D_StartTitle(void)
 	memset(displayplayers, 0, sizeof(displayplayers));
 	memset(g_localplayers, 0, sizeof g_localplayers);
 	consoleplayer = 0;
-	//demosequence = -1;
+	demo.title = false;
 	G_SetGametype(GT_RACE); // SRB2kart
 	paused = false;
 	F_InitMenuPresValues(true);
@@ -1242,19 +1283,37 @@ void D_StartTitle(void)
 	// clear cmd building stuff
 	memset(gamekeydown, 0, sizeof(gamekeydown));
 
-	F_StartTitleScreen();
-
 	// Reset the palette
 	if (rendermode != render_none)
 		V_SetPaletteLump("PLAYPAL");
 
 	G_ResetAllControllerRumbles();
 
+	// map palettes affect this
+	G_ResetControllerLED();
+
 	// The title screen is obviously not a tutorial! (Unless I'm mistaken)
 	tutorialmode = false;
 
-	// map palettes affect this
-	G_ResetControllerLED();
+	P_FreeLevelState();
+	P_InvalidateThinkersWithoutInit();
+
+	G_SetGamestate(GS_NULL);
+	wipegamestate = GS_NULL;
+}
+
+//
+// D_StartTitle
+//
+
+void D_StartTitle(void)
+{
+	if (!demo.title)
+		S_StopMusic();
+
+	D_ClearState();
+	F_StartTitleScreen();
+	M_ClearMenus(false);
 }
 
 //
@@ -1413,7 +1472,7 @@ static void IdentifyVersion(void)
 #endif
 }
 
-#ifdef COMMITVERSION
+// #ifdef COMMITVERSION
 static void D_AbbrevCommit (void)
 {
        UINT8 i;
@@ -1424,7 +1483,7 @@ static void D_AbbrevCommit (void)
                                &comprevision_abbrev_bin[i]);
        }
 }
-#endif
+// #endif
 
 static void
 D_ConvertVersionNumbers (void)
@@ -1525,7 +1584,8 @@ void D_SRB2Main(void)
 #endif
 
 	// for dedicated server
-	dedicated = M_CheckParm("-dedicated") != 0;
+	if (!dedicated)
+		dedicated = M_CheckParm("-dedicated") != 0;
 	connectedtodedicated = dedicated;
 
 	if (devparm)
@@ -1564,6 +1624,7 @@ void D_SRB2Main(void)
 			strcatbf(liveeventbackup, srb2home, PATHSEP);
 
 			snprintf(luafiledir, sizeof luafiledir, "%s" PATHSEP "luafiles", srb2home);
+			snprintf(preferencesdir, sizeof preferencesdir, "%s" PATHSEP "preferences" PATHSEP, srb2home);
 #else // DEFAULTDIR
 			snprintf(srb2home, sizeof srb2home, "%s", userhome);
 			if (dedicated)
@@ -1576,6 +1637,7 @@ void D_SRB2Main(void)
 			strcatbf(liveeventbackup, userhome, PATHSEP);
 
 			snprintf(luafiledir, sizeof luafiledir, "%s" PATHSEP "luafiles", userhome);
+			snprintf(preferencesdir, sizeof preferencesdir, "%s" PATHSEP "preferences" PATHSEP, userhome);
 #endif // DEFAULTDIR
 		}
 
@@ -1796,6 +1858,8 @@ void D_SRB2Main(void)
 	//--------------------------------------------------------- CONFIG.CFG
 	M_FirstLoadConfig(); // WARNING : this do a "COM_BufExecute()"
 
+	R_LoadVoicePreferences();
+
 	VID_PrepareModeList(); // Regenerate Modelist according to cv_fullscreen
 
 	// set user default mode or mode set at cmdline
@@ -1960,7 +2024,8 @@ void D_SRB2Main(void)
 				I_Error("Cannot find a map remotely named '%s'\n", word);
 		}
 
-		if (!M_CheckParm("-server") && !M_CheckParm("-dedicated") && !M_CheckParm("-nograndprix"))
+		// Using a direct dedicated check here since servers can be built in dedicated only mode.
+		if (!M_CheckParm("-server") && !dedicated && !M_CheckParm("-nograndprix"))
 		{
 			G_SetGameModified(true, true);
 

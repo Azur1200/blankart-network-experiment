@@ -78,6 +78,7 @@ add_executable(BLANKART MACOSX_BUNDLE WIN32
 	r_plane.cpp
 	r_segs.cpp
 	r_skins.c
+	r_voicepreference.cpp
 	r_sky.c
 	r_splats.c
 	r_things.cpp
@@ -155,9 +156,18 @@ add_executable(BLANKART MACOSX_BUNDLE WIN32
 	k_specialstage.c
 	k_vote.c
 	h_timers.cpp
+	radio_finish.cpp
 	stun.c
 	lonesha256.c
 )
+
+if (SRB2_CONFIG_DEDICATED)
+	target_compile_definitions(BLANKART PRIVATE -DDEDICATED_BUILD)
+endif()
+
+if (SRB2_CONFIG_DEDICATED AND "${CMAKE_SYSTEM_NAME}" MATCHES "Windows")
+	target_compile_options(BLANKART PRIVATE -mconsole)
+endif()
 
 if(("${CMAKE_COMPILER_IS_GNUCC}" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang") AND "${CMAKE_SYSTEM_NAME}" MATCHES "Windows")
 	target_link_options(BLANKART PRIVATE "-Wl,--disable-dynamicbase")
@@ -183,6 +193,9 @@ set(SRB2_CONFIG_STD23 OFF CACHE BOOL
 set(SRB2_CONFIG_COMPILEAPPIMAGE OFF CACHE BOOL
 	"Compiles the game then attempts turning it into an appimage.")
 
+set(SRB2_CONFIG_JEMALLOC OFF CACHE BOOL
+	"Links jemalloc Allocator to replace GLibc malloc.")
+
 if(SRB2_CONFIG_COMPILEAPPIMAGE AND "${CMAKE_SYSTEM_NAME}" MATCHES "Linux")
 message("-- Generating Appimage at build time.")
 add_custom_command(
@@ -203,6 +216,18 @@ else()
 	target_compile_features(BLANKART PRIVATE c_std_11 cxx_std_17)
 	set_property(TARGET BLANKART PROPERTY C_STANDARD 11)
 	set_property(TARGET BLANKART PROPERTY CXX_STANDARD 17)
+endif()
+
+# Thanks https://stackoverflow.com/a/63320046
+if(SRB2_CONFIG_JEMALLOC)
+	message("-- Using JEMALLOC.")
+	find_package(PkgConfig REQUIRED)
+	pkg_check_modules(JEMALLOC jemalloc)
+
+	pkg_search_module(JEMALLOC REQUIRED jemalloc)
+	include_directories(${JEMALLOC_INCLUDE_DIRS})
+
+	target_link_libraries(BLANKART PRIVATE ${JEMALLOC_LIBRARIES})
 endif()
 
 ### Configuration
@@ -273,7 +298,13 @@ endif()
 
 add_subdirectory(blua)
 add_subdirectory(blan)
-add_subdirectory(sdl)
+
+if (SRB2_CONFIG_DEDICATED)
+	add_subdirectory(dedicated)
+else()
+	add_subdirectory(sdl)
+endif()
+
 add_subdirectory(objects)
 add_subdirectory(core)
 add_subdirectory(acs)
@@ -305,7 +336,7 @@ if("${CMAKE_SYSTEM_NAME}" MATCHES "FreeBSD")
 	target_link_libraries(BLANKART PRIVATE execinfo)
 endif()
 
-if("${SRB2_CONFIG_USE_GME}")
+if("${SRB2_CONFIG_USE_GME}" AND NOT SRB2_CONFIG_DEDICATED)
 	target_link_libraries(BLANKART PRIVATE gme)
 	target_compile_definitions(BLANKART PRIVATE -DHAVE_GME)
 	if(NOT "${SRB2_CONFIG_SYSTEM_LIBRARIES}")
@@ -314,8 +345,10 @@ if("${SRB2_CONFIG_USE_GME}")
 	endif()
 endif()
 
-target_link_libraries(BLANKART PRIVATE openmpt)
-target_compile_definitions(BLANKART PRIVATE -DHAVE_OPENMPT)
+if (NOT SRB2_CONFIG_DEDICATED)
+	target_link_libraries(BLANKART PRIVATE openmpt)
+	target_compile_definitions(BLANKART PRIVATE -DHAVE_OPENMPT)
+endif()
 
 target_link_libraries(BLANKART PRIVATE ZLIB::ZLIB PNG::PNG CURL::libcurl)
 target_compile_definitions(BLANKART PRIVATE -DHAVE_ZLIB -DHAVE_PNG -DHAVE_CURL -D_LARGEFILE64_SOURCE)
@@ -325,7 +358,7 @@ target_link_libraries(BLANKART PRIVATE tcbrindle::span)
 target_link_libraries(BLANKART PRIVATE fmt::fmt-header-only)
 target_link_libraries(BLANKART PRIVATE Tracy::TracyClient)
 
-if(NOT "${SRB2_CONFIG_SYSTEM_LIBRARIES}")
+if(NOT "${SRB2_CONFIG_SYSTEM_LIBRARIES}" AND NOT SRB2_CONFIG_DEDICATED)
 target_link_libraries(BLANKART PRIVATE sndfile)
 target_link_libraries(BLANKART PRIVATE Vorbis::vorbis Vorbis::vorbisenc)
 target_link_libraries(BLANKART PRIVATE Opus::opus)

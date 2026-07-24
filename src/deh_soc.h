@@ -37,10 +37,6 @@
 #include "d_clisrv.h"
 #include "k_items.h"
 
-#ifdef HWRENDER
-#include "hardware/hw_light.h"
-#endif
-
 #include "info.h"
 #include "dehacked.h"
 #include "doomdef.h" // HWRENDER
@@ -59,6 +55,7 @@ sfxenum_t get_sfx(const char *word);
 menutype_t get_menutype(const char *word);
 menufunc_f *get_menuroutine(const char *word);
 menudrawer_f *get_menudrawer(const char *word);
+panelfunc_f *get_panelfunc(const char *word);
 //INT16 get_gametype(const char *word);
 //powertype_t get_power(const char *word);
 skincolornum_t get_skincolor(const char *word);
@@ -75,14 +72,13 @@ void readsound(MYFILE *f, INT32 num);
 void readframe(MYFILE *f, INT32 num);
 void readhuditem(MYFILE *f, INT32 num);
 void readmenu(MYFILE *f, INT32 num);
+void readmenupanel(MYFILE *f, menupaneldef_t *pd);
+void readmenuitemstyle(MYFILE *f, menuitemstyle_t *style);
 void readtextprompt(MYFILE *f, INT32 num);
 void readcutscene(MYFILE *f, INT32 num);
 void readlevelheader(MYFILE *f, char * name);
 void readgametype(MYFILE *f, char *gtname);
 void readsprite2(MYFILE *f, INT32 num);
-#ifdef HWRENDER
-void readlight(MYFILE *f, INT32 num);
-#endif
 void readskincolor(MYFILE *f, INT32 num, boolean mainfile);
 void readthing(MYFILE *f, INT32 num);
 void readfreeslots(MYFILE *f);

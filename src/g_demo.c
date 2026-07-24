@@ -11,6 +11,7 @@
 /// \file  g_demo.c
 /// \brief Demo recording and playback
 
+#include "command.h"
 #include "doomdef.h"
 #include "console.h"
 #include "d_main.h"
@@ -56,14 +57,32 @@
 #include "k_grandprix.h"
 #include "k_vote.h"
 
-static CV_PossibleValue_t recordmultiplayerdemos_cons_t[] = {{0, "Disabled"}, {1, "Manual Save"}, {2, "Auto Save"}, {0, NULL}};
-consvar_t cv_recordmultiplayerdemos = CVAR_INIT ("netdemo_record", "Manual Save", CV_SAVE, recordmultiplayerdemos_cons_t, NULL);
+static CV_PossibleValue_t recordmultiplayerdemos_cons_t[] = {
+    {DEMOSAVE_NONE, "Disabled"},
+    {DEMOSAVE_MANUAL, "Manual Save"},
+    {DEMOSAVE_AUTO_NETONLY, "Auto Save Online"},
+    {DEMOSAVE_AUTO, "Auto Save All"},
+    {0, NULL}};
+
+consvar_t cv_recordmultiplayerdemos =
+    CVAR_INIT("netdemo_record", "Manual Save", CV_SAVE, recordmultiplayerdemos_cons_t, NULL);
 
 static CV_PossibleValue_t netdemosyncquality_cons_t[] = {{1, "MIN"}, {35, "MAX"}, {0, NULL}};
 consvar_t cv_netdemosyncquality = CVAR_INIT ("netdemo_syncquality", "1", CV_SAVE, netdemosyncquality_cons_t, NULL);
 
 consvar_t cv_netdemosize = CVAR_INIT ("netdemo_size", "6", CV_SAVE, CV_Natural, NULL);
 consvar_t cv_resyncdemo = CVAR_INIT("democonsistency", "On", 0, CV_OnOff, NULL);
+
+static INT32 ReplaySave(INT32 choice)
+{
+	(void)choice;
+	demo.savemode = DSM_WILLSAVE;
+
+	return true;
+}
+
+consvar_t cv_dummyreplaysave = CVAR_INIT ("dummyreplaysave", "", CV_HIDEN, NULL, NULL);
+menuitem_t replaysave = {.text = "Enter the name of the replay", .cvar = &cv_dummyreplaysave, .routine = &ReplaySave};
 
 boolean nodrawers; // for comparative timing purposes
 boolean noblit; // for comparative timing purposes
@@ -111,7 +130,7 @@ demoghost *ghosts = NULL;
 // DEMO RECORDING
 //
 
-#define DEMOVERSION 0x0011
+#define DEMOVERSION 0x0013
 #define DEMOHEADER  "\xF0" "BlanReplay" "\x0F"
 
 #define DF_GHOST        0x01 // This demo contains ghost data too!
@@ -190,6 +209,23 @@ static ticcmd_t oldcmd[MAXPLAYERS];
 #define FZT_SCALE 0x10 // different scale to object
 // spare FZT slots 0x20 to 0x80
 
+//
+// Checks if auto-saving demos is allowed.
+//
+boolean G_DemoWillAutoSave(void)
+{
+	if (cv_recordmultiplayerdemos.value == DEMOSAVE_AUTO_NETONLY)
+	{
+		return (netgame);
+	}
+	else if (cv_recordmultiplayerdemos.value == DEMOSAVE_AUTO)
+	{
+		return true;
+	}
+
+	return false;
+}
+
 typedef struct
 {
 	char *filename;
@@ -247,6 +283,7 @@ typedef struct
 	UINT8 rapresetversion;
 	UINT8 gametype;
 	UINT8 numlaps;
+	char servermotd[MAXSERVERMOTD];
 	char servername[MAXSERVERNAME];
 	char servercontact[MAXSERVERCONTACT];
 	char serverdescription[MAXSERVERDESCRIPTION];
@@ -705,6 +742,7 @@ static headerstatus_e G_ReadDemoHeader(UINT8 *dp, demoheader_t *header)
 	boolean kart = false, oldkart = false;
 	boolean raflag = false;
 	boolean serverinfo = true;
+	boolean servermotd = true;
 	boolean rapreset = true; // + extended serverinfo length
 	boolean dubs = true; // Multiple voices
 	boolean availabilities = true; // Store player availabilities
@@ -719,6 +757,7 @@ static headerstatus_e G_ReadDemoHeader(UINT8 *dp, demoheader_t *header)
 	header->mapmusrng = 0;
 	header->numlaps = 0;
 	header->raflags = 0;
+	memset(header->servermotd, 0, MAXSERVERMOTD);
 	memset(header->servername, 0, MAXSERVERNAME);
 	memset(header->servercontact, 0, MAXSERVERCONTACT);
 	memset(header->serverdescription, 0, MAXSERVERDESCRIPTION);
@@ -753,9 +792,15 @@ static headerstatus_e G_ReadDemoHeader(UINT8 *dp, demoheader_t *header)
 			/* FALLTHRU */
 		case 0x000F:
 			gplunatic = false;
-			break;
+			/* FALLTHRU */
 		case 0x0010:
 			// no header changes (yet), just DXD_WEAPONPREF
+		case 0x0011:
+			servermotd = false;
+			/* FALLTHRU */
+		case 0x0012:
+			// no header changes (yet)
+			/* FALLTHRU */
 			break;
 
 		default: // too old, cannot support.
@@ -832,6 +877,13 @@ static headerstatus_e G_ReadDemoHeader(UINT8 *dp, demoheader_t *header)
 	{
 		size_t maxservercontact  = rapreset ? MAXSERVERCONTACT : 320;
 		size_t maxdescription = rapreset ? MAXSERVERDESCRIPTION : 320;
+
+		if (servermotd)
+		{
+			READSTRINGL(dp, header->servermotd, MAXSERVERMOTD);
+			if (dp[-1] != '\0') dp++;
+
+		}
 
 		READSTRINGL(dp, header->servername, MAXSERVERNAME);
 		if (dp[-1] != '\0') dp++;
@@ -2905,12 +2957,7 @@ void G_BeginRecording(void)
 		char *title = G_BuildMapTitle(gamemap);
 		// Print to a separate temp buffer instead of demo.titlename, so we can use it in M_TextInputSetString
 		snprintf(demotitlename, sizeof(demotitlename), "%s - %s", title, modeattacking ? "Time Attack" : connectedservername);
-
-		// Init just in case it isn't initialized already
-		M_TextInputInit(&demo.titlenameinput, demo.titlename, sizeof(demo.titlename));
-
-		// This will indirectly assign to demo.titlename too
-		M_TextInputSetString(&demo.titlenameinput, demotitlename);
+		CV_StealthSet(&cv_dummyreplaysave, demotitlename); // Setup so its used when saving later.
 		Z_Free(title);
 	}
 
@@ -2925,6 +2972,7 @@ void G_BeginRecording(void)
 	WRITEUINT8(demobuf.p, demoflags);
 	WRITESTRINGL(demobuf.p, currentrecordpreset, MAXPRESETNAME+1);
 	WRITEUINT8(demobuf.p, currentrecordpresetversion);
+	WRITESTRINGL(demobuf.p, connectedservermotd, MAXSERVERMOTD);
 	WRITESTRINGL(demobuf.p, connectedservername, MAXSERVERNAME);
 	WRITESTRINGL(demobuf.p, connectedservercontact, MAXSERVERCONTACT);
 	WRITESTRINGL(demobuf.p, connectedserverdescription, MAXSERVERDESCRIPTION);
@@ -3029,17 +3077,20 @@ void G_BeginRecording(void)
 			WRITESTRINGL(demobuf.p, skins[player->skin].voices[player->voice_id].name, 32+1);
 
 			// Save follower's skin name
-			// PS: We must check for 'follower' to determine if the followerskin is valid. It's going to be 0 if we don't have a follower, but 0 is also absolutely a valid follower!
-			// Doesn't really matter if the follower mobj is valid so long as it exists in a way or another.
-
-			if (player->follower)
-				WRITESTRINGL(demobuf.p, followers[player->followerskin].skinname, 16+1);
+			if (player->followerskin == -1)
+				WRITESTRINGL(demobuf.p, "None", 16+1);
 			else
-				WRITESTRINGL(demobuf.p, "None", 16+1); // Say we don't have one, then.
+				WRITESTRINGL(demobuf.p, followers[player->followerskin].name, 16+1);
 
 			// Save follower's colour
+			for (j = (numskincolors+2)-1; j > 0; j--)
+			{
+				if (Followercolor_cons_t[j].value == players[i].followercolor)
+					break;
+			}
+
 			// Not KartColor_Names because followercolor has extra values such as "Match"
-			WRITESTRINGL(demobuf.p, Followercolor_cons_t[(UINT16)(player->followercolor+2)].strvalue, 16+1);
+			WRITESTRINGL(demobuf.p, Followercolor_cons_t[j].strvalue, 16+1);
 
 			// Score, since Kart uses this to determine where you start on the map
 			WRITEUINT32(demobuf.p, player->score);
@@ -3203,7 +3254,7 @@ static void G_LoadDemoExtraFiles(demoheader_t *header)
 			{
 				CONS_Alert(CONS_WARNING, M_GetText("Too many files loaded to add anymore for demo playback\n"));
 				if (!CON_Ready())
-					M_StartMessage(M_GetText("There are too many files loaded to add this demo's addons.\n\nDemo playback may desync.\n\nPress ESC\n"), NULL, MM_NOTHING);
+					M_StartMessage2("Replay", M_GetText("There are too many files loaded to add this demo's addons.\n\nDemo playback may desync.\n"), MB_NONE, MM_NOTHING, "Press any key", NULL);
 			}
 			else if (ncs != FS_FOUND)
 			{
@@ -3215,7 +3266,7 @@ static void G_LoadDemoExtraFiles(demoheader_t *header)
 					CONS_Alert(CONS_NOTICE, M_GetText("Unknown error finding file %s\n"), file->filename);
 
 				if (!CON_Ready())
-					M_StartMessage(M_GetText("There were errors trying to add this demo's addons. Check the console for more information.\n\nDemo playback may desync.\n\nPress ESC\n"), NULL, MM_NOTHING);
+					M_StartMessage2("Replay", M_GetText("There were errors trying to add this demo's addons. Check the console for more information.\n\nDemo playback may desync.\n"), MB_NONE, MM_NOTHING, "Press any key", NULL);
 			}
 			else
 			{
@@ -3551,9 +3602,8 @@ static void PrintDemoError(const char (*msg)[1024])
 
 	CONS_Alert(CONS_ERROR, "%s", *msg);
 	demo.playback = false;
-	demo.title = false;
 	if (!CON_Ready()) // In the console they'll just see the notice there! No point pulling them out.
-		M_StartMessage(*msg, NULL, MM_NOTHING);
+		M_StartMessage2("Replay", *msg, MB_NONE, MM_NOTHING, "Press any key", NULL);
 }
 
 static void FreeDemoBuffer(savebuffer_t **freebuffer)
@@ -3576,7 +3626,7 @@ void G_DoPlayDemo(char *defdemoname)
 #endif
 
 	msg[0] = '\0';
-	M_ClearMenus(true);
+	M_ClearMenusEx(true, true);
 	G_InitDemoRewind();
 	gameaction = ga_nothing;
 
@@ -3811,7 +3861,7 @@ void G_DoPlayDemo(char *defdemoname)
 		{
 			const char *faulted = G_CheckPresetCvars(pv);
 			if (faulted && !G_CompatLevel(0x000C))
-				M_StartMessage(va("Demo cvar %s doesn't match the preset! This may be a mistake, or the demo is cheated!\n", faulted), NULL, MM_NOTHING);
+				M_StartMessage2("Replay", va("Demo cvar %s doesn't match the preset! This may be a mistake, or the demo is cheated!\n", faulted), MB_NONE, MM_NOTHING, "Press any key", NULL);
 		}
 		else
 			CONS_Alert(CONS_WARNING, "Couldn't find record preset '%s' version %d\n", header.rapreset, header.rapresetversion);
@@ -3985,6 +4035,7 @@ void G_DoPlayDemo(char *defdemoname)
 	G_InitNew(demoflags & DF_ENCORE, gamemap, true, true); // Doesn't matter whether you reset or not here, given changes to resetplayer.
 
 	// Setup server name, contact and description.
+	strncpy(connectedservermotd, header.servermotd, MAXSERVERMOTD);
 	CopyCaretColors(connectedservername, header.servername, MAXSERVERNAME);
 	CopyCaretColors(connectedservercontact, header.servercontact, MAXSERVERCONTACT);
 	strncpy(connectedserverdescription, header.serverdescription, MAXSERVERDESCRIPTION);
@@ -4423,7 +4474,11 @@ static void G_StopTimingDemo(void)
 	if (timedemo_quit)
 		COM_ImmedExecute("quit");
 	else
-		D_StartTitle();
+	{
+		M_ClearMenusEx(false, true);
+		D_ClearState();
+		M_StartControlPanel();
+	}
 }
 
 // reset engine variable set for the demos
@@ -4434,7 +4489,6 @@ void G_StopDemo(void)
 	demo.playback = false;
 	if (demo.title)
 		modeattacking = false;
-	demo.title = false;
 	demo.timing = false;
 	singletics = false;
 
@@ -4446,16 +4500,7 @@ void G_StopDemo(void)
 		}
 	}
 
-	if (gamestate == GS_INTERMISSION)
-		Y_EndIntermission(); // cleanup
-
-	if (gamestate == GS_VOTING)
-		Y_EndVote();
-
-	G_SetGamestate(GS_NULL);
-	wipegamestate = GS_NULL;
-	SV_StopServer();
-	SV_ResetServer();
+	D_ClearState();
 }
 
 boolean G_CheckDemoStatus(void)
@@ -4479,14 +4524,22 @@ boolean G_CheckDemoStatus(void)
 			G_FinishExitLevel();
 		else
 		{
+			UINT8 wasmodeattacking = modeattacking;
+			boolean wastitledemo = demo.title;
 			G_StopDemo();
 
 			if (timedemo_quit)
 				COM_ImmedExecute("quit");
-			else if (modeattacking)
+			else if (wastitledemo)
+				D_StartTitle();
+			else if (wasmodeattacking)
 				MR_ModeAttackEndGame(0);
 			else
-				D_StartTitle();
+			{
+				M_ClearMenusEx(false, true);
+				D_ClearState();
+				M_StartControlPanel();
+			}
 		}
 
 		return true;
@@ -4600,33 +4653,6 @@ void G_SaveDemo(void)
 		else
 			CONS_Alert(CONS_WARNING, M_GetText("Demo %s not saved\n"), demoname);
 	}
-}
-
-boolean G_DemoTitleResponder(event_t *ev)
-{
-	INT32 ch;
-
-	if (ev->type != ev_keydown)
-		return false;
-
-	ch = (INT32)ev->data1;
-
-	// Only ESC and non-keyboard keys abort connection
-	if (ch == KEY_ESCAPE)
-	{
-		demo.savemode = (cv_recordmultiplayerdemos.value == 2) ? DSM_WILLAUTOSAVE : DSM_NOTSAVING;
-		return true;
-	}
-
-	if (ch == KEY_ENTER || ch >= NUMKEYS)
-	{
-		demo.savemode = DSM_WILLSAVE;
-		return true;
-	}
-
-	M_TextInputHandle(&demo.titlenameinput, ch);
-
-	return true;
 }
 
 void G_SyncDemoParty(INT32 rem, INT32 newsplitscreen)

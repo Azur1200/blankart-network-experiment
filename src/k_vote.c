@@ -37,6 +37,7 @@
 #include "console.h" // cons_menuhighlight
 #include "k_itemlist.hpp"
 #include "k_vote.h"
+#include "k_hud.h"
 
 static INT32 votetimer;
 
@@ -56,7 +57,6 @@ typedef struct
 typedef struct
 {
     SINT8 selection;
-    UINT8 delay;
 } y_voteplayer;
 
 typedef struct
@@ -90,7 +90,7 @@ static void Y_UnloadVoteData(void);
 //
 // Y_VoteScreenCheck
 //
-static void Y_VoteScreenCheck(void)
+void Y_VoteScreenCheck(void)
 {
 	strcpy(VoteScreen.Prefix, "INTS");
 
@@ -601,9 +601,11 @@ void Y_VoteDrawer(void)
 			if (players[i].skincolor)
 			{
 				UINT8 *colormap = R_GetTranslationColormap(players[i].skin, players[i].skincolor, GTC_CACHE);
-				patch_t *facerank = faceprefix[players[i].skin][FACE_RANK];
+				boolean hires = K_UseHighResPortraits();
+				patch_t *facerank = faceprefix[players[i].skin][hires ? FACE_WANTED : FACE_RANK];
+				fixed_t hiresscale = hires ? FRACUNIT/2 : FRACUNIT;
 
-				V_DrawMappedPatch(x+24+facerank->leftoffset, y+(highplayers ? smallfaceheight : bigfaceheight)+facerank->topoffset, V_SNAPTOLEFT, facerank, colormap);
+				V_DrawFixedPatch((x+24+facerank->leftoffset)<<FRACBITS, (y+(highplayers ? smallfaceheight : bigfaceheight)+facerank->topoffset)<<FRACBITS, hiresscale, V_SNAPTOLEFT, facerank, colormap);
 			}
 
 			if (!splitscreen && i == consoleplayer)
@@ -805,6 +807,9 @@ void Y_VoteTicker(void)
 		if (votetic < 3*(NEWTICRATE/7)) // give it some time before letting you control it :V
 			return;
 
+		if (menustack[0] || chat_on) // You can't control voting with menu or chat open.
+			return;
+
 		/*
 		The vote ended, but it will take at least a tic for that to reach us from
 		the server. Don't let me change the vote now, it won't matter anyway!
@@ -838,20 +843,16 @@ void Y_VoteTicker(void)
 						break;
 				}
 
-				if (voteclient.playerinfo[i].delay)
-					voteclient.playerinfo[i].delay--;
-
 				if (Y_PlayerIDCanVote(p)
-						&& !voteclient.playerinfo[i].delay
+						&& !menucmd[i].delay
 						&& g_pickedVote == VOTE_NOT_PICKED && g_votes[p] == VOTE_NOT_PICKED)
 				{
-					if (G_PlayerInputDown(i, gc_aimforward, false, DEADZONE_Y))
+					if (menucmd[i].dpad_ud < 0)
 					{
 						voteclient.playerinfo[i].selection--;
 						pressed = true;
 					}
-
-					if (G_PlayerInputDown(i, gc_aimbackward, false, DEADZONE_Y) && pressed == false)
+					else if (menucmd[i].dpad_ud > 0)
 					{
 						voteclient.playerinfo[i].selection++;
 						pressed = true;
@@ -860,7 +861,7 @@ void Y_VoteTicker(void)
 					if (votemax > 1) // only allow side-movements for multi-row selections
 					{
 						// HORRIBLE hack, my GOD
-						if (G_PlayerInputDown(i, gc_turnright, false, DEADZONE_X) && !pressed) // move right
+						if (menucmd[i].dpad_lr > 0) // move right
 						{
 							if (voteclient.playerinfo[i].selection <= votewrap)
 								voteclient.playerinfo[i].selection += 4;
@@ -868,8 +869,7 @@ void Y_VoteTicker(void)
 								voteclient.playerinfo[i].selection -= ((votemax-1)*4);
 							pressed = true;
 						}
-
-						if (G_PlayerInputDown(i, gc_turnleft, false, DEADZONE_X) && !pressed) // move left
+						else if (menucmd[i].dpad_lr < 0) // move left
 						{
 							if (voteclient.playerinfo[i].selection > 3)
 								voteclient.playerinfo[i].selection -= 4;
@@ -884,7 +884,7 @@ void Y_VoteTicker(void)
 					if (voteclient.playerinfo[i].selection > ((votemax*3)+((votemax > 1) ? (votemax-1) : 0)) )
 						voteclient.playerinfo[i].selection = 0;
 
-					if (G_PlayerInputDown(i, gc_accelerate, false, DEADZONE_BUTTON) && pressed == false)
+					if (M_MenuButtonPressed(i, MBT_CONFIRM))
 					{
 						D_ModifyClientVote(g_localplayers[i], voteclient.playerinfo[i].selection);
 						pressed = true;
@@ -894,7 +894,7 @@ void Y_VoteTicker(void)
 				if (pressed)
 				{
 					S_StartSound(NULL, sfx_kc4a);
-					voteclient.playerinfo[i].delay = NEWTICRATE/7;
+					M_SetMenuDelay(p);
 				}
 			}
 		}
@@ -1012,7 +1012,6 @@ void Y_StartVote(void)
 	for (i = 0; i < 3; i++)
 	{
 		voteclient.playerinfo[i].selection = 0;
-		voteclient.playerinfo[i].delay = 0;
 	}
 
 	voteclient.ranim = 0;

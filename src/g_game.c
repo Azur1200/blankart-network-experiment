@@ -11,6 +11,7 @@
 /// \file  g_game.c
 /// \brief game loop functions, events handling
 
+#include "d_netcmd.h"
 #include "doomdef.h"
 #include "console.h"
 #include "d_main.h"
@@ -51,7 +52,6 @@
 #include "m_cond.h" // condition sets
 #include "r_fps.h" // frame interpolation/uncapped
 #include "lua_hud.h"
-#include "m_easing.h"
 
 // SRB2kart
 #include "k_kart.h"
@@ -72,6 +72,8 @@
 #include "strbuf.h"
 #include "k_vote.h"
 #include "d_clisrv.h"
+
+#include <tracy/tracy/TracyC.h>
 
 #ifdef HAVE_DISCORDRPC
 #include "discord.h"
@@ -105,6 +107,7 @@ UINT32 mapmusresume;
 UINT8 mapmusrng; // Random selection result
 
 mapnum_t gamemap = 1;
+boolean g_reloadingMap;
 UINT32 maptol;
 
 preciptype_t globalweather = PRECIP_NONE;
@@ -266,7 +269,7 @@ INT32 greasetics = 3*TICRATE;
 INT32 wipeoutslowtime = 20;
 INT32 wantedreduce = 5*TICRATE;
 INT32 wantedfrequency = 10*TICRATE;
-INT32 flametime = (((8*TICRATE)*3) + (4*TICRATE));
+INT32 flametime = 25*TICRATE + (2*TICRATE/10); // (((8*TICRATE)*3) + (4*TICRATE))
 
 UINT8 use1upSound = 0;
 UINT8 maxXtraLife = 2; // Max extra lives from rings
@@ -480,12 +483,34 @@ consvar_t cv_deadzonet[MAXSPLITSCREENPLAYERS] = {
 	CVAR_INIT ("tdeadzone4", "0.25", CV_FLOAT|CV_SAVE, zerotoone_cons_t, NULL)
 };
 
+consvar_t cv_deadzonetwod[MAXSPLITSCREENPLAYERS] = {
+	CVAR_INIT ("twoddeadzone", "0.8", CV_FLOAT|CV_SAVE, zerotoone_cons_t, NULL),
+	CVAR_INIT ("twoddeadzone2", "0.8", CV_FLOAT|CV_SAVE, zerotoone_cons_t, NULL),
+	CVAR_INIT ("twoddeadzone3", "0.8", CV_FLOAT|CV_SAVE, zerotoone_cons_t, NULL),
+	CVAR_INIT ("twoddeadzone4", "0.8", CV_FLOAT|CV_SAVE, zerotoone_cons_t, NULL)
+};
+
 static CV_PossibleValue_t deadzonestyle_cons_t[] = {{0, "Kart"}, {1, "RR"}, {0, NULL}};
 consvar_t cv_deadzonestyle[MAXSPLITSCREENPLAYERS] = {
 	CVAR_INIT ("deadzonestyle", "Kart",  CV_SAVE, deadzonestyle_cons_t, NULL),
 	CVAR_INIT ("deadzonestyle2", "Kart", CV_SAVE, deadzonestyle_cons_t, NULL),
 	CVAR_INIT ("deadzonestyle3", "Kart", CV_SAVE, deadzonestyle_cons_t, NULL),
 	CVAR_INIT ("deadzonestyle4", "Kart", CV_SAVE, deadzonestyle_cons_t, NULL)
+};
+
+static CV_PossibleValue_t freelookstyle_cons_t[] = {{FREELOOKSTYLE_OFF, "Off"}, {FREELOOKSTYLE_FLICK, "Flick Turn"}, {FREELOOKSTYLE_ROTATIONAL, "Rotational Turn"}, {0, NULL}};
+consvar_t cv_freelookstyle[MAXSPLITSCREENPLAYERS] = {
+	CVAR_INIT ("freelookstyle", "Flick Turn",  CV_SAVE, freelookstyle_cons_t, NULL),
+	CVAR_INIT ("freelookstyle2", "Flick Turn", CV_SAVE, freelookstyle_cons_t, NULL),
+	CVAR_INIT ("freelookstyle3", "Flick Turn", CV_SAVE, freelookstyle_cons_t, NULL),
+	CVAR_INIT ("freelookstyle4", "Flick Turn", CV_SAVE, freelookstyle_cons_t, NULL)
+};
+
+consvar_t cv_freelookrequiresbutton[MAXSPLITSCREENPLAYERS] = {
+	CVAR_INIT ("freelookrequiresbutton", "Off",  CV_SAVE, CV_YesNo, NULL),
+	CVAR_INIT ("freelookrequiresbutton2", "Off", CV_SAVE, CV_YesNo, NULL),
+	CVAR_INIT ("freelookrequiresbutton3", "Off", CV_SAVE, CV_YesNo, NULL),
+	CVAR_INIT ("freelookrequiresbutton4", "Off", CV_SAVE, CV_YesNo, NULL)
 };
 
 // allows players to use restat (server toggle)
@@ -977,10 +1002,13 @@ void G_SetGameModified(boolean silent, boolean major)
 		CONS_Alert(CONS_NOTICE, M_GetText("Record Attack data will be saved to seperate save.\n"));
 
 	// If in record attack recording, cancel it.
-	if (modeattacking)
-		MR_ModeAttackEndGame(0);
-	else if (marathonmode)
-		Command_ExitGame_f();
+	if (gamestate != GS_MENU)
+	{
+		if (modeattacking)
+			MR_ModeAttackEndGame(0);
+		else if (marathonmode)
+			Command_ExitGame_f();
+	}
 }
 
 /** Builds an original game map name from a map number.
@@ -1227,6 +1255,12 @@ fixed_t G_GetDeadZoneType(INT32 p, SINT8 type)
 		case DEADZONE_Y:
 			return cv_deadzoney[p].value;
 			break;
+		case DEADZONE_2D:
+			return cv_deadzonetwod[p].value;
+			break;
+		case DEADZONE_NONE:
+			return 0;
+			break;
 		case DEADZONE_BUTTON:
 		default:
 			return cv_deadzonet[p].value;
@@ -1234,11 +1268,14 @@ fixed_t G_GetDeadZoneType(INT32 p, SINT8 type)
 	}
 }
 
+boolean keyboardcontrolled = false;
+
 INT32 G_PlayerInputAnalog(UINT8 p, INT32 gc, boolean digital, SINT8 type)
 {
 	INT32 deviceID;
 	INT32 i;
 	INT32 deadzone = 0;
+	INT32 value = 0;
 
 	if (p >= MAXSPLITSCREENPLAYERS)
 	{
@@ -1265,7 +1302,7 @@ retrygetcontrol:
 	for (i = 0; i < MAXINPUTMAPPING; i++)
 	{
 		INT32 key = gamecontrol[p][gc][i];
-		INT32 value = 0;
+		INT32 keyvalue = 0;
 
 		// Invalid key number.
 		if (!G_KeyIsAvailable(key, deviceID, digital))
@@ -1273,11 +1310,10 @@ retrygetcontrol:
 			continue;
 		}
 
-		value = gamekeydown[deviceID][key];
-
-		if (value > deadzone)
+		keyvalue = gamekeydown[deviceID][key];
+		if (abs(keyvalue) > abs(value))
 		{
-			return value;
+			value = keyvalue;
 		}
 	}
 
@@ -1287,7 +1323,11 @@ retrygetcontrol:
 		deviceID = 0;
 		goto retrygetcontrol;
 	}
-
+	
+	if (value > deadzone)
+	{
+		return value;
+	}
 	return 0;
 }
 
@@ -1333,7 +1373,7 @@ vector3_t G_PlayerInputSensor(UINT8 p, motionsensortype_e sensor)
 
 boolean G_PlayerInputDown(UINT8 p, INT32 gc, boolean digital, SINT8 type)
 {
-	return (G_PlayerInputAnalog(p, gc, digital, type) != 0);
+	return (abs(G_PlayerInputAnalog(p, gc, digital, type)) >= JOYAXISRANGE/2);
 }
 
 // Take a magnitude of two axes, and adjust it to take out the deadzone
@@ -1404,235 +1444,6 @@ static void G_HandleAxisDeadZone(UINT8 splitnum, joystickvector2_t *joystickvect
 	}
 }
 
-// copy/pasted from the lua version of these routines
-inline static vector3_t *QuaternionMulVec3(vector3_t *out, vector3_t *a, vector4_t *b)
-{
-	fixed_t ax = a->x, ay = a->y, az = a->z, aw = 0;
-	fixed_t bx = b->x, by = b->y, bz = b->z, bw = b->a;
-
-	FV3_NormalizeEx(out, FV3_Load(out,
-		FixedMul(aw, bx) + FixedMul(ax, bw) + FixedMul(ay, bz) - FixedMul(az, by),
-		FixedMul(aw, by) - FixedMul(ax, bz) + FixedMul(ay, bw) + FixedMul(az, bx),
-		FixedMul(aw, bz) + FixedMul(ax, by) - FixedMul(ay, bx) + FixedMul(az, bw)
-	));
-
-	return out;
-}
-
-inline static fixed_t FV3_LengthSquared(const vector3_t *vec)
-{
-	return FixedMul(vec->x, vec->x) + FixedMul(vec->y, vec->y) + FixedMul(vec->z, vec->z);
-}
-
-inline static fixed_t FV3_Length(const vector3_t *vec)
-{
-	return FixedSqrt(FV3_LengthSquared(vec));
-}
-
-inline static vector4_t AngleAxis(fixed_t angle, fixed_t x, fixed_t y, fixed_t z)
-{
-	fixed_t sinangle = FINESINE(FixedAngle(angle/2) >> ANGLETOFINESHIFT);
-	fixed_t cosangle = FINECOSINE(FixedAngle(angle/2) >> ANGLETOFINESHIFT);
-	vector3_t axis = {x, y, z};
-	vector4_t result;
-
-	FV3_Normalize(&axis);
-
-	FV4_Load(&result,
-		FixedMul(axis.x, sinangle),
-		FixedMul(axis.y, sinangle),
-		FixedMul(axis.z, sinangle),
-		cosangle
-	);
-
-	return result;
-}
-
-// math sourced from this article
-// http://gyrowiki.jibbsmart.com/blog:finding-gravity-with-sensor-fusion
-// state
-fixed_t localshakinessfac[MAXSPLITSCREENPLAYERS];
-vector3_t localsmoothedaccel[MAXSPLITSCREENPLAYERS];
-vector3_t localgravityvectors[MAXSPLITSCREENPLAYERS];
-
-// the time it takes in our acceleration smoothing for 'A' to get halfway to 'B'
-#define SmoothingHalfTime (0.01)
-// thresholds of trust for accel shakiness. less shakiness = more trust
-#define ShakinessMaxThreshold (50*FRACUNIT/100)
-#define ShakinessMinThreshold (1*FRACUNIT/100)
-// when we trust the accel a lot (the controller is "still"), how quickly do we correct our gravity vector?
-#define CorrectionStillRate (FRACUNIT)
-// when we don't trust the accel (the controller is "shaky"), how quickly do we correct our gravity vector?
-#define CorrectionShakyRate (10*FRACUNIT/100)
-// if our old gravity vector is close enough to our new one, limit further corrections to this proportion of the rotation speed
-#define CorrectionGyroFactor (40*FRACUNIT/100)
-// thresholds for what's considered "close enough"
-#define CorrectionGyroMinThreshold (5*FRACUNIT/100)
-#define CorrectionGyroMaxThreshold (FRACUNIT/4)
-// no matter what, always apply a minimum of this much correction to our gravity vector
-#define CorrectionMinimumSpeed (1*FRACUNIT/100)
-
-// when holding the controller still (shaking and turning included), corrcet this quickly to resolve error
-#define CorrectionInstantRate (80*FRACUNIT/100)
-#define CorrectionInstantShake (4*FRACUNIT/100)
-#define CorrectionInstantTurn (5*FRACUNIT/100)
-
-void G_UpdateGamepadGravity(INT32 p, vector3_t gyro, vector3_t accel)
-{
-	// convert gyro input to reverse rotation
-	vector3_t invAccel = {-accel.x, -accel.y, -accel.z};
-	fixed_t correctionRate = 0;
-	// scaling is reversed, smaller time scales = larger steps in this code
-	// (1/timescale)/dt
-	fixed_t deltaseconds = FixedDiv(FRACUNIT, max(cv_timescale.value, FRACUNIT/20))/TICRATE;
-	// we don't have exp2 and we actually need it here to take timescale into account :(
-	fixed_t smoothFactor = FloatToFixed(exp2(-FixedToFloat(deltaseconds) / SmoothingHalfTime));
-	fixed_t angleRate;
-	fixed_t correctionLimit;
-	vector4_t invRotation = AngleAxis(
-		FixedMul(FV3_Length(&gyro), deltaseconds),
-		-gyro.x, 
-		-gyro.y, 
-		-gyro.z
-	);
-	vector3_t gravityDelta = {0};
-	vector3_t gravityDeltaDirection = {0};
-	vector3_t correction = {0};
-
-	if (!G_GetGamepadCanUseTilt(p)) return;
-	CONS_Debug(DBG_IMU, "= Update Gravity Delta Time: %4.3f =\n", FixedToFloat(deltaseconds));
-
-	// rotate gravity vector
-	QuaternionMulVec3(&localgravityvectors[p], &localgravityvectors[p], &invRotation);
-	QuaternionMulVec3(&localsmoothedaccel[p], &localsmoothedaccel[p], &invRotation);
-	localshakinessfac[p] = FixedMul(localshakinessfac[p], smoothFactor), 
-	FV3_SubEx(&accel, &localsmoothedaccel[p], &correction);
-	localshakinessfac[p] = max(localshakinessfac[p], FV3_Length(&correction));
-	FV3_Load(&localsmoothedaccel[p],
-		Easing_Linear(smoothFactor, accel.x, localsmoothedaccel[p].x),
-		Easing_Linear(smoothFactor, accel.y, localsmoothedaccel[p].y),
-		Easing_Linear(smoothFactor, accel.z, localsmoothedaccel[p].z)
-	);
-	
-	CONS_Debug(DBG_IMU, "Shakiness: %4.2f\n", FixedToFloat(localshakinessfac[p]));
-
-	FV3_SubEx(&invAccel, &localgravityvectors[p], &gravityDelta);
-	FV3_NormalizeEx(&gravityDelta, &gravityDeltaDirection);
-
-	if (ShakinessMaxThreshold > ShakinessMinThreshold)
-	{
-		fixed_t stillness = CLAMP(FixedDiv((localshakinessfac[p] - ShakinessMinThreshold), (ShakinessMaxThreshold - ShakinessMinThreshold)), 0, FRACUNIT);
-		correctionRate = CorrectionStillRate + FixedMul((CorrectionShakyRate - CorrectionStillRate), stillness);
-	}
-	else if (localshakinessfac[p] > ShakinessMaxThreshold)
-	{
-		correctionRate = CorrectionShakyRate;
-	}
-	else
-	{
-		correctionRate = CorrectionStillRate;
-	}
-
-	// limit in proportion to rotation rate
-	angleRate = FixedMul(FV3_Length(&gyro), M_PI_FIXED/180);
-	correctionLimit = max(FixedMul(FixedMul(angleRate, FV3_Length(&localgravityvectors[p])), CorrectionGyroFactor), CorrectionMinimumSpeed);
-
-	CONS_Debug(DBG_IMU, "Angle Rate: %4.3f\n", FixedToFloat(angleRate));
-	CONS_Debug(DBG_IMU, "Correction Limit: %4.3f\n", FixedToFloat(correctionLimit));
-
-	if (correctionRate > correctionLimit) {
-		fixed_t closeEnoughFactor;
-		if (CorrectionGyroMaxThreshold > CorrectionGyroMinThreshold)
-		{
-			closeEnoughFactor = CLAMP(FixedDiv((FV3_Length(&gravityDelta) - CorrectionGyroMinThreshold), (CorrectionGyroMaxThreshold - CorrectionGyroMinThreshold)), 0, FRACUNIT);
-		}
-		else if (FV3_Length(&gravityDelta) > CorrectionGyroMaxThreshold)
-		{
-			closeEnoughFactor = FRACUNIT;
-		}
-		else
-		{
-			closeEnoughFactor = 0;
-		}
-		
-		CONS_Debug(DBG_IMU, "'Close Enough' Fac: %4.3f\n", FixedToFloat(closeEnoughFactor));
-		correctionRate = correctionLimit + FixedMul((correctionRate - correctionLimit), closeEnoughFactor);
-	}
-
-	if (localshakinessfac[p] < CorrectionInstantShake && angleRate < CorrectionInstantTurn)
-	{
-		correctionRate = max(correctionRate, CorrectionInstantRate);
-	}
-
-	CONS_Debug(DBG_IMU, "Correction Rate: %4.2f\n", FixedToFloat(correctionRate));
-
-	FV3_Load(&correction,
-		FixedMul(gravityDelta.x, FixedMul(deltaseconds, correctionRate)),
-		FixedMul(gravityDelta.y, FixedMul(deltaseconds, correctionRate)),
-		FixedMul(gravityDelta.z, FixedMul(deltaseconds, correctionRate))
-	);
-	if ((FV3_LengthSquared(&correction) < FV3_LengthSquared(&gravityDelta)))
-	{
-		FV3_Add(&localgravityvectors[p], &correction);
-	}
-	else
-	{
-		FV3_Load(&localgravityvectors[p], invAccel.x, invAccel.y, invAccel.z);
-	}
-}
-
-INT32 G_GetGamepadTilt(INT32 p)
-{	
-	fixed_t tilt;
-	fixed_t curve;
-	if (!G_GetGamepadCanUseTilt(p)) return 0;
-	tilt = CLAMP(FixedDiv(G_GetGamepadGravity(p).x + MAXGAMEPADTILT, 2*MAXGAMEPADTILT), 0, FRACUNIT);
-	CONS_Debug(DBG_IMU, "Tilt: %4.2f\n", FixedToFloat(tilt));
-	
-	curve = FINESINE(FixedAngle(180*(tilt-FRACUNIT/2))>>ANGLETOFINESHIFT);
-	CONS_Debug(DBG_IMU, "Pinched Tilt: %4.2f\n", FixedToFloat(curve));
-	
-	return (JOYAXISRANGE * curve)/FRACUNIT;
-}
-
-vector3_t G_GetGamepadGravity(INT32 p)
-{
-	const vector3_t zero = {0, -ACCELEROMETERGRAVITY, 0};
-	if (!G_GetGamepadCanUseTilt(p)) return zero;
-	return localgravityvectors[p];
-}
-
-vector3_t G_GetGamepadShake(INT32 p)
-{
-	vector3_t accel = {0};
-	if (!G_GetGamepadCanUseTilt(p)) return accel;
-	accel = G_PlayerInputSensor(p, ACCELEROMETER);
-	FV3_Add(&accel, &localgravityvectors[p]);
-
-	return accel;
-}
-
-boolean G_GetGamepadCanUseTilt(INT32 p)
-{
-	if (p >= MAXSPLITSCREENPLAYERS)
-	{
-#ifdef PARANOIA
-		CONS_Debug(DBG_GAMELOGIC, "G_GetGamepadCanUseTilt: Invalid player ID %d\n", p);
-#endif
-		return false;
-	}
-
-	return (I_ControllerSupportsSensorAccelerometer(p) && I_ControllerSupportsSensorGyro(p));
-}
-#undef ShakinessMaxThreshold
-#undef ShakinessMinThreshold
-#undef CorrectionStillRate
-#undef CorrectionShakyRate
-#undef CorrectionGyroFactor
-#undef CorrectionGyroMinThreshold
-#undef CorrectionGyroMaxThreshold
-#undef CorrectionMinimumSpeed
-
 //
 // G_BuildTiccmd
 // Builds a ticcmd from all of the available inputs
@@ -1699,7 +1510,12 @@ void G_BuildTiccmd(ticcmd_t *cmd, INT32 realtics, UINT8 ssplayer)
 	{
 		vector3_t accel = G_PlayerInputSensor(forplayer, ACCELEROMETER);
 		vector3_t gyro = G_PlayerInputSensor(forplayer, GYROSCOPE);
-		G_UpdateGamepadGravity(forplayer, gyro, accel);
+
+		G_UpdateGamepadAutoCalibration(forplayer, accel, gyro,
+			(menustack[0] == MN_OP_CONTROLSETUP));
+
+		G_UpdateGamepadGyro(forplayer, gyro);
+		G_UpdateGamepadGravity(forplayer, G_GetGamepadCalibratedGyro(forplayer), accel);
 	}
 
 	// why build a ticcmd if we're paused?
@@ -1715,13 +1531,34 @@ void G_BuildTiccmd(ticcmd_t *cmd, INT32 realtics, UINT8 ssplayer)
 		return;
 	}
 
+	// This is what RR does so I guess its fine???
+	if (menustack[0] || chat_on || CON_Ready())
+	{
+		cmd->flags |= TICCMD_TYPING;
+
+		if (hu_keystrokes)
+		{
+			cmd->flags |= TICCMD_KEYSTROKE;
+		}
+
+		if (!(spectating || objectplacing))
+		{
+			if (player->sneakertimer || player->recoverydash)
+				cmd->forwardmove = MAXPLMOVE;	// 50
+		}
+
+		G_DoCameraTurn(cmd, realtics, ssplayer, player);
+
+		return;
+	}
+
 	joystickvector.xaxis = G_PlayerInputAnalog(forplayer, gc_turnright, false, DEADZONE_X) - G_PlayerInputAnalog(forplayer, gc_turnleft, false, DEADZONE_X);
 	joystickvector.yaxis = 0;
 	G_HandleAxisDeadZone(forplayer, &joystickvector);
 
 	// tilt control never has deadzone
 	// if stick input is used gradually cancel out tilt based on stick intensity
-	if (cv_tiltcontrol[forplayer].value == 1)
+	if (cv_tiltcontrol[forplayer].value == TILTCONTROL_STEER || cv_tiltcontrol[forplayer].value == TILTCONTROL_ON)
 	{
 		fixed_t rate = FixedDiv(abs(joystickvector.xaxis), JOYAXISRANGE);
 		accelerometertilt = 
@@ -1743,7 +1580,7 @@ void G_BuildTiccmd(ticcmd_t *cmd, INT32 realtics, UINT8 ssplayer)
 	}
 
 	forward = side = 0;
-	if (cv_tiltcontrol[forplayer].value == 1 && (!spectating))
+	if ((cv_tiltcontrol[forplayer].value == TILTCONTROL_STEER || cv_tiltcontrol[forplayer].value == TILTCONTROL_ON) && (!spectating))
 	{
 		tspeed = accelerometertilt;
 	}
@@ -1776,16 +1613,11 @@ void G_BuildTiccmd(ticcmd_t *cmd, INT32 realtics, UINT8 ssplayer)
 
 	cmd->turning = 0;
 
-	if (cv_tiltcontrol[forplayer].value == 1)
+	if ((!spectating) && (cv_tiltcontrol[forplayer].value == TILTCONTROL_STEER || cv_tiltcontrol[forplayer].value == TILTCONTROL_ON))
 	{
 		cmd->turning -= (tspeed * KART_FULLTURN) / JOYAXISRANGE;
 		cmd->angle -= (tspeed * KART_FULLTURN) / JOYAXISRANGE;
 		side += (accelerometertilt * 4) / JOYAXISRANGE;
-
-		//todo: control spectator camera using the gyro
-		// if (spectating)
-		// {
-		// }
 	}
 	else if (joystickvector.xaxis != 0)
 	{
@@ -1798,8 +1630,28 @@ void G_BuildTiccmd(ticcmd_t *cmd, INT32 realtics, UINT8 ssplayer)
 	if (spectating)
 	{
 		INT32 mousex = gamekeydown[0][KEY_MOUSEMOVE+3] - gamekeydown[0][KEY_MOUSEMOVE+2];
-		cmd->turning -= (mousex * 8) * (encoremode ? -1 : 1);
 		cmd->angle -= (mousex * 8) * (encoremode ? -1 : 1);
+	}
+
+	//control spectator camera using the gyro
+	// player space gyro from http://gyrowiki.jibbsmart.com/blog:player-space-gyro-and-alternatives-explained
+	if (spectating && (cv_tiltcontrol[forplayer].value == TILTCONTROL_CAME || cv_tiltcontrol[forplayer].value == TILTCONTROL_ON))
+	{
+		fixed_t deltaseconds = FixedDiv(FRACUNIT, max(cv_timescale.value, FRACUNIT/20))/TICRATE;
+		fixed_t yawRelaxFactor = 141*FRACUNIT/100;
+		vector3_t gyro = G_GetGamepadCalibratedGyro(forplayer);
+		vector3_t gravnorm = G_GetGamepadGravity(forplayer);
+		vector2_t gyroYZ = {gyro.y, gyro.z};
+
+		// use world yaw for yaw direction, local combined yaw for magnitude
+		FV3_Normalize(&gravnorm);
+		fixed_t worldYaw = FixedMul(gyro.y, gravnorm.y) + FixedMul(gyro.z, gravnorm.z); // dot product but just yaw and roll
+
+		fixed_t yaw = intsign(worldYaw) * (encoremode ? -1 : 1) *
+			min(FixedMul(-abs(worldYaw), yawRelaxFactor), FV2_Magnitude(&gyroYZ));
+
+		cmd->angle -= FixedMul(yaw, deltaseconds*180)/FRACUNIT;
+		cmd->aiming -= FixedMul(gyro.x, deltaseconds*180)/FRACUNIT;
 	}
 
 	// Digital users can input diagonal-back for shallow turns.
@@ -1812,6 +1664,7 @@ void G_BuildTiccmd(ticcmd_t *cmd, INT32 realtics, UINT8 ssplayer)
 	if (cv_litesteer[forplayer].value && joystickvector.yaxis >= JOYAXISRANGE && abs(cmd->angle) == KART_FULLTURN)
 	{
 		// >= beacuse some analog devices can go past JOYAXISRANGE (?!)
+		cmd->turning /= 2;	// mine: make this show up in the input disp (we respect tilt control why not this too)
 		cmd->angle /= 2;
 	}
 
@@ -1934,16 +1787,6 @@ void G_BuildTiccmd(ticcmd_t *cmd, INT32 realtics, UINT8 ssplayer)
 	cmd->sidemove	 += (SINT8)side;
 	cmd->flags = 0;
 
-	if (chat_on || CON_Ready())
-	{
-		cmd->flags |= TICCMD_TYPING;
-
-		if (hu_keystrokes)
-		{
-			cmd->flags |= TICCMD_KEYSTROKE;
-		}
-	}
-
 	/* 	Lua: Allow this hook to overwrite ticcmd.
 		We check if we're actually in a level because for some reason this Hook would run in menus and on the titlescreen otherwise.
 		Be aware that within this hook, nothing but this player's cmd can be edited (otherwise we'd run in some pretty bad synching problems since this is clientsided, or something)
@@ -1977,32 +1820,29 @@ void G_BuildTiccmd(ticcmd_t *cmd, INT32 realtics, UINT8 ssplayer)
 		cmd->turning = KART_FULLTURN;
 	else if (cmd->turning < -KART_FULLTURN)
 		cmd->turning = -KART_FULLTURN;
-
-	if (cmd->angle > KART_FULLTURN)
-		cmd->angle = KART_FULLTURN;
-	else if (cmd->angle < -KART_FULLTURN)
-		cmd->angle = -KART_FULLTURN;
+		
+	if (!spectating)
+	{
+		if (cmd->angle > KART_FULLTURN)
+			cmd->angle = KART_FULLTURN;
+		else if (cmd->angle < -KART_FULLTURN)
+			cmd->angle = -KART_FULLTURN;
+	}
 
 	if (cmd->throwdir > KART_FULLTURN)
 		cmd->throwdir = KART_FULLTURN;
 	else if (cmd->throwdir < -KART_FULLTURN)
 		cmd->throwdir = -KART_FULLTURN;
 
-	if (G_GetGamepadCanUseTilt(forplayer) && cv_tiltcontrol[forplayer].value)
+	if (G_GetGamepadCanUseTilt(forplayer) && (cv_tiltcontrol[forplayer].value == TILTCONTROL_STEER || cv_tiltcontrol[forplayer].value == TILTCONTROL_ON))
 	{
 		fixed_t tilt = G_GetGamepadGravity(forplayer).x;
-		vector3_t shake = G_GetGamepadShake(forplayer);
+		// vector3_t shake = G_GetGamepadShake(forplayer);
 
-		if (cv_tiltcontrol[forplayer].value == 1)
-		{
-			//cmd->tilt = INT8_MAX*tilt/FRACUNIT;
+		cmd->flags |= TICCMD_USINGTILT;
+		if (abs(tilt) > MAXGAMEPADTILT)
+			cmd->flags |= TICCMD_EXCESSTILT;
 
-			cmd->flags |= TICCMD_USINGTILT;
-			if (abs(tilt) > MAXGAMEPADTILT)
-				cmd->flags |= TICCMD_EXCESSTILT;
-		}
-
-		CONS_Debug(DBG_IMU, "Shake: %4.2f\n", FixedToFloat(FV3_Length(&shake)));
 		//cmd->shake = CLAMP((GAMEPADSHAKETHRESHOLD*FV3_Length(&shake))/FRACUNIT, 0, UINT8_MAX);
 
 		//CONS_Debug(DBG_IMU, "CMD Tilt: %d, Shake: %d\n", cmd->tilt, cmd->shake);
@@ -2069,9 +1909,9 @@ void weaponPrefChange4(void)
 }
 
 //
-// G_DoLoadLevel
+// G_DoLoadLevelEx
 //
-void G_DoLoadLevel(boolean resetplayer)
+void G_DoLoadLevelEx(boolean resetplayer, gamestate_t newstate)
 {
 	boolean doAutomate = false;
 	INT32 i;
@@ -2089,27 +1929,27 @@ void G_DoLoadLevel(boolean resetplayer)
 	if (gamestate == GS_VOTING)
 		Y_EndVote();
 
-	// cleanup
-	if (titlemapinaction == TITLEMAP_LOADING)
+	// Is this actually necessary? Doesn't F_StartTitleScreen already do a significantly more comprehensive check?
+	if (newstate == GS_TITLESCREEN)
 	{
 		if (gamemap < 1 || gamemap > nummapheaders)
 		{
+			G_SetGamestate(GS_TITLESCREEN);
+			titlemapinaction = false;
+
 			Z_Free(titlemap);
 			titlemap = NULL; // let's not infinite recursion ok
+
 			Command_ExitGame_f();
 			return;
 		}
-
-		titlemapinaction = TITLEMAP_RUNNING;
 	}
-	else
-		titlemapinaction = TITLEMAP_OFF;
 
 	// Doing this matches HOSTMOD behavior.
 	// Is that desired? IDK
-	doAutomate = (gamestate != GS_LEVEL);
+	doAutomate = (gamestate != GS_LEVEL && newstate == GS_LEVEL);
 
-	G_SetGamestate(GS_LEVEL);
+	G_SetGamestate(newstate);
 	I_UpdateMouseGrab();
 
 	for (i = 0; i < MAXPLAYERS; i++)
@@ -2131,10 +1971,43 @@ void G_DoLoadLevel(boolean resetplayer)
 	Z_CheckHeap(-2);
 #endif
 
+	if (roundqueue.writetextmap == true)
+	{
+		if (roundqueue.size > 0)
+		{
+			G_GetNextMap();
+
+			// roundqueue is wiped after the last round, but
+			// preserve this to track state into the Podium!
+			roundqueue.writetextmap = true;
+
+			G_NextLevel();
+			return;
+		}
+		/*else // TODO: restore when we have podium.
+		{
+			// Podium: writetextmap is finished. Yay!
+			HU_DoCEcho(va("Congratulations,\\%s!\\Check the console!", cv_playername[0].string));
+
+			S_StartSound(NULL, sfx_yeeeah);
+
+			CONS_Printf("\n\n\x83""writetextmap: Find your TEXTMAPs in %s\n", srb2home);
+
+			roundqueue.writetextmap = false;
+		}*/
+	}
+
 	for (i = 0; i <= r_splitscreen; i++)
 	{
 		if (camera[i].chase)
 			P_ResetCamera(&players[displayplayers[i]], &camera[i]);
+		
+		// reset freelook stuff
+		camera[i].freelook_held = false;
+		camera[i].freelook_pitch = 0;
+		camera[i].freelook_pitch_add = 0;
+		camera[i].freelook_yaw = 0;
+		camera[i].freelook_yaw_add = 0;
 	}
 
 	// clear cmd building stuff
@@ -2156,6 +2029,13 @@ void G_DoLoadLevel(boolean resetplayer)
 
 		Automate_Run(AEV_ROUNDSTART);
 	}
+
+	Automate_Run(AEV_LEVELSTART);
+}
+
+void G_DoLoadLevel(boolean resetplayer)
+{
+	G_DoLoadLevelEx(resetplayer, GS_LEVEL);
 }
 
 //
@@ -2178,7 +2058,7 @@ void G_StartTitleCard(void)
 	ST_startTitleCard();
 
 	// start the title card
-	WipeStageTitle = (!titlemapinaction);
+	WipeStageTitle = (gamestate == GS_LEVEL);
 }
 
 //
@@ -2207,7 +2087,6 @@ boolean G_IsTitleCardAvailable(void)
 }
 
 INT32 pausedelay = 0;
-boolean pausebreakkey = false;
 static INT32 camtoggledelay[MAXSPLITSCREENPLAYERS];
 static INT32 spectatedelay[MAXSPLITSCREENPLAYERS];
 static INT32 respawndelay[MAXSPLITSCREENPLAYERS];
@@ -2243,13 +2122,20 @@ boolean G_Responder(event_t *ev)
 		return false;
 	}
 
-	if (gamestate == GS_LEVEL)
+	if (Playing())
 	{
+		// If you're playing, chat is real.
+		// Neatly sidesteps a class of bugs where whenever we add a
+		// new gamestate accessible in netplay, chat was console-only.
 		if (HU_Responder(ev))
 		{
 			hu_keystrokes = true;
 			return true; // chat ate the event
 		}
+	}
+
+	if (gamestate == GS_LEVEL)
+	{
 		if (AM_Responder(ev))
 			return true; // automap ate it
 		// map the event (key/mouse/joy) to a gamecontrol
@@ -2265,12 +2151,6 @@ boolean G_Responder(event_t *ev)
 	}
 	else if (gamestate == GS_CUTSCENE)
 	{
-		if (HU_Responder(ev))
-		{
-			hu_keystrokes = true;
-			return true; // chat ate the event
-		}
-
 		if (F_CutsceneResponder(ev))
 		{
 			D_StartTitle();
@@ -2279,12 +2159,6 @@ boolean G_Responder(event_t *ev)
 	}
 	else if (gamestate == GS_CREDITS) // todo: keep ending here?
 	{
-		if (HU_Responder(ev))
-		{
-			hu_keystrokes = true;
-			return true; // chat ate the event
-		}
-
 		if (F_CreditResponder(ev))
 		{
 			// Skip credits for everyone
@@ -2297,12 +2171,6 @@ boolean G_Responder(event_t *ev)
 	}
 	else if (gamestate == GS_BLANCREDITS)
 	{
-		if (HU_Responder(ev))
-		{
-			hu_keystrokes = true;
-			return true; // chat ate the event
-		}
-
 		if (F_CreditResponder(ev))
 		{
 			// Skip credits for everyone
@@ -2315,12 +2183,6 @@ boolean G_Responder(event_t *ev)
 	}
 	else if (gamestate == GS_SECRETCREDITS)
 	{
-		if (HU_Responder(ev))
-		{
-			hu_keystrokes = true;
-			return true; // chat ate the event
-		}
-
 		if (F_CreditResponder(ev))
 		{
 			// Skip credits for everyone
@@ -2331,12 +2193,6 @@ boolean G_Responder(event_t *ev)
 			return true;
 		}
 	}
-	else if (gamestate == GS_INTERMISSION || gamestate == GS_VOTING || gamestate == GS_EVALUATION)
-		if (HU_Responder(ev))
-		{
-			hu_keystrokes = true;
-			return true; // chat ate the event
-		}
 
 	// allow spy mode changes even during the demo
 	if (gamestate == GS_LEVEL && ev->type == ev_keydown
@@ -2412,7 +2268,6 @@ boolean G_Responder(event_t *ev)
 			{
 				if (modeattacking && !demo.playback && (gamestate == GS_LEVEL))
 				{
-					pausebreakkey = (ev->data1 == KEY_PAUSE);
 					if (menustack[0] || pausedelay < 0 || leveltime < 2)
 						return true;
 
@@ -2787,6 +2642,8 @@ void G_ResetViews(boolean resetfreecam)
 //
 void G_Ticker(boolean run)
 {
+	TracyCZone(__zone, true);
+
 	UINT32 i;
 	INT32 buf;
 	ticcmd_t *cmd;
@@ -2943,10 +2800,6 @@ void G_Ticker(boolean run)
 			HU_Ticker();
 			break;
 
-		case GS_TIMEATTACK:
-			F_MenuPresTicker(run);
-			break;
-
 		case GS_INTRO:
 			if (run)
 				F_IntroTicker();
@@ -2988,6 +2841,10 @@ void G_Ticker(boolean run)
 
 			F_MenuPresTicker(run);
 			F_TitleScreenTicker(run);
+			break;
+
+		case GS_MENU:
+			F_MenuPresTicker(run);
 			break;
 
 		case GS_WAITINGPLAYERS:
@@ -3035,6 +2892,8 @@ void G_Ticker(boolean run)
 			memset(player_name_changes, 0, sizeof player_name_changes);
 		}
 	}
+
+	TracyCZoneEnd(__zone);
 }
 
 //
@@ -3204,9 +3063,13 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 
 	uint8_t public_key[PUBKEYLENGTH];
 
+	char clan[MAXCLANTAG];
+
 	// SRB2kart
 	INT32 itemtype;
 	INT32 itemamount;
+	INT32 itemreservetype;
+	INT32 itemreserveamount;
 	INT32 itemroulette;
 	INT32 previtemroulette;
 	INT32 roulettetype;
@@ -3228,6 +3091,21 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 	boolean jitterlegacy = false;
 
 	tic_t laptime[LAP__MAX];
+
+	// Keep stuff shit
+	UINT16 ksflags;
+
+	UINT16 ksrocketsneakertimer;
+
+	UINT16 ksinvincibilitytimer;
+
+	UINT16 kssmonitortimer;
+	UINT16 kssmonitorexpiring;
+	UINT16 ksmaxsmonitortime;
+
+	INT16 ksgrowshrinktimer;
+
+	UINT16 ksflametimer;
 
 	// This needs to be first, to permit it to wipe extra information
 	jointime = players[player].jointime;
@@ -3286,6 +3164,7 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 	pflags = (players[player].pflags & (PF_WANTSTOJOIN|PF_KICKSTARTACCEL|PF_SHRINKME|PF_SHRINKACTIVE|PF_FLIPCAM));
 
 	memcpy(&public_key, &players[player].public_key, sizeof(public_key));
+	strncpy(clan, players[player].clan, MAXCLANTAG);
 
 	// SRB2kart
 	if (betweenmaps || leveltime <= starttime || spectator == true)
@@ -3295,6 +3174,8 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 		roulettetype = KROULETTETYPE_NORMAL;
 		itemtype = 0;
 		itemamount = 0;
+		itemreservetype = 0;
+		itemreserveamount = 0;
 		growshrinktimer = 0;
 		bubblehealth = 0;
 		bumper = ((gametypes[gametype]->rules & GTR_BUMPERS) ? K_StartingBumperCount() : 0);
@@ -3323,6 +3204,16 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 		starposttime = 0;
 		prevcheck = 0;
 		nextcheck = 0;
+
+		// keepstuff
+		ksflags = 0;
+		ksrocketsneakertimer = 0;
+		ksinvincibilitytimer = 0;
+		kssmonitortimer = 0;
+		kssmonitorexpiring = 0;
+		ksmaxsmonitortime = 0;
+		ksgrowshrinktimer = 0;
+		ksflametimer = 0;
 
 		for (i = 0; i < LAP__MAX; i++)
 		{
@@ -3382,12 +3273,36 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 			itemamount = players[player].itemamount;
 		}
 
+		itemreservetype = players[player].itemreservetype;
+		itemreserveamount = players[player].itemreserveamount;
+
 		// Keep Shrink status, remove Grow status
 		// Alt. Shrink is a powerup, so don't keep that.
 		if (players[player].growshrinktimer < 0 && !K_IsKartItemAlternate(KITEM_SHRINK))
 			growshrinktimer = players[player].growshrinktimer;
 		else
 			growshrinktimer = 0;
+
+		// keepstuff
+		ksflags = 0;
+		ksrocketsneakertimer = players[player].rocketsneakertimer;
+		ksinvincibilitytimer = players[player].invincibilitytimer;
+		kssmonitortimer = players[player].smonitortimer;
+		kssmonitorexpiring = players[player].smonitorexpiring;
+		ksmaxsmonitortime = players[player].maxsmonitortime;
+		ksgrowshrinktimer = players[player].growshrinktimer;
+		ksflametimer = players[player].flametimer;
+
+		if (ksrocketsneakertimer)
+			ksflags |= KEEPSTUFF_ROCKET;
+		if (ksinvincibilitytimer)
+			ksflags |= KEEPSTUFF_INVIN;
+		if (kssmonitortimer || kssmonitorexpiring || ksmaxsmonitortime)
+			ksflags |= KEEPSTUFF_SMON;
+		if (ksgrowshrinktimer)
+			ksflags |= KEEPSTUFF_GROWSHRINK;
+		if (ksflametimer)
+			ksflags |= KEEPSTUFF_FLAME;
 
 		// deplete your item stack if you died with zero bubble health
 		bubblehealth = players[player].bubblehealth;
@@ -3539,6 +3454,8 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 	p->roulettetype = roulettetype;
 	p->itemtype = itemtype;
 	p->itemamount = itemamount;
+	p->itemreservetype = itemreservetype;
+	p->itemreserveamount = itemreserveamount;
 	p->growshrinktimer = growshrinktimer;
 	p->bubblehealth = bubblehealth;
 	p->bumper = bumper;
@@ -3549,6 +3466,16 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 	p->nocontrol = nocontrol;
 	p->kickstartaccel = kickstartaccel;
 	p->jitterlegacy = jitterlegacy;
+
+	// keepstuff
+	p->keepstuff.flags = ksflags;
+	p->keepstuff.rocketsneakertimer = ksrocketsneakertimer;
+	p->keepstuff.invincibilitytimer = ksinvincibilitytimer;
+	p->keepstuff.smonitortimer = kssmonitortimer;
+	p->keepstuff.smonitorexpiring = kssmonitorexpiring;
+	p->keepstuff.maxsmonitortime = ksmaxsmonitortime;
+	p->keepstuff.growshrinktimer = ksgrowshrinktimer;
+	p->keepstuff.flametimer = ksflametimer;
 
 	p->ringvolume = 255;
 	p->ringtransparency = 255;
@@ -3564,6 +3491,7 @@ void G_PlayerReborn(INT32 player, boolean betweenmaps)
 	K_BotReborn(p);
 
 	memcpy(&p->public_key, &public_key, sizeof(p->public_key));
+	strncpy(p->clan, clan, MAXCLANTAG);
 
 	if (follower)
 		P_RemoveMobj(follower);
@@ -4593,8 +4521,7 @@ INT16 G_SometimesGetDifferentGametype(UINT8 prefgametype)
 //
 UINT8 G_GetGametypeColor(INT16 gt)
 {
-	if (modeattacking // == ATTACKING_TIME
-	|| gamestate == GS_TIMEATTACK)
+	if (modeattacking)
 		return orangemap[0];
 
 	if (gametypes[gt]->color)
@@ -5145,12 +5072,213 @@ void G_GPCupIntoRoundQueue(cupheader_t *cup, UINT8 setgametype, boolean setencor
 	}
 }
 
+static UINT8 G_GetRoundQueuePosition(void)
+{
+	UINT8 position = roundqueue.position;
+	boolean permitrank = false;
+	/*if (grandprixinfo.gp == true
+		&& grandprixinfo.gamespeed >= KARTSPEED_NORMAL)
+	{
+		// On A rank pace? Then you get a chance for S rank!
+		permitrank = (K_CalculateGPPercent(&grandprixinfo.rank) >= K_SealedStarEntryRequirement(&grandprixinfo.rank));
+
+		// If you're on Master, a win floats you to rank-restricted levels for free.
+		// (This is a different class of challenge!)
+		if (grandprixinfo.masterbots && grandprixinfo.rank.position <= 1)
+			permitrank = true;
+	}*/
+
+	while (position < roundqueue.size
+		&& (roundqueue.entries[position].mapnum >= nummapheaders
+		|| mapheaderinfo[roundqueue.entries[position].mapnum] == NULL
+		|| (permitrank == false && roundqueue.entries[position].rankrestricted == true)))
+	{
+		// Skip all restricted queue entries.
+		position++;
+	}
+
+	return position;
+}
+
+// gets the nextmap number WITHOUT ANY GODDAMN SIDE EFFECTS!
+// any gametype changes or roundqueue updates should happen in G_GetNextMap or elsewhere
+mapnum_t G_CheckNextMap(boolean noadvancemap)
+{
+	mapnum_t currentmap = G_GamestateUsesLevel() ? gamemap-1 : prevmap;
+	//boolean spec = G_IsSpecialStage(currentmap);
+	INT32 i;
+
+	// Kill nextmapoverride if it's not a safe move
+	if (!G_MapIsSafe(nextmapoverride))
+	{
+		// At least beat the programmer/host over the head for it
+		CONS_Alert(CONS_WARNING, "Overriding map ID %d is unsafe!", nextmapoverride);
+		nextmapoverride = 0;
+	}
+
+	if (nextmapoverride != 0)
+	{
+		return nextmapoverride-1;
+	}
+	else if (roundqueue.size > 0)
+	{
+		UINT8 position = G_GetRoundQueuePosition();
+		if (position < roundqueue.size)
+		{
+			// The next entry in the queue is valid; set it as nextmap!
+			return roundqueue.entries[position].mapnum;
+		}
+		else if (grandprixinfo.gp == true)
+		{
+			// In GP, we're now ready to go to the ceremony.
+			return NEXTMAP_CEREMONY;
+		}
+	}
+	else if (grandprixinfo.gp == true)
+	{
+		// Fast And Rapid Testing
+		// this codepath is exclusively accessible through console/command line
+		return currentmap;
+	}
+
+	// no special cases? time to cycle maps!
+	mapnum_t newmap = NEXTMAP_INVALID;
+	UINT32 tolflag = G_TOLFlag(gametype);
+	mapnum_t cm;
+
+	if (true/*!(gametyperules & GTR_NOCUPSELECT)*/)
+	{
+		cupheader_t *cup = mapheaderinfo[gamemap-1]->cup;
+		UINT8 gettingresult = 0;
+
+		while (cup)
+		{
+			// Not unlocked? Grab the next result afterwards
+			/*if (!marathonmode && M_CupLocked(cup))
+			{
+				cup = cup->next;
+				gettingresult = 1;
+				continue;
+			}*/
+
+			for (i = 0; i < cup->numlevels; i++)
+			{
+				cm = cup->cachedlevels[i];
+
+				// Not valid?
+				if (cm >= nummapheaders
+					|| !mapheaderinfo[cm]
+					|| mapheaderinfo[cm]->lumpnum == LUMPERROR
+					|| !(mapheaderinfo[cm]->typeoflevel & tolflag)
+					|| (!marathonmode && M_MapLocked(cm+1)))
+					continue;
+
+				// If the map is in multiple cups, only consider the first one valid.
+				if (mapheaderinfo[cm]->cup != cup)
+				{
+					continue;
+				}
+
+				// Grab the first valid after the map you're on
+				if (gettingresult)
+				{
+					newmap = cm;
+					gettingresult = 2;
+					break;
+				}
+
+				// Not the map you're on?
+				if (cm != currentmap)
+				{
+					continue;
+				}
+
+				// Ok, this is the current map, time to get the next
+				gettingresult = 1;
+			}
+
+			// We have a good nextmap?
+			if (gettingresult == 2)
+			{
+				break;
+			}
+
+			// Ok, iterate to the next
+			cup = cup->next;
+		}
+	}
+
+	// still nothing? just go through maps sequentially...
+	if (newmap == NEXTMAP_INVALID)
+	{
+		cm = currentmap;
+
+		do
+		{
+			if (++cm >= nummapheaders)
+				cm = 0;
+
+			if (!mapheaderinfo[cm]
+				|| mapheaderinfo[cm]->lumpnum == LUMPERROR
+				|| !(mapheaderinfo[cm]->typeoflevel & tolflag)
+				|| (mapheaderinfo[cm]->menuflags & LF2_HIDEINMENU))
+			{
+				continue;
+			}
+
+			if (M_MapLocked(cm + 1) == true)
+			{
+				// We haven't earned this one.
+				continue;
+			}
+
+			break;
+		} while (cm != currentmap);
+
+		newmap = cm;
+	}
+
+	if (!noadvancemap && K_CanChangeRules(true))
+	{
+		switch (cv_advancemap.value)
+		{
+			case 0: // Stay on same map.
+				return currentmap;
+			case 3: // Voting screen.
+				for (i = 0; i < MAXPLAYERS; i++)
+				{
+					if (!playeringame[i])
+						continue;
+					if (players[i].spectator)
+						continue;
+					break;
+				}
+				if (i != MAXPLAYERS)
+					return NEXTMAP_VOTING;
+			/* FALLTHRU */
+			case 2: // Go to random map.
+				return NEXTMAP_RANDOM;
+			default:
+				// Loop back around
+				return newmap < NEXTMAP_SPECIAL ? newmap : G_GetFirstMapOfGametype(gametype);
+		}
+	}
+	else
+	{
+		return newmap;
+	}
+}
+
+// Tests if a given map number is safe to go to. If not, this returns false.
+boolean G_MapIsSafe(mapnum_t map)
+{
+	return (map != NEXTMAP_INVALID &&
+		(map >= NEXTMAP_SPECIAL || (map < nummapheaders && mapheaderinfo[map] &&
+					    mapheaderinfo[map]->lumpnum != LUMPERROR)));
+}
+
 void G_GetNextMap(void)
 {
-	//boolean spec = G_IsSpecialStage(prevmap+1);
-	INT32 i;
-	boolean setalready = false;
-
 	if (!server)
 	{
 		// Server is authoriative, not you
@@ -5177,11 +5305,10 @@ void G_GetNextMap(void)
 
 	// go to next level
 	// nextmap is 0-based, unlike gamemap
+	nextmap = G_CheckNextMap(false);
+
 	if (nextmapoverride != 0)
 	{
-		nextmap = (nextmapoverride-1);
-		setalready = true;
-
 		if (nextmap < nummapheaders && mapheaderinfo[nextmap])
 		{
 			if ((mapheaderinfo[nextmap]->typeoflevel & G_TOLFlag(gametype)) == 0)
@@ -5219,73 +5346,43 @@ void G_GetNextMap(void)
 	}
 	else if (roundqueue.size > 0)
 	{
-		boolean permitrank = false;
-		/*if (grandprixinfo.gp == true
-			&& grandprixinfo.gamespeed >= KARTSPEED_NORMAL)
+		UINT8 position = G_GetRoundQueuePosition();
+
+		if (position < roundqueue.size)
 		{
-			// On A rank pace? Then you get a chance for S rank!
-			permitrank = (K_CalculateGPPercent(&grandprixinfo.rank) >= K_SealedStarEntryRequirement(&grandprixinfo.rank));
+			deferencoremode = roundqueue.entries[position].encore;
 
-			// If you're on Master, a win floats you to rank-restricted levels for free.
-			// (This is a different class of challenge!)
-			if (grandprixinfo.masterbots && grandprixinfo.rank.position <= 1)
-				permitrank = true;
-		}*/
-
-		while (roundqueue.position < roundqueue.size
-			&& (roundqueue.entries[roundqueue.position].mapnum >= nummapheaders
-			|| mapheaderinfo[roundqueue.entries[roundqueue.position].mapnum] == NULL
-			|| (permitrank == false && roundqueue.entries[roundqueue.position].rankrestricted == true)))
-		{
-			// Skip all restricted queue entries.
-			roundqueue.position++;
-		}
-
-		if (roundqueue.position < roundqueue.size)
-		{
-			// The next entry in the queue is valid; set it as nextmap!
-			nextmap = roundqueue.entries[roundqueue.position].mapnum;
-			deferencoremode = roundqueue.entries[roundqueue.position].encore;
-
-			// And we handle gametype changes, too.
-			if (roundqueue.entries[roundqueue.position].gametype != gametype)
+			// Handle gametype changes.
+			if (roundqueue.entries[position].gametype != gametype)
 			{
 				INT32 lastgametype = gametype;
-				G_SetGametype(roundqueue.entries[roundqueue.position].gametype);
+				G_SetGametype(roundqueue.entries[position].gametype);
 				D_GameTypeChanged(lastgametype);
 			}
 
 			// Is this special..?
-			forcespecialstage = roundqueue.entries[roundqueue.position].rankrestricted;
+			forcespecialstage = roundqueue.entries[position].rankrestricted;
 
 			// On entering roundqueue mode, kill the non-PWR between-round scores.
 			// This makes it viable as a future tournament mode base.
-			if (roundqueue.position == 0)
+			if (position == 0)
 			{
 				forceresetplayers = true;
 			}
 
 			// Handle primary queue position update.
-			roundqueue.position++;
+			roundqueue.position = position + 1;
 			if (grandprixinfo.gp == false || gametype == GT_RACE) // roundqueue.entries[0].gametype
 			{
 				roundqueue.roundnum++;
 			}
-
-			setalready = true;
 		}
 		else
 		{
 			// Wipe the queue info.
 			memset(&roundqueue, 0, sizeof(struct roundqueue));
 
-			if (grandprixinfo.gp == true)
-			{
-				// In GP, we're now ready to go to the ceremony.
-				nextmap = NEXTMAP_CEREMONY;
-				setalready = true;
-			}
-			else
+			if (grandprixinfo.gp == false)
 			{
 				// On exiting roundqueue mode, kill the non-PWR between-round scores.
 				// This prevents future tournament winners from carrying their wins out.
@@ -5296,154 +5393,9 @@ void G_GetNextMap(void)
 		// Make sure the next D_MapChange sends updated roundqueue state.
 		roundqueue.netcommunicate = true;
 	}
-	else if (grandprixinfo.gp == true)
-	{
-		// Fast And Rapid Testing
-		// this codepath is exclusively accessible through console/command line
-		nextmap = prevmap;
-		setalready = true;
-	}
-
-	if (setalready == false)
-	{
-		UINT32 tolflag = G_TOLFlag(gametype);
-		register INT16 cm;
-
-		if (true/*!(gametyperules & GTR_NOCUPSELECT)*/)
-		{
-			cupheader_t *cup = mapheaderinfo[gamemap-1]->cup;
-			UINT8 gettingresult = 0;
-
-			while (cup)
-			{
-				// Not unlocked? Grab the next result afterwards
-				/*if (!marathonmode && M_CupLocked(cup))
-				{
-					cup = cup->next;
-					gettingresult = 1;
-					continue;
-				}*/
-
-				for (i = 0; i < cup->numlevels; i++)
-				{
-					cm = cup->cachedlevels[i];
-
-					// Not valid?
-					if (cm >= nummapheaders
-						|| !mapheaderinfo[cm]
-						|| mapheaderinfo[cm]->lumpnum == LUMPERROR
-						|| !(mapheaderinfo[cm]->typeoflevel & tolflag)
-						|| (!marathonmode && M_MapLocked(cm+1)))
-						continue;
-
-					// If the map is in multiple cups, only consider the first one valid.
-					if (mapheaderinfo[cm]->cup != cup)
-					{
-						continue;
-					}
-
-					// Grab the first valid after the map you're on
-					if (gettingresult)
-					{
-						nextmap = cm;
-						gettingresult = 2;
-						break;
-					}
-
-					// Not the map you're on?
-					if (cm != prevmap)
-					{
-						continue;
-					}
-
-					// Ok, this is the current map, time to get the next
-					gettingresult = 1;
-				}
-
-				// We have a good nextmap?
-				if (gettingresult == 2)
-				{
-					break;
-				}
-
-				// Ok, iterate to the next
-				cup = cup->next;
-			}
-
-			// Didn't get a nextmap before reaching the end?
-			if (gettingresult != 2)
-			{
-				nextmap = NEXTMAP_CEREMONY; // ceremonymap
-			}
-		}
-		else
-		{
-			cm = prevmap;
-
-			do
-			{
-				if (++cm >= nummapheaders)
-					cm = 0;
-
-				if (!mapheaderinfo[cm]
-					|| mapheaderinfo[cm]->lumpnum == LUMPERROR
-					|| !(mapheaderinfo[cm]->typeoflevel & tolflag)
-					|| (mapheaderinfo[cm]->menuflags & LF2_HIDEINMENU))
-				{
-					continue;
-				}
-
-				if (M_MapLocked(cm + 1) == true)
-				{
-					// We haven't earned this one.
-					continue;
-				}
-
-				break;
-			} while (cm != prevmap);
-
-			nextmap = cm;
-		}
-
-		if (K_CanChangeRules(true))
-		{
-			switch (cv_advancemap.value)
-			{
-				case 0: // Stay on same map.
-					nextmap = prevmap;
-					break;
-				case 3: // Voting screen.
-				{
-					for (i = 0; i < MAXPLAYERS; i++)
-					{
-						if (!playeringame[i])
-							continue;
-						if (players[i].spectator)
-							continue;
-						break;
-					}
-					if (i != MAXPLAYERS)
-					{
-						nextmap = NEXTMAP_VOTING;
-						break;
-					}
-				}
-				/* FALLTHRU */
-				case 2: // Go to random map.
-					nextmap = G_RandMap(G_TOLFlag(gametype), prevmap, false, 0, false, NULL);
-					break;
-				default:
-					if (nextmap >= NEXTMAP_SPECIAL) // Loop back around
-					{
-						nextmap = G_GetFirstMapOfGametype(gametype);
-					}
-					break;
-			}
-		}
-	}
 
 	// We are committed to this map now.
-	if (nextmap == NEXTMAP_INVALID || (nextmap < NEXTMAP_SPECIAL && (nextmap >= nummapheaders || !mapheaderinfo[nextmap] || mapheaderinfo[nextmap]->lumpnum == LUMPERROR)))
+	if (!G_MapIsSafe(nextmap))
 		I_Error("G_GetNextMap: Internal map ID %d not found (nummapheaders = %d)\n", nextmap, nummapheaders);
 
 #if 0 // This is a surprise tool that will help us later.
@@ -5549,14 +5501,25 @@ void G_AfterIntermission(void)
 
 	HU_ClearCEcho();
 
+	if (demo.savemode == DSM_TITLEENTRY)
+		M_AbortVirtualKeyboard();
+
 	if (demo.playback)
 	{
 		G_StopDemo();
 
 		if (demo.inreplayhut)
-			M_EnterMenu(MN_MISC_REPLAYHUT, true, 0);
+		{
+			// Setup menu stack so we can back out of the menu as per usual.
+			M_RestoreMenuStack(false);
+			modeattacking = ATTACKING_MENU;
+		}
 		else
-			D_StartTitle();
+		{
+			M_ClearMenusEx(false, true);
+			D_ClearState();
+			M_StartControlPanel();
+		}
 
 		return;
 	}
@@ -5591,8 +5554,22 @@ void G_AfterIntermission(void)
 //
 void G_NextLevel(void)
 {
-	if (nextmap >= NEXTMAP_SPECIAL)
+	if (nextmap == NEXTMAP_RANDOM)
 	{
+		nextmap = G_RandMap(G_TOLFlag(gametype), prevmap, false, 0, false, NULL);
+	}
+	else if (nextmap >= NEXTMAP_SPECIAL)
+	{
+		// TODO: remove when we have podium
+		if (roundqueue.writetextmap == true && roundqueue.size == 0)
+		{
+			S_StartSound(NULL, sfx_yeeeah);
+
+			CONS_Printf("\n\n\x83""writetextmap: Find your TEXTMAPs in %s\n", srb2home);
+
+			roundqueue.writetextmap = false;
+		}
+
 		G_EndGame();
 		return;
 	}
@@ -5717,7 +5694,8 @@ void G_EndGame(void)
 	{
 		if (nextmap == NEXTMAP_CEREMONY) // end game with ceremony
 		{
-			D_StartTitle(); //F_StartEnding(); -- temporary
+			//D_StartTitle(); //F_StartEnding(); -- temporary
+			M_RestoreMenuStack(false);
 			return;
 		}
 		if (nextmap == NEXTMAP_CREDITS) // end game with credits
@@ -5732,8 +5710,29 @@ void G_EndGame(void)
 		}
 	}
 
-	// direct or competitive multiplayer, so go back to title screen.
-	D_StartTitle();
+	// In a netgame, don't unwittingly boot everyone.
+	if (netgame)
+	{
+		S_StopMusic();
+		G_SetGamestate(GS_WAITINGPLAYERS); // hack to prevent a command repeat
+
+		if (server)
+		{
+			UINT16 map = G_GetFirstMapOfGametype(gametype)+1;
+
+			if (map > nummapheaders)
+				I_Error("G_EndGame: No valid map ID found!?");
+
+			COM_BufAddText(va("map %s\n", G_BuildMapName(map)));
+		}
+
+		return;
+	}
+
+	// Time to return to the menu.
+	M_ClearMenusEx(false, true);
+	D_ClearState();
+	M_StartControlPanel();
 }
 
 //
@@ -5757,7 +5756,7 @@ static void DataCorrupt(UINT8 *corrupted)
 			gdfolder = srb2home;
 
 		I_Error(*corrupted == 1
-		      ? "Game data is not for SRB2Kart v2.\nDelete %s (maybe in %s) and try again."
+		      ? "Game data is not for BlanKart.\nDelete %s (maybe in %s) and try again."
 		      : "Corrupt game data file.\nDelete %s (maybe in %s) and try again.",
 		        gamedatafilename, gdfolder);
 	}
@@ -6176,12 +6175,12 @@ void G_LoadGame(UINT32 slot, mapnum_t mapoverride)
 	if (!fastcmp((const char *)save.p, (const char *)vcheck))
 	{
 #ifdef SAVEGAME_OTHERVERSIONS
-		M_StartMessage(M_GetText("Save game from different version.\nYou can load this savegame, but\nsaving afterwards will be disabled.\n\nDo you want to continue anyway?\n\n(Press 'Y' to confirm)\n"),
-		               M_ForceLoadGameResponse, MM_YESNO);
+		M_StartMessage2("Save Version Mismatch", M_GetText("Save game from different version.\nYou can load this savegame, but\nsaving afterwards will be disabled.\n\nDo you want to continue anyway?\n"),
+		               M_ForceLoadGameResponse, MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
 		//Freeing done by the callback function of the above message
 #else
 		M_ClearMenus(true); // so ESC backs out to title
-		M_StartMessage(M_GetText("Save game from different version\n\nPress ESC\n"), NULL, MM_NOTHING);
+		M_StartMessage2("Invalid Save", M_GetText("Save game from different version\n"), MB_NONE, MM_NOTHING, "Press any key", NULL);
 		Command_ExitGame_f();
 		P_SaveBufferFree(&save);
 
@@ -6202,7 +6201,7 @@ void G_LoadGame(UINT32 slot, mapnum_t mapoverride)
 	if (!P_LoadGame(&save, mapoverride))
 	{
 		M_ClearMenus(true); // so ESC backs out to title
-		M_StartMessage(M_GetText("Savegame file corrupted\n\nPress ESC\n"), NULL, MM_NOTHING);
+		M_StartMessage2("Invalid Save", M_GetText("Savegame file corrupted\n"), MB_NONE, MM_NOTHING, "Press any key", NULL);
 		Command_ExitGame_f();
 		Z_Free(save.buffer);
 		save.p = save.buffer = NULL;
@@ -6513,14 +6512,11 @@ void G_InitNew(UINT8 pencoremode, mapnum_t map, boolean resetplayer, boolean ski
 		return;
 	}
 
+	g_reloadingMap = (map == gamemap);
 	gamemap = map;
-
-	maptol = mapheaderinfo[gamemap-1]->typeoflevel;
-	globalweather = mapheaderinfo[gamemap-1]->weather;
 
 	// Don't carry over custom music change to another map.
 	mapmusflags |= MUSIC_RELOADRESET;
-
 	automapactive = false;
 	imcontinuing = false;
 
@@ -6785,16 +6781,9 @@ mapnum_t G_FindMapByNameOrCode(const char *mapname, char **realmapnamep)
 			return gamemap;
 		else if (mapname[0] == '+') // next map
 		{
-			//TODO: FIXME
-			// THIS CURRENTLY ALWAYS RETURNS ZERO. FIGURE OUT WHY.
-			G_GetNextMap();
-
-			if (nextmap < NEXTMAP_INVALID)
-				return nextmap;
-			else
-				return 0;
+			newmapnum = G_CheckNextMap(true);
+			return newmapnum >= NEXTMAP_SPECIAL ? 0 : newmapnum+1;
 		}
-
 	}
 
 	/* Now detect map number in base 10, which no one asked for. */

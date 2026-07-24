@@ -48,6 +48,8 @@ TYPEDEF (player_t);
 TYPEDEF (sonicloopcamvars_t);
 TYPEDEF (sonicloopvars_t);
 TYPEDEF (saltyhop_t);
+TYPEDEF (keepstuff_t);
+TYPEDEF (playermagnet_t);
 
 // d_clisrv.h
 TYPEDEF (clientcmd_pak);
@@ -179,6 +181,10 @@ TYPEDEF (botcontroller_t);
 // k_brightmap.h
 TYPEDEF (brightmapStorage_t);
 
+// k_cluster.hpp
+TYPEDEF (clusternode_t);
+TYPEDEF (clusterdata_t);
+
 // k_follower.h
 TYPEDEF (follower_t);
 TYPEDEF (followercategory_t);
@@ -187,13 +193,14 @@ TYPEDEF (followercategory_t);
 TYPEDEF (trackingResult_t);
 TYPEDEF (servermods_t);
 
-// k_menu.h
+// m_menu.h
 TYPEDEF (menucolor_t);
+TYPEDEF (menuitempart_t);
+TYPEDEF (menuitemstyle_t);
 TYPEDEF (menuitem_t);
+TYPEDEF (menupaneldef_t);
+TYPEDEF (menupanelinst_t);
 TYPEDEF (menu_t);
-TYPEDEF (menucmd_t);
-TYPEDEF (setup_player_t);
-TYPEDEF (modedesc_t);
 
 // k_pathfind.h
 TYPEDEF (pathfindnode_t);
@@ -244,6 +251,7 @@ TYPEDEF (vector2_t);
 TYPEDEF (f_vector2_t);
 TYPEDEF (vector3_t);
 TYPEDEF (f_vector3_t);
+TYPEDEF (vector3_64_t);
 TYPEDEF (vector4_t);
 TYPEDEF (matrix_t);
 
@@ -389,6 +397,7 @@ TYPEDEF (visffloor_t);
 TYPEDEF (portal_t);
 
 // r_skins.h
+TYPEDEF (kartvoiceinfo_t);
 TYPEDEF (kartvoice_t);
 TYPEDEF (skin_t);
 

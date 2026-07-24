@@ -15,6 +15,8 @@
 #include "doomstat.h"
 #include "g_game.h"
 #include "g_input.h"
+#include "g_state.h"
+#include "m_menu.h"
 #include "p_local.h"
 #include "z_zone.h"
 #include "s_sound.h"
@@ -30,6 +32,7 @@
 #include "r_fps.h"
 #include "r_main.h"
 #include "f_finale.h"
+#include "hu_stuff.h"
 
 // Object place
 #include "m_cheat.h"
@@ -45,6 +48,12 @@
 #include "k_items.h" // ItemBGone
 #include "k_specialstage.h"
 #include "k_grandprix.h"
+
+#include "radio_finish.h"
+
+#include "i_gamepad.h"
+
+#include <tracy/tracy/TracyC.h>
 
 #ifdef PARANOIA
 #include "deh_tables.h" // MOBJTYPE_LIST
@@ -479,11 +488,12 @@ mobj_t *P_SetTarget2(mobj_t **mop, mobj_t *targ
 //
 static void P_RunThinkers(void)
 {
+	TracyCZone(__zone, true);
 	size_t i;
 
 	for (i = 0; i < NUM_ACTIVETHINKERLISTS; i++)
 	{
-		ps_thlist_times[i] = I_GetPreciseTime();
+		PS_START_TIMING(ps_thlist_times[i]);
 		for (currentthinker = thlist[i].next; currentthinker != &thlist[i]; currentthinker = currentthinker->next)
 		{
 #ifdef PARANOIA
@@ -491,15 +501,17 @@ static void P_RunThinkers(void)
 #endif
 			currentthinker->function(currentthinker);
 		}
-		ps_thlist_times[i] = I_GetPreciseTime() - ps_thlist_times[i];
+		PS_STOP_TIMING(ps_thlist_times[i]);
 	}
 
 	if (gametypes[gametype]->rules & GTR_PAPERITEMS)
 		K_RunPaperItemSpawners();
 
-	ps_acs_time = I_GetPreciseTime();
+	PS_START_TIMING(ps_acs_time);
 	ACS_Tick();
-	ps_acs_time = I_GetPreciseTime() - ps_acs_time;
+	PS_STOP_TIMING(ps_acs_time);
+	
+	TracyCZoneEnd(__zone);
 }
 
 //
@@ -642,6 +654,111 @@ static inline void P_DoTeamStuff(void)
 	}
 }
 
+static inline fixed_t WrapFixed(fixed_t value, fixed_t min, fixed_t max)
+{
+	return ((value - min) % (max - min)) + min;
+}
+static fixed_t FixedAngleDifference(fixed_t angle1, fixed_t angle2 )
+{
+    fixed_t diff = ( angle2 - angle1 + (180<<FRACBITS) ) % (360<<FRACBITS) - (180<<FRACBITS);
+    return diff < -(180<<FRACBITS) ? diff + (360<<FRACBITS) : diff;
+}
+
+static void P_HandleCameraFreelookYaw(UINT8 pnum, player_t *player, camera_t *cam)
+{
+	if (menustack[0])
+		return;
+
+	if (P_IsDisplayPlayer(player))
+	{
+		fixed_t angle = 0;
+
+		if (cv_freelookrequiresbutton[pnum].value && (!cam->freelook_held))
+		{
+			angle = -cam->freelook_yaw;
+		}
+		else
+		{
+			switch (cv_freelookstyle[pnum].value)
+			{
+				case FREELOOKSTYLE_FLICK:
+					{
+						INT32 flickstick_xaxis = G_PlayerInputAnalog(pnum, gc_flickstick_right, false, DEADZONE_NONE) - G_PlayerInputAnalog(pnum, gc_flickstick_left, false, DEADZONE_NONE);
+						INT32 flickstick_yaxis = G_PlayerInputAnalog(pnum, gc_flickstick_back, false, DEADZONE_NONE) - G_PlayerInputAnalog(pnum, gc_flickstick_forward, false, DEADZONE_NONE);
+						fixed_t tilt = FixedHypot(abs(flickstick_xaxis) * FRACUNIT, abs(flickstick_yaxis) * FRACUNIT);
+
+						if (abs(tilt) >= ((JOYAXISRANGE * G_GetDeadZoneType(pnum, DEADZONE_2D))))
+						{
+							double radians = atan2(-flickstick_xaxis, -flickstick_yaxis);
+							angle = WrapFixed(FixedAngleDifference(cam->freelook_yaw, FloatToFixed(radians * (180.0 / M_PI))), 0<<FRACBITS, 360<<FRACBITS);
+						}
+						else
+						{
+							angle = -cam->freelook_yaw;
+						}
+					}
+					break;
+				case FREELOOKSTYLE_ROTATIONAL:
+					{
+						INT32 flickstick_xaxis = G_PlayerInputAnalog(pnum, gc_flickstick_right, false, DEADZONE_X) - G_PlayerInputAnalog(pnum, gc_flickstick_left, false, DEADZONE_X);
+						if (flickstick_xaxis == 0 && 
+							(((player->cmd.buttons & (BT_ACCELERATE|BT_BRAKE)) != 0 && !(player->spectator || cam->freecam)) ||
+							((player->spectator || cam->freecam) && G_PlayerInputDown(pnum, gc_camreset, false, DEADZONE_BUTTON)))
+						)
+						{
+							angle = -cam->freelook_yaw;
+						}
+						else
+						{
+							angle = FixedMul((TICRATE<<FRACBITS)/8, FixedDiv(abs(flickstick_xaxis), JOYAXISRANGE)) * -intsign(flickstick_xaxis);
+						}
+					}
+					break;
+				default:
+					angle = -cam->freelook_yaw;
+					break;
+			}
+		}
+		angle = min(abs(angle), TICRATE<<FRACBITS) * intsign(angle);
+
+		// gyro aiming
+		if (G_GetGamepadCanUseTilt(pnum)
+			&& (cv_tiltcontrol[pnum].value == TILTCONTROL_CAME || cv_tiltcontrol[pnum].value == TILTCONTROL_ON)
+			&& G_PlayerInputDown(pnum, gc_freelook, false, DEADZONE_BUTTON)
+		)
+		{
+			fixed_t deltaseconds = FixedDiv(FRACUNIT, max(cv_timescale.value, FRACUNIT/20))/TICRATE;
+			fixed_t yawRelaxFactor = 141*FRACUNIT/100;
+			vector3_t gyro = G_GetGamepadCalibratedGyro(pnum);
+			vector3_t gravnorm = G_GetGamepadGravity(pnum);
+			vector2_t gyroYZ = {gyro.y, gyro.z};
+			
+			// use world yaw for yaw direction, local combined yaw for magnitude
+			FV3_Normalize(&gravnorm);
+			fixed_t worldYaw = FixedMul(gyro.y, gravnorm.y) + FixedMul(gyro.z, gravnorm.z); // dot product but just yaw and roll
+			
+			fixed_t yaw = intsign(worldYaw) * (encoremode ? -1 : 1) *
+			min(FixedMul(-abs(worldYaw), yawRelaxFactor), FV2_Magnitude(&gyroYZ));
+			
+			cam->freelook_yaw_add = (cam->freelook_yaw_add - FixedMul(yaw, deltaseconds)) % (360<<FRACBITS);
+		}
+		else
+		{
+			cam->freelook_yaw_add = 0;
+		}
+
+		if (cam->freelook_yaw+angle < -180*FRACUNIT)
+		{
+			cam->freelook_yaw += 360*FRACUNIT;
+		}
+		else if (cam->freelook_yaw+angle > 180*FRACUNIT)
+		{
+			cam->freelook_yaw -= 360*FRACUNIT;
+		}
+		cam->freelook_yaw = (cam->freelook_yaw + angle) % (360<<FRACBITS);
+	}
+}
+
 void P_RunChaseCameras(void)
 {
 	UINT8 i;
@@ -650,16 +767,33 @@ void P_RunChaseCameras(void)
 	{
 		if (camera[i].chase)
 		{
-			player_t *p = &players[displayplayers[i]];
+			INT32 forplayer = displayplayers[i];
+			player_t *p = &players[forplayer];
 			camera_t *cam = &camera[i];
 
-			if (p->mo && p->cmd.throwdir != 0)
+			// client sided
+			if (P_IsDisplayPlayer(p) && G_PlayerInputDown(i, gc_freelook, false, DEADZONE_BUTTON))
 			{
-				if (p->speed < 6 * p->mo->scale && abs(cam->dpad_y_held) < 2*TICRATE)
-					cam->dpad_y_held += intsign(p->cmd.throwdir);
+				// instantly able to move camera
+				cam->freelook_held = true;
+
+				// gamecontrol aiming
+				cam->freelook_pitch = (45*FixedDiv(p->cmd.throwdir, KART_FULLTURN));
+				// gyro aiming
+				if (G_GetGamepadCanUseTilt(i) && (cv_tiltcontrol[i].value == TILTCONTROL_CAME || cv_tiltcontrol[i].value == TILTCONTROL_ON))
+				{
+					fixed_t deltaseconds = FixedDiv(FRACUNIT, max(cv_timescale.value, FRACUNIT/20))/TICRATE;
+					vector3_t gyro = G_GetGamepadCalibratedGyro(i);
+					cam->freelook_pitch_add -= FixedMul(gyro.x, deltaseconds);
+				}
 			}
 			else
-				cam->dpad_y_held = 0;
+			{
+				cam->freelook_held = false;
+				cam->freelook_pitch = 0;
+				cam->freelook_pitch_add = 0;
+			}
+			P_HandleCameraFreelookYaw(i, p, cam);
 
 			P_MoveChaseCamera(p, cam, false);
 		}
@@ -671,6 +805,8 @@ void P_RunChaseCameras(void)
 //
 void P_Ticker(boolean run)
 {
+	TracyCZone(__zone, true);
+
 	INT32 i;
 
 	thinkersCompleted = false;
@@ -701,6 +837,8 @@ void P_Ticker(boolean run)
 			R_UpdateViewInterpolation();
 			P_MapEnd();
 			S_SetStackAdjustmentStart();
+
+			TracyCZoneEnd(__zone);
 			return;
 		}
 	}
@@ -717,6 +855,9 @@ void P_Ticker(boolean run)
 		}
 		else
 			P_RunChaseCameras();	// special case: allow freecam to MOVE during pause!
+		
+			
+		TracyCZoneEnd(__zone);
 		return;
 	}
 
@@ -749,28 +890,39 @@ void P_Ticker(boolean run)
 			}
 		}
 
-		ps_lua_mobjhooks = 0;
-		ps_checkposition_calls = 0;
+		ps_lua_mobjhooks.value.i = 0;
+		ps_checkposition_calls.value.i = 0;
 
-		LUA_HOOK(PreThinkFrame);
+		{
+			TracyCZoneN(__zone, "LUA_PreThinkFrame", true);
+			PS_START_TIMING(ps_lua_prethinkframe_time);
+			LUA_HookPreThinkFrame();
+			PS_STOP_TIMING(ps_lua_prethinkframe_time);
+			TracyCZoneEnd(__zone);
+		}
 
-		ps_playerthink_time = I_GetPreciseTime();
+		PS_START_TIMING(ps_playerthink_time);
 
 		K_UpdateClusterPoints();
 		K_UpdateAllPlayerPositions();
 
 		// OK! Now that we got all of that sorted, players can think!
 		UINT8 p = 0;
-		for (i = 0; i < MAXPLAYERS; i++)
 		{
-			if (playeringame[i] && players[i].mo && !P_MobjWasRemoved(players[i].mo))
+			TracyCZoneN(__zone, "PlayerThink", true);
+			for (i = 0; i < MAXPLAYERS; i++)
 			{
-				P_PlayerThink(&players[i]);
-				K_KartPlayerHUDUpdate(&players[i]);
-
-				if (!players[i].spectator)
+				if (playeringame[i] && players[i].mo && !P_MobjWasRemoved(players[i].mo))
+				{
+					TracyCMessage(player_names[i], strlen(player_names[i]));
+					P_PlayerThink(&players[i]);
+					K_KartPlayerHUDUpdate(&players[i]);
+					
+					if (!players[i].spectator)
 					p++;
+				}
 			}
+			TracyCZoneEnd(__zone);
 		}
 
 		if (p > (MAXPLAYERS / 2))
@@ -781,7 +933,7 @@ void P_Ticker(boolean run)
 			antibumptime = max(p, antibumptime);
 		}
 
-		ps_playerthink_time = I_GetPreciseTime() - ps_playerthink_time;
+		PS_STOP_TIMING(ps_playerthink_time);
 	}
 
 	// Keep track of how long they've been playing!
@@ -789,9 +941,9 @@ void P_Ticker(boolean run)
 
 	if (run)
 	{
-		ps_thinkertime = I_GetPreciseTime();
+		PS_START_TIMING(ps_thinkertime);
 		P_RunThinkers();
-		ps_thinkertime = I_GetPreciseTime() - ps_thinkertime;
+		PS_STOP_TIMING(ps_thinkertime);
 		thinkersCompleted = true;
 
 		// Run any "after all the other thinkers" stuff
@@ -820,64 +972,67 @@ void P_Ticker(boolean run)
 
 					ps_bots[i].total = I_GetPreciseTime() - t;
 					ps_bots[i].isBot = true;
-					ps_botticcmd_time += ps_bots[i].total;
+					ps_botticcmd_time.value.p += ps_bots[i].total;
 				}
 			}
 		}
 
-		// Bosses have a punchy start, so no position.
-		if (bossinfo.boss == true)
+		if (gamestate == GS_LEVEL)
 		{
-			if (leveltime == 0)
+			// Bosses have a punchy start, so no position.
+			if (bossinfo.boss == true)
 			{
-				S_ChangeMusicEx(mapmusname, mapmusflags, true, mapmusposition, 0, 0);
-				S_ShowMusicCredit(0, 5*TICRATE, 0);
-			}
-		}
-		// Plays the music after the starting countdown.
-		else
-		{
-			// Change timing of start music based on gametypes[gametype]->rules
-			tic_t startingtime = (gametypes[gametype]->rules & GTR_NOCOUNTDOWN) ? introtime : starttime;
-
-			if (!(titlemapinaction == TITLEMAP_RUNNING))
-			{
-				if (leveltime == (startingtime + (TICRATE/2)))
+				if (leveltime == 0)
 				{
-					// Plays the music after the starting countdown.
 					S_ChangeMusicEx(mapmusname, mapmusflags, true, mapmusposition, 0, 0);
 					S_ShowMusicCredit(0, 5*TICRATE, 0);
 				}
-				else if (startingtime != introtime)
-				{
-					if (!(gametypes[gametype]->rules & GTR_NOCOUNTDOWN))
-					{
-						if (leveltime == startingtime-(3*TICRATE))
-						{
-							S_StartSound(NULL, sfx_s3ka7); // 3,
-						}
-						else if ((leveltime == startingtime-(2*TICRATE)) || (leveltime == starttime-TICRATE))
-						{
-							S_StartSound(NULL, sfx_s3ka7); // 2, 1,
-						}
-						else if (leveltime == startingtime)
-						{
-							S_StartSound(NULL, sfx_s3kad); // GO!
-						}
-					}
+			}
+			// Plays the music after the starting countdown.
+			else
+			{
+				// Change timing of start music based on gametypes[gametype]->rules
+				tic_t startingtime = (gametypes[gametype]->rules & GTR_NOCOUNTDOWN) ? introtime : starttime;
 
-					if (leveltime < startingtime) // SRB2Kart
-						S_ChangeMusicInternal(((grandprixinfo.gp == true
-						) ? "gpstrt" : (encoremode ? "estart" : "kstart")), false); // yes this will be spammed otherwise encore and some stuff WILL overwrite it
-					else if (leveltime == startingtime) // The GO! sound stops the level start ambience
-						S_StopMusic();
+				if (!(titlemapinaction == TITLEMAP_RUNNING))
+				{
+					if (leveltime == (startingtime + (TICRATE/2)))
+					{
+						// Plays the music after the starting countdown.
+						S_ChangeMusicEx(mapmusname, mapmusflags, true, mapmusposition, 0, 0);
+						S_ShowMusicCredit(0, 5*TICRATE, 0);
+					}
+					else if (startingtime != introtime)
+					{
+						if (!(gametypes[gametype]->rules & GTR_NOCOUNTDOWN))
+						{
+							if (leveltime == startingtime-(3*TICRATE))
+							{
+								S_StartSound(NULL, sfx_s3ka7); // 3,
+							}
+							else if ((leveltime == startingtime-(2*TICRATE)) || (leveltime == starttime-TICRATE))
+							{
+								S_StartSound(NULL, sfx_s3ka7); // 2, 1,
+							}
+							else if (leveltime == startingtime)
+							{
+								S_StartSound(NULL, sfx_s3kad); // GO!
+							}
+						}
+
+						if (leveltime < startingtime) // SRB2Kart
+							S_ChangeMusicInternal(((grandprixinfo.gp == true
+							) ? "gpstrt" : (encoremode ? "estart" : "kstart")), false); // yes this will be spammed otherwise encore and some stuff WILL overwrite it
+							else if (leveltime == startingtime) // The GO! sound stops the level start ambience
+								S_StopMusic();
+					}
 				}
 			}
 		}
 
-		ps_lua_thinkframe_time = I_GetPreciseTime();
+		PS_START_TIMING(ps_lua_thinkframe_time);
 		LUA_HookThinkFrame();
-		ps_lua_thinkframe_time = I_GetPreciseTime() - ps_lua_thinkframe_time;
+		PS_STOP_TIMING(ps_lua_thinkframe_time);
 	}
 
 	// Run shield positioning
@@ -955,8 +1110,13 @@ void P_Ticker(boolean run)
 			G_WriteAllGhostTics();
 
 			if (cv_recordmultiplayerdemos.value && (demo.savemode == DSM_NOTSAVING || demo.savemode == DSM_WILLAUTOSAVE))
-				if (demo.savebutton && demo.savebutton + 3*TICRATE < leveltime && G_PlayerInputDown(0, gc_lookback, false, DEADZONE_BUTTON))
+				if (demo.savebutton && demo.savebutton + 3*TICRATE < leveltime && G_PlayerInputDown(0, gc_lookback, false, DEADZONE_BUTTON) && !menustack[0] && !chat_on)
+				{
 					demo.savemode = DSM_TITLEENTRY;
+					M_OpenVirtualKeyboard(&demo.titlenameinput, demo.titlename, &replaysave);
+					M_StartControlPanel();
+					M_EnterMenu(MN_TYPINGDUMMY, false, 0);
+				}
 		}
 		else if (demo.playback) // Use Ghost data for consistency checks.
 		{
@@ -987,9 +1147,16 @@ void P_Ticker(boolean run)
 		P_RunChaseCameras();
 	}
 
+	if (run && !levelloading && leveltime && (!dedicated))
+	{
+		RR_ridersFinishTick();
+	}
+
 	if (run)
 	{
-		LUA_HOOK(PostThinkFrame);
+		PS_START_TIMING(ps_lua_postthinkframe_time);
+		LUA_HookPostThinkFrame();
+		PS_STOP_TIMING(ps_lua_postthinkframe_time);
 
 		R_UpdateLevelInterpolators();
 
@@ -1027,4 +1194,5 @@ void P_Ticker(boolean run)
 	}
 
 //	Z_CheckMemCleanup();
+	TracyCZoneEnd(__zone);
 }

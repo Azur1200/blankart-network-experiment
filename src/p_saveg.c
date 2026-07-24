@@ -11,6 +11,7 @@
 /// \file  p_saveg.c
 /// \brief Archiving: SaveGame I/O
 
+#include "doomdata.h"
 #include "doomdef.h"
 #include "byteptr.h"
 #include "d_main.h"
@@ -38,6 +39,7 @@
 #include "p_slopes.h"
 
 // SRB2Kart
+#include "k_kart.h"
 #include "k_battle.h"
 #include "k_pwrlv.h"
 #include "k_terrain.h"
@@ -526,6 +528,8 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].speed);
 		SYNC(players[i].lastspeed);
 		SYNC(players[i].deadtimer);
+		SYNC(players[i].deadbounces);
+		SYNCBOOLEAN(players[i].extendeddeath);
 		SYNC(players[i].exiting);
 
 		////////////////////////////
@@ -614,9 +618,13 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].distancetofinishprev);
 		RSYNC(players[i].currentwaypoint);
 		RSYNC(players[i].nextwaypoint);
+		SYNCBOOLEAN(players[i].onbadwaypoint);
 		SYNC(players[i].bigwaypointgap);
 		SYNC(players[i].airtime);
 		SYNC(players[i].startboost);
+
+		SYNC(players[i].distancefromcluster);
+		SYNC(players[i].distancefrombestfit);
 
 		SYNC(players[i].dropdash);
 		SYNC(players[i].respawn);
@@ -628,6 +636,17 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].flipovertimer);
 		SYNC(players[i].flipoverangle);
 		SYNC(players[i].squishedtimer);
+		SYNC(players[i].crash_state);
+		SYNC(players[i].crash_rot);
+		SYNC(players[i].crash_yaw);
+		SYNC(players[i].crash_elapsed);
+		SYNC(players[i].crash_reorient_start);
+		SYNC(players[i].crash_zoffset);
+		SYNC(players[i].crash_zoffset_delta);
+		SYNC(players[i].crash_zoffset_lerp);
+		SYNC(players[i].crash_side);
+		SYNCBOOLEAN(players[i].crash_bumpme);
+		SYNC(players[i].crashtimer);
 		SYNC(players[i].instashield);
 		SYNC(players[i].wipeoutslow);
 		SYNC(players[i].justbumped);
@@ -641,8 +660,14 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].driftboost);
 		SYNC(players[i].airdriftspeed);
 		SYNC(players[i].nulldrift);
-		SYNC(players[i].nulldrifttilt);
+		SYNC(players[i].karttilt);
+		SYNC(players[i].karttiltmomentum);
 		SYNC(players[i].nulldrifttime);
+
+		SYNC(players[i].kartmagnet.factor);
+		SYNC(players[i].kartmagnet.base_speed);
+		SYNC(players[i].kartmagnet.target_speed);
+		SYNC(players[i].kartmagnet.target_gradient);
 
 		SYNC(players[i].recoverydashcharge);
 		SYNC(players[i].recoverydash);
@@ -652,6 +677,7 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].aizdriftturn);
 		SYNC(players[i].slipdashcharge);
 		SYNC(players[i].slipdashdir);
+		SYNC(players[i].airthrustdir);
 
 		SYNC(players[i].offroad);
 		SYNC(players[i].tiregrease);
@@ -711,6 +737,8 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].ringboost);
 		SYNC(players[i].ringtime);
 		SYNC(players[i].superring);
+		SYNC(players[i].superringleeway);
+		SYNC(players[i].superringdrag);
 		SYNC(players[i].nextringaward);
 		SYNC(players[i].ringvolume);
 		SYNC(players[i].ringtransparency);
@@ -758,6 +786,7 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].growshrinktimer);
 		SYNC(players[i].growcancel);
 		SYNC(players[i].altshrinktimeshit);
+		SYNCBOOLEAN(players[i].inarrowbullet);
 		RSYNC(players[i].arrowbullet);
 
 		SYNC(players[i].rocketsneakertimer);
@@ -862,6 +891,23 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].itemusecooldownmax);
 
 		P_SyncMem(save, players[i].public_key, PUBKEYLENGTH);
+
+		SYNC(players[i].bumpyroadside);
+
+		// keepstuff_t
+		SYNC(players[i].keepstuff.flags);
+		SYNC(players[i].keepstuff.rocketsneakertimer);
+		SYNC(players[i].keepstuff.invincibilitytimer);
+		SYNC(players[i].keepstuff.smonitortimer);
+		SYNC(players[i].keepstuff.smonitorexpiring);
+		SYNC(players[i].keepstuff.maxsmonitortime);
+		SYNC(players[i].keepstuff.growshrinktimer);
+		SYNC(players[i].keepstuff.flametimer);
+
+		SYNC(players[i].itemreservetype);
+		SYNC(players[i].itemreserveamount);
+
+		SYNC(players[i].dashareapower);
 	}
 	TracyCZoneEnd(__zone);
 }
@@ -1647,7 +1693,7 @@ static void DiffLines(const line_t *li, const line_t *spawnli, UINT8 diff[])
 
 	DIFFNE(li, activation, LD_ACTIVATION);
 
-	if (li->sidenum[0] != 0xffff)
+	if (li->sidenum[0] != NO_INDEX)
 	{
 		si = &sides[li->sidenum[0]];
 		spawnsi = &spawnsides[li->sidenum[0]];
@@ -1657,7 +1703,7 @@ static void DiffLines(const line_t *li, const line_t *spawnli, UINT8 diff[])
 		DIFFNE(si, bottomtexture, LD_S1BOTTEX);
 		DIFFNE(si, midtexture, LD_S1MIDTEX);
 	}
-	if (li->sidenum[1] != 0xffff)
+	if (li->sidenum[1] != NO_INDEX)
 	{
 		si = &sides[li->sidenum[1]];
 		spawnsi = &spawnsides[li->sidenum[1]];
@@ -4073,6 +4119,8 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 	}
 	else
 	{
+		g_reloadingMap = false;
+
 		if (!gamemap || gamemap > nummapheaders || !mapheaderinfo[gamemap-1])
 			I_Error("P_NetUnArchiveMisc: Internal map ID %d not found (nummapheaders = %d)", gamemap-1, nummapheaders);
 
@@ -4126,6 +4174,7 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 			if (!P_LoadLevel(true, resending))
 			{
 				CONS_Alert(CONS_ERROR, M_GetText("Can't load the level!\n"));
+				TracyCZoneEnd(__zone);
 				return false;
 			}
 		}
@@ -4291,7 +4340,7 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 				li->executordelay = spawnli->executordelay;
 				li->activation = spawnli->activation;
 
-				if (li->sidenum[0] != 0xffff)
+				if (li->sidenum[0] != NO_INDEX)
 				{
 					si = &sides[li->sidenum[0]];
 					spawnsi = &spawnsides[li->sidenum[0]];
@@ -4302,7 +4351,7 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 					si->midtexture = spawnsi->midtexture;
 				}
 
-				if (li->sidenum[1] != 0xffff)
+				if (li->sidenum[1] != NO_INDEX)
 				{
 					si = &sides[li->sidenum[1]];
 					spawnsi = &spawnsides[li->sidenum[1]];
@@ -4328,15 +4377,22 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 	SYNCBOOLEAN(purpledriftactive);
 	SYNCBOOLEAN(slopeboostactive);
 	SYNCBOOLEAN(draftingactive);
-	SYNCBOOLEAN(airthrustactive);
+	SYNC(airthrustactive);
 	SYNCBOOLEAN(recoverydashactive);
+	SYNCBOOLEAN(keepstuffactive);
 	SYNCBOOLEAN(waterskipbricks);
 	SYNCBOOLEAN(itemlittering);
 	SYNCBOOLEAN(itempushing);
 	SYNCBOOLEAN(itemlistactive);
+	SYNCBOOLEAN(trailslow_active);
 	SYNC(airdropactive);
 	SYNC(bumpsparkactive);
 	SYNC(antibumptime);
+	SYNC(playerbumpactive);
+
+	SYNC(clusterid);
+	SYNC(clustermode);
+	SYNC(clusterjustchanged);
 
 	for (i = 0; i < sizeof(g_voteLevels)/sizeof(*g_voteLevels); i++)
 	{
@@ -4494,8 +4550,8 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 
 	SYNC(cht_debug);
 
-	return true;
 	TracyCZoneEnd(__zone);
+	return true;
 }
 
 static inline void P_ArchiveLuabanksAndConsistency(savebuffer_t *save)

@@ -35,6 +35,7 @@
 #include "k_hud.h"
 #include "k_waypoint.h"
 #include "k_items.h"
+#include "k_cluster.hpp"
 #include "k_itemlist.hpp"
 #include "d_netcmd.h" // IsPlayerAdmin
 #include "m_menu.h" // Player Setup menu color stuff
@@ -1849,10 +1850,24 @@ static int lib_pDamageMobj(lua_State *L)
 		source = *((mobj_t **)luaL_checkudata(L, 3, META_MOBJ));
 	damage = (INT32)luaL_optinteger(L, 4, 1);
 
-	if ((damage == 10000) && lua_isnil(L, 5))
-		damagetype = DMG_TIMEOVER;
+	if ((damage == 10000) && lua_isnoneornil(L, 5))
+	{
+		// COMPATIBILITY: Check if the damage type is a time-over kill.
+		// If it is, use DMG_TIMEOVER
+		UINT8 killdmg = DMG_INSTAKILL;
+
+		if (target->player && (target->player->pflags & PF_NOCONTEST))
+			killdmg = DMG_TIMEOVER;
+
+		damagetype = killdmg;
+	}
+	else if ((damage == 42000) && lua_isnoneornil(L, 5))
+		damagetype = DMG_SPECTATOR;
 	else
 		damagetype = (UINT8)luaL_optinteger(L, 5, 0);
+
+	if (damagetype == DMG_TIMEOVER)
+		S_StopSound(target);
 
 	lua_pushboolean(L, P_DamageMobj(target, inflictor, source, damage, damagetype));
 	return 1;
@@ -3184,7 +3199,7 @@ static int lib_sChangeMusicCreditSettings(lua_State *L)
 	return 0;
 }
 
-static int lib_sClearMusicCredit(lua_State *L)
+static int lib_sStopMusicCredit(lua_State *L)
 {
 	player_t *player = NULL;
 	//HUDSAFE
@@ -3196,7 +3211,7 @@ static int lib_sClearMusicCredit(lua_State *L)
 	}
 
 	if (!player || P_IsLocalPlayer(player))
-		S_ClearMusicCredit();
+		S_StopMusicCredit();
 	return 0;
 }
 
@@ -3500,10 +3515,11 @@ static int lib_gDoReborn(lua_State *L)
 }
 
 // Another Lua function that doesn't actually exist!
-// Sets nextmapoverride & skipstats without instantly ending the level, for instances where other sources should be exiting the level, like normal signposts.
-static int lib_gSetCustomExitVars(lua_State *L)
+// Sets nextmapoverride & skipstats without instantly ending the level, for instances where other
+// sources should be exiting the level, like normal signposts.
+static int lib_gSetCustomExitVars(lua_State* L)
 {
-	int n = lua_gettop(L); // Num arguments
+	int n = lua_gettop(L);  // Num arguments
 	NOHUD
 	INLEVEL
 
@@ -3514,15 +3530,36 @@ static int lib_gSetCustomExitVars(lua_State *L)
 	//	G_SetCustomExitVars(nil, int)	[skipstats only]
 	//	G_SetCustomExitVars(int, int)	[both of the above]
 
+	mapnum_t potential_override = 0;
+
 	nextmapoverride = 0;
 	skipstats = 0;
 
 	if (n >= 1)
 	{
-		nextmapoverride = luaL_optinteger(L, 1, 0);
+		potential_override = luaL_optinteger(L, 1, 0);
 		skipstats = (INT16)luaL_optinteger(L, 2, 0);
-		if (lua_compatmode && nextmapoverride)
-			nextmapoverride = G_KartMapToNative(nextmapoverride);
+		if (lua_compatmode && potential_override)
+			potential_override = G_KartMapToNative(potential_override);
+
+		if (potential_override != 0)
+		{
+			// Prevent crashes by making sure the override is safe
+			if (!G_MapIsSafe(potential_override))
+			{
+				// Override is very definitively NOT safe; error out
+				return luaL_error(
+				    L,
+				    "provided map override %d is invalid (nummapheaders = %d)",
+				    potential_override,
+				    nummapheaders);
+			}
+			else
+			{
+				// Allow the override
+				nextmapoverride = potential_override;
+			}
+		}
 	}
 
 	return 0;
@@ -3625,6 +3662,18 @@ static int lib_gTicsToMilliseconds(lua_State *L)
 	tic_t rtic = luaL_checkinteger(L, 1);
 	//HUDSAFE
 	lua_pushinteger(L, G_TicsToMilliseconds(rtic));
+	return 1;
+}
+
+static int lib_gMapIsSafe(lua_State *L)
+{
+	mapnum_t map = luaL_checkinteger(L, 1);
+
+	if (lua_compatmode && map)
+		map = G_KartMapToNative(map);
+
+	//HUDSAFE
+	lua_pushboolean(L, G_MapIsSafe(map));
 	return 1;
 }
 
@@ -3881,6 +3930,62 @@ static int lib_kExplodePlayer(lua_State *L)
 	return 1;
 }
 
+static int lib_kFlipPlayer(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	mobj_t *source = NULL;
+	mobj_t *inflictor = NULL;
+	NOHUD
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	if (!lua_isnone(L, 2) && lua_isuserdata(L, 2))
+		inflictor = *((mobj_t **)luaL_checkudata(L, 2, META_MOBJ));
+	if (!lua_isnone(L, 3) && lua_isuserdata(L, 3))
+		source = *((mobj_t **)luaL_checkudata(L, 3, META_MOBJ));
+	K_FlipPlayer(player, inflictor, source);
+	return 0;
+}
+
+static int lib_kTumblePlayer(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	mobj_t *source = NULL;
+	mobj_t *inflictor = NULL;
+	NOHUD
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	if (!lua_isnone(L, 2) && lua_isuserdata(L, 2))
+		inflictor = *((mobj_t **)luaL_checkudata(L, 2, META_MOBJ));
+	if (!lua_isnone(L, 3) && lua_isuserdata(L, 3))
+		source = *((mobj_t **)luaL_checkudata(L, 3, META_MOBJ));
+	K_TumblePlayer(player, inflictor, source);
+	return 0;
+}
+
+static int lib_kResetCrashData(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+
+	NOHUD
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+
+	K_ResetCrashData(player);
+	return 0;
+}
+
+static int lib_kResetCrashOffsetData(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+
+	NOHUD
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+
+	K_ResetCrashOffsetData(player);
+	return 0;
+}
+
 static int lib_kTakeBumpersFromPlayer(lua_State *L)
 {
 	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
@@ -3893,6 +3998,12 @@ static int lib_kTakeBumpersFromPlayer(lua_State *L)
 		return LUA_ErrInvalid(L, "player_t");
 	K_TakeBumpersFromPlayer(player, victim, amount);
 	return 0;
+}
+
+static int lib_kGetOrbiJawzDamage(lua_State *L)
+{
+	lua_pushinteger(L, K_GetOrbiJawzDamage());
+	return 1;
 }
 
 static int lib_kSpawnKartExplosion(lua_State *L)
@@ -4099,6 +4210,17 @@ static int lib_kUnsetItemOut(lua_State *L)
 	return 0;
 }
 
+static int lib_kUnsetItemOutEx(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	itemflags_t itemflags = luaL_checkint(L, 2);
+	NOHUD
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	K_UnsetItemOutEx(player, itemflags);
+	return 0;
+}
+
 static int lib_kDropItems(lua_State *L)
 {
 	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
@@ -4178,6 +4300,72 @@ static int lib_kGetSpeedPercentage(lua_State *L)
 	if (!player)
 		return LUA_ErrInvalid(L, "player_t");
 	lua_pushinteger(L, K_GetSpeedPercentage(player));
+	return 1;
+}
+
+static int lib_kGetKartBaseRingPower(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	boolean boosted = lua_optboolean(L, 2);
+	//HUDSAFE
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	lua_pushinteger(L, K_GetKartBaseRingPower(player, boosted));
+	return 1;
+}
+
+static int lib_kGetKartRingCap(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	//HUDSAFE
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	lua_pushinteger(L, K_GetKartRingCap(player));
+	return 1;
+}
+
+static int lib_kIsPlayerRingBurnt(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	UINT16 ringPower = luaL_checkinteger(L, 2);
+	//HUDSAFE
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	lua_pushboolean(L, K_IsPlayerRingBurnt(player, ringPower));
+	return 1;
+}
+
+static int lib_kGetKartRingPower(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	boolean boosted = lua_optboolean(L, 2);
+	//HUDSAFE
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	lua_pushinteger(L, K_GetKartRingPower(player, boosted));
+	return 1;
+}
+
+static int lib_kKartPlayerBumpyRoad(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	NOHUD
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	K_KartPlayerBumpyRoad(player);
+	return 0;
+}
+
+static int lib_kHandleAirdrag(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	boolean onground = lua_optboolean(L, 2);
+	fixed_t speed = luaL_checkfixed(L, 3);
+	fixed_t airdrag = luaL_checkfixed(L, 4);
+	NOHUD
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	lua_pushfixed(L, K_HandleAirDrag(player, onground, speed, airdrag));
 	return 1;
 }
 
@@ -4442,6 +4630,27 @@ static int lib_kAirDropActive(lua_State *L)
 	return 1;
 }
 
+// Checks if Air Thrust is active.
+static int lib_kAirThrustActive(lua_State *L)
+{
+	lua_pushinteger(L, K_AirThrustActive());
+	return 1;
+}
+
+// Checks if Recovery Dash is active.
+static int lib_kRecoveryDashActive(lua_State *L)
+{
+	lua_pushboolean(L, K_RecoveryDashActive());
+	return 1;
+}
+
+// Checks if Keep Stuff is active.
+static int lib_kKeepStuffActive(lua_State *L)
+{
+	lua_pushboolean(L, K_KeepStuffActive());
+	return 1;
+}
+
 // Checks if item littering is active.
 static int lib_kItemLitterActive(lua_State *L)
 {
@@ -4457,10 +4666,24 @@ static int lib_kItemListActive(lua_State *L)
 	return 1;
 }
 
+// Checks if trailing slowdown is active.
+static int lib_kTrailSlowActive(lua_State *L)
+{
+	lua_pushboolean(L, K_TrailSlowActive());
+	return 1;
+}
+
 // Gets the currently active bumpspark type.
 static int lib_kGetBumpSpark(lua_State *L)
 {
 	lua_pushinteger(L, K_GetBumpSpark());
+	return 1;
+}
+
+// Gets the currently active playerbump type.
+static int lib_kGetPlayerBump(lua_State *L)
+{
+	lua_pushinteger(L, K_GetPlayerBump());
 	return 1;
 }
 
@@ -4603,7 +4826,7 @@ static int lib_kGetKartSpeedFromStat(lua_State *L)
 	UINT16 kartspeed = luaL_checkinteger(L, 1);
 
 	//HUDSAFE
-	lua_pushinteger(L, K_GetKartSpeedFromStat(kartspeed, false));
+	lua_pushinteger(L, K_GetKartSpeedFromStat(kartspeed, false,  0));
 	return 1;
 }
 
@@ -4611,9 +4834,10 @@ static int lib_kGetKartSpeedFromStatEx(lua_State *L)
 {
 	UINT16 kartspeed = luaL_checkinteger(L, 1);
 	boolean karmabomb = lua_optboolean(L, 2);
+	fixed_t extrapct = lua_isnoneornil(L, 3) ? 0 : luaL_checkinteger(L, 3);
 
 	//HUDSAFE
-	lua_pushinteger(L, K_GetKartSpeedFromStat(kartspeed, karmabomb));
+	lua_pushinteger(L, K_GetKartSpeedFromStat(kartspeed, karmabomb, extrapct));
 	return 1;
 }
 
@@ -4708,6 +4932,52 @@ static int lib_kMomentum3D(lua_State *L)
 
 	lua_pushinteger(L, K_Momentum3D(mo));
 	return 1;
+}
+
+static int lib_kGetClusterDistanceForPlayer(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+
+	//HUDSAFE
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	
+	lua_pushinteger(L, K_GetClusterDistanceForPlayer(player));
+	return 1;
+}
+
+static int lib_kAddTiltImpulse(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	fixed_t distance = luaL_checkinteger(L, 2);
+	fixed_t force = luaL_checkinteger(L, 3);
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	K_AddTiltImpulse(player, distance, force);
+	return 0;
+}
+
+static int lib_kAddTiltMomentum(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	fixed_t angularvelocity = luaL_checkinteger(L, 2);
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	K_AddTiltMomentum(player, angularvelocity);
+	return 0;
+}
+
+static int lib_kShoveObject(lua_State *L)
+{
+	mobj_t *victim = *((mobj_t **)luaL_checkudata(L, 1, META_MOBJ));
+	mobj_t *source = *((mobj_t **)luaL_checkudata(L, 2, META_MOBJ));
+	fixed_t force = luaL_checkinteger(L, 3);
+	if (!victim)
+		return LUA_ErrInvalid(L, "mobj_t");
+	if (!source)
+		return LUA_ErrInvalid(L, "mobj_t");
+	K_ShoveObject(victim, source, force);
+	return 0;
 }
 
 static int lib_kMissileOrKartItem(lua_State *L)
@@ -5336,6 +5606,53 @@ static int lib_kTerrainHasAffect(lua_State *L)
 	return 1;
 }
 
+static int lib_kAwardPlayerItem(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	kartitemtype_e type = luaL_checkinteger(L, 2);
+	UINT8 amount = luaL_checkinteger(L, 3);
+	boolean nodoubles = lua_optboolean(L, 4);
+	kartitemblink_e blink = luaL_optint(L, 5, KITEMBLINK_NORMAL);
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	K_AwardPlayerItem(player, type, amount, nodoubles, blink);
+	return 0;
+}
+
+static int lib_kAwardPlayerItemOrReserve(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	kartitemtype_e type = luaL_checkinteger(L, 2);
+	UINT8 amount = luaL_checkinteger(L, 3);
+	boolean nodoubles = lua_optboolean(L, 4);
+	kartitemblink_e blink = luaL_optint(L, 5, KITEMBLINK_NORMAL);
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	K_AwardPlayerItemOrReserve(player, type, amount, nodoubles, blink);
+	return 0;
+}
+
+static int lib_kAddPlayerReserveItem(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	kartitemtype_e type = luaL_checkinteger(L, 2);
+	UINT8 amount = luaL_checkinteger(L, 3);
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	K_AddPlayerReserveItem(player, type, amount);
+	return 0;
+}
+
+static int lib_kStartRoulette(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	kartroulettetype_e type = luaL_checkinteger(L, 2);
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	K_StartRoulette(player, type);
+	return 0;
+}
+
 static int lib_kSetPlayerItemCooldown(lua_State *L)
 {
 	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
@@ -5345,6 +5662,160 @@ static int lib_kSetPlayerItemCooldown(lua_State *L)
 		return LUA_ErrInvalid(L, "player_t");
 	K_SetPlayerItemCooldown(player, c, force);
 	return 0;
+}
+
+static int lib_kSpawnEquippedItem(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	kartitemequip_e equipstyle = luaL_checkint(L, 2);
+	mobjtype_t type = luaL_checkint(L, 3);
+	INT32 moloop = luaL_optinteger(L, 4, 0);
+	INT32 totalamount = 1;
+	mobj_t *prev = NULL;
+	mobj_t *mo = NULL;
+	NOHUD
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+
+	totalamount = luaL_optinteger(L, 5, player->itemamount);
+
+	if ((!lua_isnone(L, 6)) && lua_isuserdata(L, 6))
+		prev = *((mobj_t **)luaL_checkudata(L, 6, META_MOBJ));
+
+	mo = K_SpawnEquippedItem(player, equipstyle, type, moloop, totalamount, prev);
+	if (mo)
+		LUA_PushUserdata(L, mo, META_MOBJ);
+	else
+		lua_pushnil(L);
+	return 1;
+}
+
+static int lib_kEnableSeekingReticule(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	boolean passive = lua_optboolean(L, 2);
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	K_EnableSeekingReticule(player, passive);
+	return 0;
+}
+
+static int lib_kDisableSeekingReticule(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	K_DisableSeekingReticule(player);
+	return 0;
+}
+
+static int lib_kDecrementAndCheckCurrentItem(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+	K_DecrementAndCheckCurrentItem(player);
+	return 0;
+}
+
+static int lib_kDontDoubleMyItems(lua_State *L)
+{
+	kartresult_t *res = *((kartresult_t **)luaL_checkudata(L, 1, META_KARTRESULT));
+	//HUDSAFE
+	if (!res)
+		return LUA_ErrInvalid(L, "kartresult_t");
+
+	lua_pushboolean(L, K_DontDoubleMyItems(res));
+	return 1;
+}
+
+static int lib_kLegacyOddsMode(lua_State *L)
+{
+	//HUDSAFE
+
+	lua_pushboolean(L, K_LegacyOddsMode());
+	return 1;
+}
+
+static int lib_kIntDistanceForMap(lua_State *L)
+{
+	fixed_t curx = luaL_checkfixed(L, 1);
+	fixed_t cury = luaL_checkfixed(L, 2);
+	fixed_t curz = luaL_checkfixed(L, 3);
+	fixed_t destx = luaL_checkfixed(L, 4);
+	fixed_t desty = luaL_checkfixed(L, 5);
+	fixed_t destz = luaL_checkfixed(L, 6);
+
+	//HUDSAFE
+
+	lua_pushinteger(L, K_IntDistanceForMap(curx, cury, curz, destx, desty, destz));
+	return 1;
+}
+
+static int lib_kGetCongaLineDistance(lua_State *L)
+{
+	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	UINT8 target_pos = (UINT8)(luaL_checkint(L, 2));
+
+	//HUDSAFE
+	if (!player)
+		return LUA_ErrInvalid(L, "player_t");
+
+	lua_pushinteger(L, K_GetCongaLineDistance(player, target_pos));
+	return 1;
+}
+
+static int lib_kGetDTFDifference(lua_State *L)
+{
+	player_t *src = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	player_t *dest = *((player_t **)luaL_checkudata(L, 2, META_PLAYER));
+
+	//HUDSAFE
+	if (!src)
+		return LUA_ErrInvalid(L, "player_t");
+
+	if (!dest)
+		return LUA_ErrInvalid(L, "player_t");
+
+	lua_pushinteger(L, K_GetDTFDifference(src, dest));
+	return 1;
+}
+
+// Not an actual hardcode function, but good for convenience!
+static int lib_kGetDistanceBetweenPlayers(lua_State *L)
+{
+	player_t *src = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
+	player_t *dest = *((player_t **)luaL_checkudata(L, 2, META_PLAYER));
+
+	//HUDSAFE
+	if (!src)
+		return LUA_ErrInvalid(L, "player_t");
+
+	if (!dest)
+		return LUA_ErrInvalid(L, "player_t");
+
+	UINT32 distance = 0;
+
+	if (dest->position < src->position)
+	{
+		if (K_LegacyOddsMode())
+		{
+			distance = K_GetCongaLineDistance(src, dest->position);
+		}
+		else
+		{
+			distance = K_GetDTFDifference(src, dest);
+
+			if (mapobjectscale != FRACUNIT)
+			{
+				// Rescale to better fit smaller-scale maps
+				distance = FixedDiv(distance, mapobjectscale);
+			}
+		}
+	}
+
+	lua_pushinteger(L, distance);
+	return 1;
 }
 
 static int lib_kAddItemRollToList(lua_State *L)
@@ -5415,6 +5886,8 @@ static int lib_kGetItemListEntry(lua_State *L)
 	lua_pushinteger(L, K_GetItemListEntry(pid, item_id));
 	return 1;
 }
+
+
 
 // G_INPUT
 ////////////
@@ -5699,12 +6172,13 @@ static luaL_Reg lib[] = {
 	{"S_StartMusicCaption", lib_sStartMusicCaption},
 	{"S_ShowMusicCredit",lib_sShowMusicCredit},
 	{"S_ChangeMusicCreditSettings",lib_sChangeMusicCreditSettings},
-	{"S_ClearMusicCredit",lib_sClearMusicCredit},
+	{"S_StopMusicCredit",lib_sStopMusicCredit},
 
 	// g_game
 	{"G_AddGametype", lib_gAddGametype},
 	{"G_BuildMapName",lib_gBuildMapName},
 	{"G_MapNumber",lib_gMapNumber},
+	{"G_MapIsSafe",lib_gMapIsSafe},
 	{"G_BuildMapTitle",lib_gBuildMapTitle},
 	{"G_FindMap",lib_gFindMap},
 	{"G_FindMapByNameOrCode",lib_gFindMapByNameOrCode},
@@ -5745,6 +6219,11 @@ static luaL_Reg lib[] = {
 	{"K_SpawnBattlePoints",lib_kSpawnBattlePoints},
 	{"K_SpinPlayer",lib_kSpinPlayer},
 	{"K_ExplodePlayer",lib_kExplodePlayer},
+	{"K_FlipPlayer",lib_kFlipPlayer},
+	{"K_TumblePlayer",lib_kTumblePlayer},
+	{"K_ResetCrashData",lib_kResetCrashData},
+	{"K_ResetCrashOffsetData",lib_kResetCrashOffsetData},
+	{"K_GetOrbiJawzDamage",lib_kGetOrbiJawzDamage},
 	{"K_TakeBumpersFromPlayer",lib_kTakeBumpersFromPlayer},
 	{"K_SpawnKartExplosion",lib_kSpawnKartExplosion},
 	{"K_SpawnMineExplosion",lib_kSpawnMineExplosion},
@@ -5763,6 +6242,7 @@ static luaL_Reg lib[] = {
 	{"K_UpdateHnextList",lib_kUpdateHnextList},
 	{"K_SetItemOut",lib_kSetItemOut},
 	{"K_UnsetItemOut",lib_kUnsetItemOut},
+	{"K_UnsetItemOutEx",lib_kUnsetItemOutEx},
 	{"K_DropItems",lib_kDropItems},
 	{"K_StripItems",lib_kStripItems},
 	{"K_StripOther",lib_kStripOther},
@@ -5793,9 +6273,14 @@ static luaL_Reg lib[] = {
 	{"K_SlopeBoostActive",lib_kSlopeBoostActive},
 	{"K_DraftingActive",lib_kDraftingActive},
 	{"K_AirDropActive",lib_kAirDropActive},
+	{"K_AirThrustActive",lib_kAirThrustActive},
+	{"K_RecoveryDashActive",lib_kRecoveryDashActive},
+	{"K_KeepStuffActive",lib_kKeepStuffActive},
 	{"K_ItemLitterActive",lib_kItemLitterActive},
 	{"K_ItemListActive", lib_kItemListActive},
+	{"K_TrailSlowActive", lib_kTrailSlowActive},
 	{"K_GetBumpSpark",lib_kGetBumpSpark},
+	{"K_GetPlayerBump",lib_kGetPlayerBump},
 	{"K_UsingLegacyCheckpoints",lib_kUsingLegacyCheckpoints},
 	{"K_DoBoost",lib_kDoBoost},
 	{"K_ClearBoost",lib_kClearBoost},
@@ -5818,6 +6303,18 @@ static luaL_Reg lib[] = {
 	{"K_GetShieldFromPlayer", lib_kGetShieldFromPlayer},
 	{"K_PlayerCanPunt", lib_kPlayerCanPunt},
 	{"K_Momentum3D", lib_kMomentum3D},
+	{"K_GetClusterDistanceForPlayer", lib_kGetClusterDistanceForPlayer},
+	{"K_GetKartBaseRingPower", lib_kGetKartBaseRingPower},
+	{"K_GetKartRingCap", lib_kGetKartRingCap},
+	{"K_IsPlayerRingBurnt", lib_kIsPlayerRingBurnt},
+	{"K_GetKartRingPower", lib_kGetKartRingPower},
+	{"K_KartPlayerBumpyRoad", lib_kKartPlayerBumpyRoad},
+	{"K_HandleAirDrag",lib_kHandleAirdrag},
+	
+	{"K_AddTiltImpulse", lib_kAddTiltImpulse},
+	{"K_AddTiltMomentum", lib_kAddTiltMomentum},
+
+	{"K_ShoveObject", lib_kShoveObject},
 
 	// kart stuff that's in other places for some reason
 	{"K_IsMissileOrKartItem", lib_kMissileOrKartItem},
@@ -5882,7 +6379,21 @@ static luaL_Reg lib[] = {
 	{"K_TerrainHasAffect", lib_kTerrainHasAffect},
 
 	// k_items
+	{"K_AwardPlayerItem", lib_kAwardPlayerItem},
+	{"K_AwardPlayerItemOrReserve", lib_kAwardPlayerItemOrReserve},
+	{"K_AddPlayerReserveItem", lib_kAddPlayerReserveItem},
+	{"K_StartRoulette", lib_kStartRoulette},
 	{"K_SetPlayerItemCooldown", lib_kSetPlayerItemCooldown},
+	{"K_SpawnEquippedItem",lib_kSpawnEquippedItem},
+	{"K_EnableSeekingReticule",lib_kEnableSeekingReticule},
+	{"K_DisableSeekingReticule",lib_kDisableSeekingReticule},
+	{"K_DecrementAndCheckCurrentItem",lib_kDecrementAndCheckCurrentItem},
+	{"K_DontDoubleMyItems",lib_kDontDoubleMyItems},
+	{"K_LegacyOddsMode",lib_kLegacyOddsMode},
+	{"K_IntDistanceForMap",lib_kIntDistanceForMap},
+	{"K_GetCongaLineDistance",lib_kGetCongaLineDistance},
+	{"K_GetDTFDifference",lib_kGetDTFDifference},
+	{"K_GetDistanceBetweenPlayers",lib_kGetDistanceBetweenPlayers},
 
 	// k_itemlist
 	{"K_AddItemRollToList", lib_kAddItemRollToList},

@@ -95,8 +95,28 @@ typedef enum
 	gc_respawn,
 	gc_director,
 	gc_horncode,
+	gc_freelook,
+	gc_flickstick_left, // ASTROS BULLSHIT OH YEAH
+	gc_flickstick_right, // ASTROS BULLSHIT OH YEAH
+	gc_flickstick_forward, // ASTROS BULLSHIT OH YEAH
+	gc_flickstick_back, // ASTROS BULLSHIT OH YEAH
 	num_gamecontrols
 } gamecontrols_e;
+
+typedef enum
+{
+	DEADZONE_X,
+	DEADZONE_Y,
+	DEADZONE_BUTTON,
+	DEADZONE_2D,
+	DEADZONE_NONE,
+} analogdeadzone_e;
+
+typedef enum
+{
+	ACCELEROMETER,
+	GYROSCOPE,
+} motionsensortype_e;
 
 // mouse values are used once
 extern consvar_t cv_mousesens, cv_mouseysens;
@@ -107,6 +127,14 @@ extern consvar_t cv_turnsmooth[MAXSPLITSCREENPLAYERS];
 extern consvar_t cv_controllerrumble[MAXSPLITSCREENPLAYERS];
 extern consvar_t cv_rumblestrength[MAXSPLITSCREENPLAYERS];
 extern consvar_t cv_controllerled[MAXSPLITSCREENPLAYERS];
+
+typedef enum
+{
+	TILTCONTROL_OFF = 0,
+	TILTCONTROL_STEER = 1,
+	TILTCONTROL_CAME = 2,
+	TILTCONTROL_ON = 3
+} tiltcontrol_e;
 extern consvar_t cv_tiltcontrol[MAXSPLITSCREENPLAYERS];
 
 // current state of the keys: JOYAXISRANGE or 0 when boolean.
@@ -177,6 +205,21 @@ INT32 G_GetControlScheme(INT32 (*fromcontrols)[MAXINPUTMAPPING], const INT32 *gc
 void G_ResetControls(UINT8 p);
 void G_SaveKeySetting(FILE *f, INT32 (*fromcontrolsa)[MAXINPUTMAPPING], INT32 (*fromcontrolsb)[MAXINPUTMAPPING], INT32 (*fromcontrolsc)[MAXINPUTMAPPING], INT32 (*fromcontrolsd)[MAXINPUTMAPPING]);
 INT32 G_CheckDoubleUsage(INT32 keynum, INT32 playernum, boolean modify);
+
+#define MAXGAMEPADTILT (55*FRACUNIT/100)
+#define ACCELEROMETERGRAVITY (642688) // 9.80665
+boolean G_GetGamepadCanUseTilt(INT32 p);
+void G_ResetGyroCalibration(INT32 p);
+void G_UpdateGamepadAutoCalibration(INT32 p, vector3_t accel, vector3_t gyro, boolean allowautocalibration);
+void G_UpdateGamepadGyro(INT32 p, vector3_t gyro);
+void G_UpdateGamepadGravity(INT32 p, vector3_t gyro, vector3_t accel);
+fixed_t G_GetGamepadShakinessFactor(INT32 p);
+vector3_t G_GetGamepadShake(INT32 p);
+vector3_t G_GetGamepadGravity(INT32 p);
+vector3_t G_GetCalibratedGyroOffset(INT32 p);
+vector3_t G_GetGamepadCalibratedGyro(INT32 p);
+vector3_t G_PlayerInputSensor(UINT8 p, motionsensortype_e sensor);
+INT32 G_GetGamepadTilt(INT32 p);
 
 #ifdef __cplusplus
 } // extern "C"

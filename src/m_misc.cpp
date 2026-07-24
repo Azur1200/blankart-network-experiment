@@ -43,6 +43,7 @@
 #include "m_argv.h"
 #include "i_system.h"
 #include "command.h" // cv_execversion
+#include "am_map.h"
 
 #include "m_anigif.h"
 #include "m_avrecorder.h"
@@ -2599,6 +2600,20 @@ UINT32 FNV1a_QuickCaseHash(const char *message, size_t size)
 	{
 		hash ^= tolower(message[i]);
 		hash *= FNV1A_PRIME;
+	}
+
+	return hash;
+}
+
+UINT32 FNV1a_HashLowercaseString(const char *message)
+{
+	UINT32 hash = FNV1A_OFFSET_BASIS;
+
+	while (*message)
+	{
+		hash ^= tolower(*message);
+		hash *= FNV1A_PRIME;
+		message++;
 	}
 
 	return hash;

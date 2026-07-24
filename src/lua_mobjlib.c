@@ -44,7 +44,7 @@ enum mobj_e {
 	mobj_spriteyoffset,
 	mobj_floorspriteslope,
 	mobj_lightlevel,
-	mobj_touching_sectorlist,
+	mobj_sectors,
 	mobj_subsector,
 	mobj_floorz,
 	mobj_ceilingz,
@@ -145,7 +145,7 @@ static const char *const mobj_opt[] = {
 	"spriteyoffset",
 	"floorspriteslope",
 	"lightlevel",
-	"touching_sectorlist",
+	"sectors",
 	"subsector",
 	"floorz",
 	"ceilingz",
@@ -270,10 +270,58 @@ static UINT32 spr2frame(UINT8 spr2, UINT32 frame)
 }
 #undef F
 
+int mobj_fields_ref = LUA_NOREF;
+
+// iterates through a mobj's 'touching' sectorlist!
+static int lib_iterateMobjSectors(lua_State *L)
+{
+	sector_t *state = NULL;
+	sector_t *sec = NULL;
+	INLEVEL
+
+	if (lua_gettop(L) < 2)
+		return luaL_error(L, "Don't call mobj.sectors() directly, use it as 'for rover in mobj.sectors do <block> end'.");
+
+	msecnode_t *node = (msecnode_t *)lua_touserdata(L, lua_upvalueindex(1));
+	if (node == NULL)
+		return 0; // no sectorlist to iterate through sorry!
+
+	state = *((sector_t **)luaL_checkudata(L, 1, META_SECTOR));
+
+	lua_settop(L, 2);
+	lua_remove(L, 1); // remove state now.
+
+	if (!lua_isnil(L, 1))
+	{
+		sec = *((sector_t **)luaL_checkudata(L, 1, META_SECTOR));
+		sec = node->m_sector;
+	}
+	else
+		sec = state; // state is used as the "start" of the sectorlist
+
+	if (sec)
+	{
+		node = node->m_sectorlist_next;
+		lua_pushlightuserdata(L, node);
+		lua_replace(L, lua_upvalueindex(1));			
+		LUA_PushUserdata(L, sec, META_SECTOR);
+		return 1;
+	}
+	return 0;
+}
+
+static int mobj_iterate(lua_State *L)
+{
+	lua_pushvalue(L, lua_upvalueindex(1)); // iterator function, or the "generator"
+	lua_pushvalue(L, lua_upvalueindex(2)); // state (used as the "start" of the list for our purposes
+	lua_pushnil(L); // initial value (unused)
+	return 3;
+}
+
 static int mobj_get(lua_State *L)
 {
 	mobj_t *mo = *((mobj_t **)luaL_checkudata(L, 1, META_MOBJ));
-	enum mobj_e field = Lua_optoption(L, 2, NULL, mobj_opt);
+	enum mobj_e field = Lua_optoption(L, 2, -1, mobj_fields_ref);
 	lua_settop(L, 2);
 
 	if (!mo || !G_GamestateUsesLevel()) {
@@ -363,8 +411,12 @@ static int mobj_get(lua_State *L)
 	case mobj_lightlevel:
 		lua_pushinteger(L, mo->lightlevel);
 		break;
-	case mobj_touching_sectorlist:
-		return UNIMPLEMENTED;
+	case mobj_sectors:
+		lua_pushlightuserdata(gL, mo->touching_sectorlist);
+		lua_pushcclosure(L, lib_iterateMobjSectors, 1);
+		LUA_PushUserdata(L, mo->touching_sectorlist ? mo->touching_sectorlist->m_sector : NULL, META_SECTOR);
+		lua_pushcclosure(L, mobj_iterate, 2);
+		return 1;
 	case mobj_subsector:
 		LUA_PushUserdata(L, mo->subsector, META_SUBSECTOR);
 		break;
@@ -668,7 +720,7 @@ static inline UINT32 eflags_vischeck(UINT32 eflags)
 static int mobj_set(lua_State *L)
 {
 	mobj_t *mo = *((mobj_t **)luaL_checkudata(L, 1, META_MOBJ));
-	enum mobj_e field = Lua_optoption(L, 2, mobj_opt[0], mobj_opt);
+	enum mobj_e field = Lua_optoption(L, 2, mobj_valid, mobj_fields_ref);;
 	lua_settop(L, 3);
 
 	INLEVEL
@@ -781,8 +833,8 @@ static int mobj_set(lua_State *L)
 	case mobj_lightlevel:
 		mo->lightlevel = (INT16)luaL_checkinteger(L, 3);
 		break;
-	case mobj_touching_sectorlist:
-		return UNIMPLEMENTED;
+	case mobj_sectors:
+		return NOSETPOS;
 	case mobj_subsector:
 		return NOSETPOS;
 	case mobj_floorz:
@@ -1252,11 +1304,12 @@ const char *const mapthing_opt[] = {
 	NULL,
 };
 
+int mapthing_fields_ref = LUA_NOREF;
+
 static int mapthing_get(lua_State *L)
 {
 	mapthing_t *mt = *((mapthing_t **)luaL_checkudata(L, 1, META_MAPTHING));
-	enum mapthing_e field = Lua_optoption(L, 2, NULL, mapthing_opt);
-	lua_settop(L, 2);
+	enum mapthing_e field = Lua_optoption(L, 2, -1, mapthing_fields_ref);
 
 	if (!mt) {
 		if (field == mapthing_valid) {
@@ -1334,7 +1387,7 @@ static int mapthing_get(lua_State *L)
 static int mapthing_set(lua_State *L)
 {
 	mapthing_t *mt = *((mapthing_t **)luaL_checkudata(L, 1, META_MAPTHING));
-	enum mapthing_e field = Lua_optoption(L, 2, mapthing_opt[0], mapthing_opt);
+	enum mapthing_e field = Lua_optoption(L, 2, mapthing_valid, mapthing_fields_ref);
 	lua_settop(L, 3);
 
 	if (!mt)
@@ -1457,6 +1510,9 @@ static int lib_nummapthings(lua_State *L)
 
 int LUA_MobjLib(lua_State *L)
 {
+	mobj_fields_ref = Lua_CreateFieldTable(L, mobj_opt);
+	mapthing_fields_ref = Lua_CreateFieldTable(L, mapthing_opt);
+
 	luaL_newmetatable(L, META_MOBJ);
 		lua_pushcfunction(L, mobj_get);
 		lua_setfield(L, -2, "__index");

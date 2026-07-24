@@ -572,7 +572,7 @@ void P_InitSpecials(void);
 void P_ApplyFlatAlignment(sector_t* sector, angle_t flatangle, fixed_t xoffs, fixed_t yoffs, boolean floor, boolean ceiling);
 fixed_t P_GetSectorGravityFactor(sector_t *sec);
 void P_SpawnSpecials(boolean fromnetsave);
-void P_SpawnSpecialsThatRequireObjects(boolean fromnetsave);
+void P_SpawnSpecialsThatRequireObjects(boolean reloadinggamestate);
 
 // every tic
 void P_UpdateSpecials(void);
@@ -580,6 +580,7 @@ sector_t *P_MobjTouchingSectorSpecial(mobj_t *mo, INT32 section, INT32 number);
 sector_t *P_MobjTouchingSectorSpecialFlag(mobj_t *mo, sectorspecialflags_t flag);
 sector_t *P_PlayerTouchingSectorSpecial(player_t *player, INT32 section, INT32 number);
 sector_t *P_PlayerTouchingSectorSpecialFlag(player_t *player, sectorspecialflags_t flag);
+sector_t *P_MobjTouchingInstakillSector(mobj_t *mo);
 void P_PlayerInSpecialSector(player_t *player);
 void P_CheckMobjTrigger(mobj_t *mobj, boolean pushable);
 void P_CheckMobjTouchingSectorActions(mobj_t *mobj, boolean continuous, boolean sectorchanged);
@@ -627,9 +628,9 @@ boolean P_AllowFriction(mobj_t *mobj);
 
 void P_SetupSignExit(player_t *player);
 
-boolean P_IsMobjTouchingSectorPlane(mobj_t *mo, sector_t *sec);
-boolean P_IsMobjTouching3DFloor(mobj_t *mo, ffloor_t *ffloor, sector_t *sec);
-boolean P_IsMobjTouchingPolyobj(mobj_t *mo, polyobj_t *po, sector_t *polysec);
+boolean P_IsMobjTouchingSectorPlane(const mobj_t *mo, const sector_t *sec);
+boolean P_IsMobjTouching3DFloor(const mobj_t *mo, const ffloor_t *ffloor, const sector_t *sec);
+boolean P_IsMobjTouchingPolyobj(const mobj_t *mo, const polyobj_t *po, const sector_t *polysec);
 
 void P_SwitchWeather(preciptype_t newWeather);
 

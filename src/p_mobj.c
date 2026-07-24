@@ -1182,12 +1182,21 @@ fixed_t P_GetMobjGravity(mobj_t *mo)
 			gravityadd = (5*gravityadd)/2;
 		}
 
-		if (mo->player->carry == CR_DASHRING && Obj_DashRingPlayerHasNoGravity(mo->player))
+		if (mo->player->carry == CR_DASHRING)
 		{
-			gravityadd = 0;
+			if (Obj_DashRingPlayerHasNoGravity(mo->player))
+			{
+				gravityadd = 0;
+			}
+			gravitymul = mapobjectscale;
 		}
 
 		if (K_IsAltShrunk(mo->player))
+		{
+			gravitymul = mapobjectscale;
+		}
+		
+		if (mo->player->pflags & PF_NOSCALEGRAVITY)
 		{
 			gravitymul = mapobjectscale;
 		}
@@ -1833,7 +1842,7 @@ void P_XYMovement(mobj_t *mo)
 							}
 							break;
 
-						case MT_BUBBLESHIELDTRAP:
+						case MT_TRAPBUBBLE:
 							S_StartSound(mo, sfx_s3k44); // Bubble bounce
 							break;
 
@@ -1939,11 +1948,19 @@ void P_XYMovement(mobj_t *mo)
 		return;
 
 	//{ SRB2kart stuff
-	if (mo->type == MT_FLINGRING || mo->type == MT_BALLHOG || mo->type == MT_BUBBLESHIELDTRAP)
+	if (mo->type == MT_FLINGRING || mo->type == MT_BALLHOG)
 		return;
 
+	// If we're spinning out, cut friction at below 50%
 	if (mo->player && (mo->player->spinouttimer && !mo->player->wipeoutslow) && mo->player->speed <= K_GetKartSpeed(mo->player, false, true)/2)
 		return;
+
+	if (mo->player && (mo->player->crash_state && !mo->player->wipeoutslow) && mo->player->speed <= FixedMul(K_GetKartSpeed(mo->player, false, true), 2 * FRACUNIT / 3))
+	{
+		// If we're crashing, cut friction at below 66%
+		// Crashing should keep you moving a bit faster for the sake of game flow
+		return;
+	}
 	//}
 
 	if (((!(mo->eflags & MFE_VERTICALFLIP) && mo->z > mo->floorz) || (mo->eflags & MFE_VERTICALFLIP && mo->z+mo->height < mo->ceilingz))
@@ -2162,7 +2179,7 @@ void P_RingZMovement(mobj_t *mo)
 	}
 }
 
-boolean P_CheckDeathPitCollide(mobj_t *mo)
+boolean P_CheckDeathPitCollide(const mobj_t *mo)
 {
 	I_Assert(mo != NULL);
 	I_Assert(!P_MobjWasRemoved(mo));
@@ -2192,6 +2209,25 @@ boolean P_CheckSolidLava(ffloor_t *rover)
 	if ((rover->fofflags & FOF_SWIMMABLE) && (rover->master->frontsector->damagetype == SD_LAVA))
 	{
 		return true;
+	}
+
+	return false;
+}
+
+boolean P_CheckDeathPitFOFs(const mobj_t *mo)
+{
+	if (P_CheckDeathPitCollide(mo))
+		return true;
+
+	const sector_t *sector = mo->subsector->sector;
+
+	for (ffloor_t *rover = sector->ffloors; rover != NULL; rover = rover->next)
+	{
+		// i... think these are the right checks?
+		if (rover->fofflags & FOF_EXISTS
+		 && rover->master->frontsector->damagetype == SD_DEATHPIT
+		 && P_IsMobjTouching3DFloor(mo, rover, sector))
+			return true;
 	}
 
 	return false;
@@ -2409,6 +2445,8 @@ boolean P_ZMovement(mobj_t *mo)
 		mom.y = mo->momy;
 		mom.z = mo->momz;
 
+		fixed_t preclipz = mo->z;
+
 		if (mo->eflags & MFE_VERTICALFLIP)
 			mo->z = mo->ceilingz - mo->height;
 		else
@@ -2440,8 +2478,48 @@ boolean P_ZMovement(mobj_t *mo)
 			;
 		else if (mo->type == MT_PLAYER) // only DEAD players
 		{
-			mom.z = -4*mom.z/5;
-			mo->flags |= MF_NOCLIPHEIGHT; // fall through floor next time
+			boolean lastdeathbounce = false;
+
+			if (!P_CheckDeathPitFOFs(mo))
+				mom.z = max(56 * mo->scale / 5, -4*mom.z/5);
+			else if (P_CheckDeathPitCollide(mo))
+			{
+				mo->z = preclipz;
+
+				mo->player->extendeddeath = false;
+				mo->flags |= (MF_NOCLIP|MF_NOCLIPHEIGHT); // Hit a deathpit, fall through the floor
+
+				// Since we're falling into oblivion, NOW we can set the fuse!
+				mo->fuse = 3 * TICRATE;
+
+				return false;
+			}
+
+			if (mo->player)
+			{
+				if (mo->player->deadbounces == 0)
+				{
+					lastdeathbounce = true; // fall through floor next time
+					mo->player->extendeddeath = false;
+				}
+				else if (mo->player->deadbounces > 0)
+				{
+					mo->player->deadbounces--; // Take away a bounce
+
+					if (mo->player->deadbounces == 0)
+					{
+						// Our next bounce makes us fall off the screen; set the fuse.
+						mo->fuse = 3 * TICRATE;
+					}
+
+					// FIXME: Slow players down when they bounce...
+				}
+			}
+
+			if (lastdeathbounce)
+			{
+				mo->flags |= (MF_NOCLIP|MF_NOCLIPHEIGHT); // Bye bye!
+			}
 		}
 		else if (mo->flags & MF_MISSILE)
 		{
@@ -3015,7 +3093,8 @@ boolean P_SceneryZMovement(mobj_t *mo)
 
 			if (mo->type == MT_KART_TIRE)
 			{
-				mo->momz = -mo->momz;
+				if (!P_CheckDeathPitFOFs(mo))
+					mo->momz = -mo->momz;
 				mo->flags |= MF_NOCLIPHEIGHT;
 			}
 			else if (g_tm.floorthing)
@@ -6535,7 +6614,6 @@ boolean P_IsKartFieldItem(INT32 type)
 		case MT_LANDMINE:
 		case MT_EGGMINE:
 		case MT_BALLHOG:
-		case MT_BUBBLESHIELDTRAP:
 		case MT_SINK:
 			return true;
 
@@ -6544,7 +6622,7 @@ boolean P_IsKartFieldItem(INT32 type)
 	}
 }
 
-boolean P_IsKartItem(INT32 type)
+boolean P_IsKartEquippedItem(INT32 type)
 {
 	switch (type)
 	{
@@ -6557,13 +6635,22 @@ boolean P_IsKartItem(INT32 type)
 		case MT_EGGMINE_SHIELD:
 			return true;
 
+		default:
+			return false;
+	}
+}
+
+boolean P_IsKartItem(INT32 type)
+{
+	switch (type)
+	{
 		// Primarily for minimap data, handle with care
 		case MT_SPB:
 			return true;
 		// FALLTHRU
 
 		default:
-			return P_IsKartFieldItem(type);
+			return P_IsKartFieldItem(type) || P_IsKartEquippedItem(type);
 	}
 }
 
@@ -8145,6 +8232,28 @@ static void P_TracerAngleThink(mobj_t *mobj)
 		mobj->cvmem = mobj->cusval; // reset failure timer
 }
 
+static void P_CleanTrapBubble(mobj_t *trapbbl)
+{
+	if (P_MobjWasRemoved(trapbbl))
+		return; // *loud coughing*
+
+	// Reset movecount time limit
+	trapbbl->movecount = 0;
+
+	if (!P_MobjWasRemoved(trapbbl->tracer))
+	{
+		// Remove our tracer, since SpawnFreshCopy will preserve that
+		// Don't want players getting trapped all over again, now do we?
+		P_SetTarget(&trapbbl->tracer, NULL);
+	}
+
+	if (!P_MobjWasRemoved(trapbbl->target))
+	{
+		// Same for targets
+		P_SetTarget(&trapbbl->target, NULL);
+	}
+}
+
 static boolean P_MobjRegularThink(mobj_t *mobj)
 {
 	if ((mobj->flags & MF_ENEMY) && (mobj->state->nextstate == mobj->info->spawnstate && mobj->tics == 1))
@@ -8900,7 +9009,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 			{
 				if (mobj->extravalue1 > 0)
 				{
-					if (p->driftboost > mobj->movecount)
+					if (p->driftboost > mobj->movecount && !mobj->extravalue2)
 					{
 						P_SetMobjState(mobj, S_DRIFTBOOSTFLAME);
 						if (mobj->extravalue1 == 1)
@@ -8912,7 +9021,9 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 					}
 					mobj->movecount = p->driftboost;
 
-					if (mobj->extravalue1 == 4)
+					if (mobj->extravalue2)
+						P_SetScale(mobj, FixedMul(5*FRACUNIT * mobj->tics / TICRATE, mobj->scale));
+					else if (mobj->extravalue1 == 4)
 						P_SetScale(mobj, max(10, mobj->tics - 3*TICRATE/2)*mobj->scale/10);
 
 					// larger karts need larger flames
@@ -8922,7 +9033,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 						mobj->spriteyoffset = -6*FRACUNIT;
 					}
 
-					if (p->driftboost == 0)
+					if (p->driftboost == 0 && !mobj->extravalue2)
 					{
 						P_RemoveMobj(mobj);
 						return false;
@@ -8986,7 +9097,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 			}
 		}
 
-		if (mobj->state == &states[S_BOOSTSMOKESPAWNER])
+		if (mobj->state == &states[S_BOOSTSMOKESPAWNER] || mobj->extravalue2)
 		{
 			mobj_t *smoke = P_SpawnMobj(mobj->x, mobj->y, mobj->z+(8<<FRACBITS), MT_BOOSTSMOKE);
 
@@ -9005,6 +9116,12 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 			rand_angle = mobj->angle+FixedAngle(P_RandomRange(135, 225)<<FRACBITS);
 
 			P_Thrust(smoke, rand_angle, rand_move);
+
+			if (mobj->extravalue2)
+			{
+				smoke->colorized = true;
+				smoke->color = mobj->color;
+			}
 		}
 		break;
 	case MT_SPARKLETRAIL:
@@ -9031,7 +9148,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 	case MT_BRAKEDRIFT:
 	{
 		// Letting go of accel functions about the same as brake-drifting
-		boolean nullDrift = (!(K_GetKartButtons(mobj->target->player) & BT_ACCELERATE));
+		boolean nullDrift = (mobj->target && mobj->target->player && !(K_GetKartButtons(mobj->target->player) & BT_ACCELERATE));
 
 		if ((!mobj->target || !mobj->target->health || !mobj->target->player || !P_IsObjectOnGround(mobj->target))
 			|| !mobj->target->player->drift || !(mobj->target->player->pflags & PF_BRAKEDRIFT)
@@ -9441,6 +9558,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 			if (!mobj->extravalue2)
 			{
 				K_DropRocketSneaker(mobj->target->player);
+				mobj->target->player->equippeditem = KITEM_NONE;
 			}
 			else if (P_IsObjectOnGround(mobj))
 			{
@@ -9469,7 +9587,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 			mobj->colorized = true;
 
 			// Give items an item-sized hitbox
-			if (mobj->target->player->karmamode == 1)
+			if (mobj->target->player->karmamode == KARMAMODE_ITEM)
 				mobj->radius = 48*mobj->target->scale;
 			else
 				mobj->radius = 24*mobj->target->scale;
@@ -9489,10 +9607,10 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 				if (!mobj->target->player->karmamode
 					&& (state < mobj->info->spawnstate || state > mobj->info->spawnstate+19))
 					P_SetMobjState(mobj, mobj->info->spawnstate);
-				else if (mobj->target->player->karmamode == 1
+				else if (mobj->target->player->karmamode == KARMAMODE_ITEM
 					&& state != mobj->info->seestate)
 					P_SetMobjState(mobj, mobj->info->seestate);
-				else if (mobj->target->player->karmamode == 2
+				else if (mobj->target->player->karmamode == KARMAMODE_EGGMAN
 					&& state != mobj->info->painstate)
 					P_SetMobjState(mobj, mobj->info->painstate);
 
@@ -10124,8 +10242,8 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 			}
 		}
 		break;
-	case MT_BUBBLESHIELDTRAP:
-		if (leveltime % 180 == 0)
+	case MT_TRAPBUBBLE:
+		if ((leveltime % 180 == 0) && (!mobj->extravalue3))
 			S_StartSound(mobj, sfx_s3kbfl);
 
 		if (mobj->tracer && !P_MobjWasRemoved(mobj->tracer) && mobj->tracer->player)
@@ -10141,7 +10259,13 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 			mobj->momz = 0;
 			mobj->destscale = ((5*mobj->tracer->scale)>>2) + (mobj->tracer->scale>>3);
 
-			mobj->tracer->momz = (5*mobj->tracer->scale) * P_MobjFlip(mobj->tracer);
+			fixed_t extrarise = 0;
+			extrarise = (fixed_t)(mobj->script_args[1]);
+
+			// Rise really fast!
+			fixed_t risespeed = 16 + extrarise;
+
+			mobj->tracer->momz = (risespeed * max(mapobjectscale, mobj->tracer->scale)) * P_MobjFlip(mobj->tracer);
 
 			mobj->tracer->momx = (31*mobj->tracer->momx)/32;
 			mobj->tracer->momy = (31*mobj->tracer->momy)/32;
@@ -10177,36 +10301,65 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 				S_StartSound(mobj->tracer, sfx_s3k77);
 				mobj->tracer->flags &= ~MF_NOGRAVITY;
 				P_KillMobj(mobj, mobj->tracer, mobj->tracer, DMG_NORMAL);
-				player->respawn = 1;
+
+				P_CleanTrapBubble(mobj);
+
+				mobj->flags |= (MF_NOCLIP|MF_NOCLIPTHING);
+				mobj->extravalue3 = 1;
 
 				break;
 			}
-
-			// Uses cmd.turning over steering intentionally.
-			if (abs(player->cmd.turning) > 100)
+			else
 			{
-				INT32 lastsign = 0;
-				if (mobj->lastlook > 0)
-					lastsign = 1;
-				else if (mobj->lastlook < 0)
-					lastsign = -1;
+				// Check if the player hits Accel; if they have, pop and launch 'em out with a boost!
+				// FIXME: A "HIT THE GAS!" prompt to tell players what to do in the moment
+				UINT16 buttons = K_GetKartButtons(player);
+				boolean pressing_accel = ((buttons & BT_ACCELERATE) && !(player->oldcmd.buttons & BT_ACCELERATE));
 
-				if ((player->cmd.turning > 0 && lastsign < 0)
-					|| (player->cmd.turning < 0 && lastsign > 0))
+				if (pressing_accel)
 				{
-					mobj->movecount += (TICRATE/4);
-					mobj->cvmem = 8*lastsign;
-					S_StartSound(mobj, sfx_s3k7a);
-				}
+					// Play the sound of us popping, first
+					S_StartSound(mobj->tracer, sfx_s3k77);
 
-				mobj->lastlook = player->cmd.turning;
+					// Have the player announce their boost!
+					S_StartSoundAtVolume(mobj->tracer, sfx_cdfm57, 170);
+					K_PlayBoostTaunt(mobj->tracer);
+
+					const fixed_t speedscalar = K_GetKartGameSpeedScalar(gamespeed);
+
+					// Unlike the normal Bubble Shield boost, this sould fling you at a constant midair speed
+					P_InstaThrust(mobj->tracer, mobj->tracer->angle, FixedMul(45 * mobj->tracer->scale, speedscalar));
+
+					// Just in case...
+					player->pogospring = 1;
+
+					// Set generic popboost values
+					// EVER SO SLIGHTLY longer, in case you're in the air for a while
+					player->bubbleboost = 3 * BUBBLEBOOSTTIME / 2;
+					player->flashing = 6*TICRATE/7;
+
+					// Finally, exit stage left
+					mobj->tracer->flags &= ~MF_NOGRAVITY;
+					P_KillMobj(mobj, mobj->tracer, mobj->tracer, DMG_NORMAL);
+
+					// Clean up after ourselves
+					P_CleanTrapBubble(mobj);
+
+					mobj->flags |= (MF_NOCLIP|MF_NOCLIPTHING);
+					mobj->extravalue3 = 1;
+
+					break;
+				}
 			}
 
 			mobj->movecount++;
 		}
 		else if (mobj->extravalue1) // lost your player somehow, DIE
 		{
+			P_CleanTrapBubble(mobj); // ...I'm paranoid, okay?!
 			P_KillMobj(mobj, NULL, NULL, DMG_NORMAL);
+			mobj->flags |= (MF_NOCLIP|MF_NOCLIPTHING);
+			mobj->extravalue3 = 1;
 			break;
 		}
 		else
@@ -10655,7 +10808,6 @@ void P_MobjThinker(mobj_t *mobj)
 		if (mobj->health > 0 && P_MobjTouchingSectorSpecialFlag(mobj, SSF_DELETEITEMS))
 		{
 			if (mobj->type == MT_SSMINE
-			|| mobj->type == MT_BUBBLESHIELDTRAP
 			|| mobj->type == MT_BALLHOG)
 			{
 				S_StartSound(mobj, mobj->info->deathsound);
@@ -12532,7 +12684,7 @@ void P_SpawnPlayer(INT32 playernum)
 	}
 }
 
-void P_AfterPlayerSpawn(INT32 playernum)
+void P_AfterPlayerSpawn(INT32 playernum, boolean starpost)
 {
 	player_t *p = &players[playernum];
 	mobj_t *mobj = p->mo;
@@ -12583,7 +12735,28 @@ void P_AfterPlayerSpawn(INT32 playernum)
 
 	// set the player's starting waypoint
 	if (!K_UsingLegacyCheckpoints() && (gametypes[gametype]->rules & GTR_CIRCUIT) && waypointcap != NULL)
-		p->currentwaypoint = K_GetSpawnWaypointForMobj(p->mo);
+	{
+		waypoint_t *spawn_wp = K_GetSpawnWaypointForMobj(p->mo);
+
+		p->currentwaypoint = spawn_wp;
+
+		if (p->onbadwaypoint)
+		{
+			CONS_Alert(CONS_ERROR, "BAD WAYPOINT at ID %d; respawn is on a deathpit!\n", K_GetWaypointID(spawn_wp));
+			spawn_wp->respawnstatus = WPSTATUS_BADWAYPOINT;
+
+			p->onbadwaypoint = false;
+
+			if (p->currentwaypoint)
+			{
+				// We need a new waypoint RIGHT NOW, so search for the next waypoint once we've flagged this one
+				K_SetRespawnAtNextWaypoint(p);
+
+				// Play it again, Sam!
+				G_MovePlayerToSpawnOrStarpost((INT32)(p - players), starpost);
+			}
+		}
+	}
 }
 
 // spawn it at a playerspawn mapthing
@@ -12664,7 +12837,7 @@ void P_MovePlayerToSpawn(INT32 playernum, mapthing_t *mthing)
 
 	mobj->angle = angle;
 
-	P_AfterPlayerSpawn(playernum);
+	P_AfterPlayerSpawn(playernum, false);
 }
 
 void P_MovePlayerToStarpost(INT32 playernum)
@@ -12711,7 +12884,14 @@ void P_MovePlayerToStarpost(INT32 playernum)
 
 	//p->kartstuff[k_waypoint] = p->kartstuff[k_starpostwp]; // SRB2kart
 
-	P_AfterPlayerSpawn(playernum);
+	if (P_MobjTouchingInstakillSector(mobj))
+	{
+		// Respawn is bad, attempt to force the player ahead
+		// while flagging the bad waypoint
+		p->onbadwaypoint = true;
+	}
+
+	P_AfterPlayerSpawn(playernum, true);
 
 	//if (!(netgame || multiplayer))
 	//	leveltime = p->starposttime;
@@ -12970,7 +13150,7 @@ static boolean P_SetupEmblem(mapthing_t *mthing, mobj_t *mobj)
 		if (emblem->type == ET_GLOBAL && emblem->tag == tagnum)
 			break;
 
-		emblem = M_GetLevelEmblems(-1);
+		emblem = M_GetLevelEmblems(NEXTMAP_INVALID);
 	}
 
 	if (!emblem)
@@ -13891,6 +14071,11 @@ static boolean P_SetupSpawnedMapThing(mapthing_t *mthing, mobj_t *mobj, boolean 
 		*doangle = false;
 		break;
 	}
+	case MT_AMBIENT:
+		if (mthing->stringargs[0])
+			mobj->threshold = get_number(mthing->stringargs[0]);
+		mobj->health = mthing->args[0] ? mthing->args[0] : TICRATE;
+		break;
 	case MT_DASHRING:
 	case MT_RAINBOWDASHRING:
 	{
@@ -13992,6 +14177,10 @@ static mobj_t *P_SpawnMobjFromMapThing(mapthing_t *mthing, fixed_t x, fixed_t y,
 	size_t arg = SIZE_MAX;
 
 	mobj = P_SpawnMobj(x, y, z, i);
+
+	if (mobj == NULL || P_MobjWasRemoved(mobj))
+		return NULL;
+
 	mobj->spawnpoint = mthing;
 
 	if (doangle)

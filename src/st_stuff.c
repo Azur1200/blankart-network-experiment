@@ -154,11 +154,9 @@ void ST_doPaletteStuff(void)
 	{
 		st_palette = palette;
 
-		if (rendermode == render_soft)
+		if (!r_splitscreen)
 		{
-			//V_SetPaletteLump(GetPalette()); // Reset the palette -- is this needed?
-			if (!r_splitscreen)
-				V_SetPalette(palette);
+			V_SetPalette(palette);
 		}
 	}
 }
@@ -192,7 +190,7 @@ void ST_LoadGraphics(void)
 
 static boolean ST_IconCanSpinout(UINT8 icon)
 {
-	return ((icon == FACE_MINIMAP)||(icon == FACE_RANK));
+	return ((icon == FACE_MINIMAP)||(icon == FACE_RANK)||(icon == FACE_WANTED));
 }
 
 // made separate so that skins code can reload custom face graphics
@@ -217,7 +215,7 @@ void ST_LoadFaceGraphics(INT32 skinnum)
 
 		if ((ST_IconCanSpinout(i)) && (!alreadycentered))
 		{
-			// Auto-center the pivots of all minimap and rank patches with
+			// Auto-center the pivots of all minimap ,rank and wanted patches with
 			// the ability to spinout.
 			// This is a shitty, hacky solution... but it's less work for spinout
 			// rotations!
@@ -475,15 +473,10 @@ static void ST_drawMusicDebug(INT32 *height)
 	ST_pushDebugString(height, va("    Song: %8s", mname));
 }
 
-static INT32 ST_getFixedFrac(fixed_t val)
-{
-	return ((abs(val) * 100)>>FRACBITS) % 100;
-}
-
 static void ST_drawImuDebug(INT32 *height)
 {
 	INT32 pnum = stplyrnum;
-	vector3_t accel, gyro, grav, shake;
+	vector3_t accel, gyro, gyrocalibrated, grav, shake;
 	if (demo.playback || (!P_IsMachineLocalPlayer(stplyr)))
 	{
 		ST_pushDebugString(height, va("Only for local player!!"));
@@ -491,14 +484,16 @@ static void ST_drawImuDebug(INT32 *height)
 	}
 
 	accel = G_PlayerInputSensor(pnum, ACCELEROMETER);
-	gyro =  G_PlayerInputSensor(pnum, GYROSCOPE);
-	grav =  G_GetGamepadGravity(pnum);
+	gyro = G_PlayerInputSensor(pnum, GYROSCOPE);
+	gyrocalibrated = G_GetGamepadCalibratedGyro(pnum);
+	grav = G_GetGamepadGravity(pnum);
 	shake = G_GetGamepadShake(pnum);
 
-	ST_pushDebugString(height, va(" Gyro :%4.2f, %4.2f,%4.2f", FixedToFloat(gyro.x), FixedToFloat(gyro.y), FixedToFloat(gyro.z)));
-	ST_pushDebugString(height, va("Accel :%4.2f, %4.2f,%4.2f", FixedToFloat(accel.x), FixedToFloat(accel.y), FixedToFloat(accel.z)));
-	ST_pushDebugString(height, va("Shake :%4.2f, %4.2f,%4.2f", FixedToFloat(shake.x), FixedToFloat(shake.y), FixedToFloat(shake.z)));
-	ST_pushDebugString(height, va(" Grav :%4.2f, %4.2f,%4.2f", FixedToFloat(grav.x), FixedToFloat(grav.y), FixedToFloat(grav.z)));
+	ST_pushDebugString(height, va(" Grav :%4.2f,%4.2f,%4.2f", FixedToFloat(grav.x), FixedToFloat(grav.y), FixedToFloat(grav.z)));
+	ST_pushDebugString(height, va("Shake :%4.2f,%4.2f,%4.2f", FixedToFloat(shake.x), FixedToFloat(shake.y), FixedToFloat(shake.z)));
+	ST_pushDebugString(height, va("Cal. G:%4.2f,%4.2f,%4.2f", FixedToFloat(gyrocalibrated.x), FixedToFloat(gyrocalibrated.y), FixedToFloat(gyrocalibrated.z)));
+	ST_pushDebugString(height, va(" Gyro :%4.2f,%4.2f,%4.2f", FixedToFloat(gyro.x), FixedToFloat(gyro.y), FixedToFloat(gyro.z)));
+	ST_pushDebugString(height, va("Accel :%4.2f,%4.2f,%4.2f", FixedToFloat(accel.x), FixedToFloat(accel.y), FixedToFloat(accel.z)));
 }
 
 static void ST_drawRenderDebug(INT32 *height)
@@ -874,8 +869,8 @@ static void ST_overlayDrawer(void)
 			{
 				if (!r_splitscreen)
 				{
-					V_DrawCenteredString((BASEVIDWIDTH/2), BASEVIDHEIGHT-40, V_HUDTRANSHALF, M_GetText("VIEWPOINT:"));
-					V_DrawCenteredString((BASEVIDWIDTH/2), BASEVIDHEIGHT-32, V_HUDTRANSHALF|V_ALLOWLOWERCASE, player_names[stplyr-players]);
+					V_DrawCenteredString((BASEVIDWIDTH/2), BASEVIDHEIGHT-40, V_HUDTRANSHALF|V_SNAPTOBOTTOM, M_GetText("VIEWPOINT:"));
+					V_DrawCenteredString((BASEVIDWIDTH/2), BASEVIDHEIGHT-32, V_HUDTRANSHALF|V_ALLOWLOWERCASE|V_SNAPTOBOTTOM, player_names[stplyr-players]);
 				}
 				else if (r_splitscreen == 1)
 				{
@@ -936,24 +931,6 @@ static void ST_overlayDrawer(void)
 	}
 }
 
-void ST_DrawDemoTitleEntry(void)
-{
-	#define x (BASEVIDWIDTH/2 - 139)
-	#define y (BASEVIDHEIGHT/2)
-	M_DrawTextBox(x, y + 4, MAXSTRINGLENGTH, 1);
-
-	M_DrawTextInputScroll(x + 8, y + 12, &demo.titlenameinput, V_ALLOWLOWERCASE, (MAXSTRINGLENGTH-1)*8);
-
-	M_DrawTextBox(x + 30, y - 24, 26, 1);
-	V_DrawString(x + 38, y - 16, V_ALLOWLOWERCASE, "Enter the name of the replay.");
-
-	M_DrawTextBox(x + 50, y + 20, 20, 1);
-	V_DrawThinString(x + 58, y + 28, V_ALLOWLOWERCASE, "Escape - Cancel");
-	V_DrawRightAlignedThinString(x + 220, y + 28, V_ALLOWLOWERCASE, "Enter - Confirm");
-	#undef x
-	#undef y
-}
-
 // MayonakaStatic: draw Midnight Channel's TV-like borders
 static void ST_MayonakaStatic(void)
 {
@@ -987,6 +964,8 @@ void ST_AskToJoinEnvelope(void)
 
 static fixed_t ST_CalculateFadeIn(player_t *player)
 {
+	(void)player;
+
 	const tic_t length = TICRATE/4;
 
 	tic_t timer = lt_exitticker;
@@ -1014,6 +993,140 @@ static fixed_t ST_CalculateFadeIn(player_t *player)
 
 	// Not interpolated at very end
 	return FRACUNIT;
+}
+
+static INT32 ST_ServerSplash_OpacityFlag(INT32 opacity)
+{
+	if (opacity >= NUMTRANSMAPS)
+	{
+		return 0;
+	}
+
+	opacity = max(opacity, 1);
+	return (NUMTRANSMAPS - opacity) << V_ALPHASHIFT;
+}
+
+void ST_DrawServerSplash(boolean timelimited)
+{
+	static const fixed_t SPLASH_LEN = (FRACUNIT * TICRATE) * 3;
+	static const fixed_t SPLASH_WAIT = (FRACUNIT * TICRATE) / 2;
+
+	static fixed_t splashTime = -SPLASH_WAIT;
+	static char prevContext[8] = {0};
+
+	if (memcmp(prevContext, server_context, 8) != 0)
+	{
+		// Context changed, we want to draw it again
+		splashTime = -SPLASH_WAIT;
+		memcpy(prevContext, server_context, 8);
+	}
+
+	if (timelimited && lt_ticker < lt_endtime)
+	{
+		// Level title is running rn
+		return;
+	}
+
+	if (timelimited
+		&& splashTime >= SPLASH_LEN)
+	{
+		// We finished drawing it
+		return;
+	}
+
+	splashTime += renderdeltatics;
+	if (splashTime <= 0)
+	{
+		// We're waiting a tiny bit to draw it
+		return;
+	}
+
+	const INT32 splashTic = splashTime >> FRACBITS;
+	INT32 opacity = NUMTRANSMAPS;
+
+	if (timelimited)
+	{
+		if (splashTic < NUMTRANSMAPS)
+		{
+			opacity = splashTic;
+		}
+		else if (timelimited
+			&& splashTic > (SPLASH_LEN >> FRACBITS) - NUMTRANSMAPS)
+		{
+			opacity = (SPLASH_LEN >> FRACBITS) - splashTic;
+		}
+	}
+
+	INT32 opacityFlag = ST_ServerSplash_OpacityFlag(opacity);
+
+	patch_t *gridPatch = W_CachePatchName("MOTDBG", PU_CACHE);
+
+	if (gridPatch && gridPatch->width)
+	{
+		fixed_t gridX = -(splashTime / 3) % (gridPatch->width * FRACUNIT);
+		fixed_t gridY = (gridPatch->height) * FRACUNIT;
+		INT32 gridOpacity = ST_ServerSplash_OpacityFlag(opacity / 2);
+		fixed_t maxX = (vid.width * FRACUNIT) / vid.dup;
+
+		while (gridX < maxX)
+		{
+			V_DrawFixedPatch(
+				gridX, gridY,
+				FRACUNIT,
+				(V_SNAPTOLEFT|V_SNAPTOTOP) | V_SUBTRACT | V_VFLIP | gridOpacity,
+				gridPatch,
+				NULL
+			);
+
+			gridX += (gridPatch->width * FRACUNIT);
+		}
+	}
+
+	// We're a bit crunched atm to do this but hopefully in the future
+	// the icon can be made a bmp file on the hard drive that the server
+	// sends on client join instead.
+	patch_t *iconPatch = W_CachePatchName("MOTDICON", PU_CACHE);
+	fixed_t iconX = (BASEVIDWIDTH - 16 - iconPatch->width) * FRACUNIT;
+	fixed_t iconY = (8) * FRACUNIT;
+	V_DrawFixedPatch(
+		iconX, iconY,
+		FRACUNIT,
+		(V_SNAPTORIGHT|V_SNAPTOTOP) | opacityFlag,
+		iconPatch,
+		NULL
+	);
+
+	fixed_t textX = (BASEVIDWIDTH - 16 - 36);
+	fixed_t textY = (24 - 8);
+
+	V_DrawRightAlignedString(
+		textX, textY,
+		(V_SNAPTORIGHT|V_SNAPTOTOP|V_ALLOWLOWERCASE) | opacityFlag,
+		connectedservername
+	);
+
+	textY += 10;
+
+	if (connectedservercontact[0] != 0)
+	{
+		V_DrawRightAlignedThinString(
+			textX, textY,
+			(V_SNAPTORIGHT|V_SNAPTOTOP|V_ALLOWLOWERCASE) | opacityFlag,
+			va("Contact: %c%s", '\x80' + cv_shoutcolor.value, connectedservercontact)
+		);
+	}
+
+	textX -= 260;
+	textY += 10;
+
+	if (connectedservermotd[0] != 0)
+	{
+		V_DrawSmallString(
+			textX, textY,
+			(V_SNAPTORIGHT|V_SNAPTOTOP|V_ALLOWLOWERCASE) | opacityFlag,
+			va("%s", connectedservermotd)
+		);
+	}
 }
 
 void ST_Drawer(void)
@@ -1110,19 +1223,32 @@ void ST_Drawer(void)
 		{
 		case DSM_NOTSAVING:
 		{
-			char replaytext[40] = {0};
+			char replaytext[60] = {0};
 			INT32 flags = 0;
 			const char *item1 = gamecontrol[0][gc_lookback][0] != 0 ? G_KeynumToString(gamecontrol[0][gc_lookback][0]) : NULL;
 			const char *item2 = gamecontrol[0][gc_lookback][1] != 0 ? G_KeynumToString(gamecontrol[0][gc_lookback][1]) : NULL;
+			const char *item3 = gamecontrol[0][gc_lookback][2] != 0 ? G_KeynumToString(gamecontrol[0][gc_lookback][2]) : NULL;
+			const char *item4 = gamecontrol[0][gc_lookback][3] != 0 ? G_KeynumToString(gamecontrol[0][gc_lookback][3]) : NULL;
 
-			if (item1 != NULL && item2 != NULL)
+			if (item1 && item2 && item3 && item4)
 			{
-				flags |= V_6WIDTHSPACE;
-				snprintf(replaytext, 40, "%s/%s: Save Replay", item1, item2);
+				snprintf(replaytext, 60, "%s/%s/%s/%s: Save Replay", item1,item2,item3,item4);
+				flags = V_6WIDTHSPACE;
+			}
+			else if (item1 && item2 && item3)
+			{
+				snprintf(replaytext, 60, "%s/%s/%s: Save Replay", item1,item2,item3);
+				flags = V_6WIDTHSPACE;
+			}
+			else if (item1 && item2)
+			{
+				snprintf(replaytext, 60, "%s/%s: Save Replay", item1,item2);
+				flags = V_6WIDTHSPACE;
 			}
 			else
-				snprintf(replaytext, 40, "%s: Save Replay", item1 != NULL ? item1 : item2 != NULL ? item2 : "Look Backwards");
-
+			{
+				snprintf(replaytext, 60, "%s: Save Replay", item1 ? item1 : "Look Backwards");
+			}
 
 			V_DrawRightAlignedThinString(BASEVIDWIDTH - 2, 2, V_SNAPTOTOP|V_SNAPTORIGHT|V_ALLOWLOWERCASE|gtc|flags, replaytext);
 			break;
@@ -1132,16 +1258,9 @@ void ST_Drawer(void)
 		{
 			char replaytext[100] = {0};
 			INT32 flags = 0;
-			const char *item1 = gamecontrol[0][gc_lookback][0] != 0 ? G_KeynumToString(gamecontrol[0][gc_lookback][0]) : NULL;
-			const char *item2 = gamecontrol[0][gc_lookback][1] != 0 ? G_KeynumToString(gamecontrol[0][gc_lookback][1]) : NULL;
+			const char *button = M_ButtonName(0, gc_lookback, "Look Backwards", false);
 
-			if (item1 != NULL && item2 != NULL)
-			{
-				flags |= V_6WIDTHSPACE;
-				snprintf(replaytext, 100, "Replay will be saved. (%s/%s: Change title)", item1, item2);
-			}
-			else
-				snprintf(replaytext, 100, "Replay will be saved. (%s: Change title)", item1 != NULL ? item1 : item2 != NULL ? item2 : "Look Backwards");
+			snprintf(replaytext, 100, "Replay will be saved. (%s: Change title)", button);
 
 			V_DrawRightAlignedThinString(BASEVIDWIDTH - 2, 2, V_HUDTRANS|V_SNAPTOTOP|V_SNAPTORIGHT|V_ALLOWLOWERCASE|gtc|flags, replaytext);
 			break;
@@ -1149,10 +1268,6 @@ void ST_Drawer(void)
 
 		case DSM_WILLSAVE:
 			V_DrawRightAlignedThinString(BASEVIDWIDTH - 2, 2, V_HUDTRANS|V_SNAPTOTOP|V_SNAPTORIGHT|V_ALLOWLOWERCASE|gtc, "Replay will be saved.");
-			break;
-
-		case DSM_TITLEENTRY:
-			ST_DrawDemoTitleEntry();
 			break;
 
 		default: // Don't render anything

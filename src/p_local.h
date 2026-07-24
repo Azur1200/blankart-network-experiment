@@ -132,14 +132,22 @@ struct camera_t
 	fixed_t pan;
 	// SRB2Kart: camera pitches on slopes
 	angle_t pitch;
-
+	
 	// Freecam: A button was held since entering from menu, so don't move camera
 	UINT8 button_a_held;
-
+	
 	boolean reset_aiming;	// camera aiming needs to be reset from chase camera
-
-	// Hold up/down to pan the camera vertically
-	SINT8 dpad_y_held;
+	
+	boolean freelook_held;
+	// pitch freelook
+	// between -45 deg and 45 deg
+	fixed_t freelook_pitch;
+	// added influence from relative control methods (gyro)
+	fixed_t freelook_pitch_add;
+	// yaw freelook
+	fixed_t freelook_yaw;
+	// added influence from relative control methods (gyro)
+	fixed_t freelook_yaw_add;
 
 	// Interpolation data
 	fixed_t old_x, old_y, old_z;
@@ -363,8 +371,9 @@ fixed_t P_CameraCeilingZ(camera_t *mobj, sector_t *sector, sector_t *boundsec, f
 INT32 P_FloorPicAtPos(fixed_t x, fixed_t y, fixed_t z, fixed_t height);
 
 boolean P_InsideANonSolidFFloor(mobj_t *mobj, ffloor_t *rover);
-boolean P_CheckDeathPitCollide(mobj_t *mo);
+boolean P_CheckDeathPitCollide(const mobj_t *mo);
 boolean P_CheckSolidLava(ffloor_t *rover);
+boolean P_CheckDeathPitFOFs(const mobj_t *mo);
 void P_AdjustMobjFloorZ_FFloors(mobj_t *mo, sector_t *sector, UINT8 motype);
 
 mobj_t *P_SpawnMobjFromMobjUnscaled(mobj_t *mobj, fixed_t xofs, fixed_t yofs, fixed_t zofs, mobjtype_t type);
@@ -533,7 +542,7 @@ fixed_t P_FloorzAtPos(fixed_t x, fixed_t y, fixed_t z, fixed_t height);
 fixed_t P_CeilingzAtPos(fixed_t x, fixed_t y, fixed_t z, fixed_t height);
 BlockItReturn_t PIT_PushableMoved(mobj_t *thing);
 
-void P_DoSpringEx(mobj_t * object,fixed_t scaleVal, fixed_t vertispeed, fixed_t horizspeed, angle_t finalAngle);
+void P_DoSpringRR(mobj_t * object,fixed_t scaleVal, fixed_t vertispeed, fixed_t horizspeed, angle_t finalAngle);
 boolean P_DoSpring(mobj_t *spring, mobj_t *object);
 
 INT32 P_GetSectorLightNumAt(sector_t *sector, fixed_t x, fixed_t y, fixed_t z);
@@ -585,6 +594,7 @@ extern struct minimapinfo
 #define DMG_VOLTAGE  0x04 // Normal but for killing the spb
 #define DMG_KARMA    0x05 // Karma Bomb explosion -- works like DMG_EXPLODE, but steals half of their bumpers & deletes the rest
 #define DMG_FLIPOVER 0x06 // Makes a player flip around in the air at a fixed speed.
+#define DMG_CRASH    0x07 // Makes a player tumble and roll along the ground
 //// Death types - cannot be combined with damage types
 #define DMG_INSTAKILL  0x80
 #define DMG_DEATHPIT   0x81
@@ -616,6 +626,7 @@ typedef enum
 	PICKUPITEM_EGGMAN,
 	PICKUPITEM_FLOATING,
 	PICKUPITEM_EGGMINE,
+	PICKUPITEM_RESERVE,
 } pickupitem_e;
 
 boolean P_CanPickupItem(player_t *player, UINT8 weapon);

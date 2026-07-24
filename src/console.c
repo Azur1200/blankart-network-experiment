@@ -227,14 +227,6 @@ static void CONS_Clear_f(void)
 	Unlock_state();
 }
 
-// Choose english keymap
-//
-/*static void CONS_English_f(void)
-{
-	shiftxform = english_shiftxform;
-	CONS_Printf(M_GetText("%s keymap.\n"), M_GetText("English"));
-}*/
-
 static char *bindtable[NUMINPUTS];
 
 static void CONS_Bind_f(void)
@@ -675,23 +667,57 @@ void CON_MoveConsole(void)
 	Unlock_state();
 }
 
+static char shiftxform[] =
+{
+	0,
+	1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+	11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+	21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+	31,
+	' ', '!', '"', '#', '$', '%', '&',
+	'"', // shift-'
+	'(', ')', '*', '+',
+	'<', // shift-,
+	'_', // shift--
+	'>', // shift-.
+	'?', // shift-/
+	')', // shift-0
+	'!', // shift-1
+	'@', // shift-2
+	'#', // shift-3
+	'$', // shift-4
+	'%', // shift-5
+	'^', // shift-6
+	'&', // shift-7
+	'*', // shift-8
+	'(', // shift-9
+	':',
+	':', // shift-;
+	'<',
+	'+', // shift-=
+	'>', '?', '@',
+	'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N',
+	'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+	'{', // shift-[
+	'|', // shift-backslash - OH MY GOD DOES WATCOM SUCK
+	'}', // shift-]
+	'"', '_',
+	'~', // shift-`
+	'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N',
+	'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+	'{', '|', '}', '~', 127
+};
+
 INT32 CON_ShiftChar(INT32 ch)
 {
-	if (I_UseNativeKeyboard())
+	if (I_UseNativeKeyboard() || ch >= (INT32)sizeof(shiftxform))
 		return ch;
 
+	// warning: shiftdown is NOT a boolean, it's 1 or 2 for lshift/rshift
 	if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))
-	{
-		if (shiftdown ^ capslock)
-			ch = shiftxform[ch];
-	}
+		return !!shiftdown != capslock ? shiftxform[ch] : ch;
 	else	// if we're holding shift we should still shift non letter symbols
-	{
-		if (shiftdown)
-			ch = shiftxform[ch];
-	}
-
-	return ch;
+		return shiftdown ? shiftxform[ch] : ch;
 }
 
 // Clear time of console heads up messages
@@ -862,7 +888,7 @@ boolean CON_Responder(event_t *ev)
 	// check for console toggle key
 	if (ev->type != ev_console)
 	{
-		if ((modeattacking && !demo.playback) || metalrecording || marathonmode)
+		if ((modeattacking != ATTACKING_NONE && modeattacking != ATTACKING_MENU && !demo.playback) || metalrecording || marathonmode)
 			return false;
 
 		if (ev->data1 >= NUMKEYS) // See also: HUD_Responder
@@ -1652,6 +1678,26 @@ static void CON_DrawConsole(void)
 		CON_DrawInput();
 }
 
+static boolean CON_GamestateDrawHudLines(void)
+{
+	switch (gamestate)
+	{
+		case GS_LEVEL:
+		case GS_INTERMISSION:
+		case GS_VOTING:
+		case GS_CUTSCENE:
+		case GS_CREDITS:
+		case GS_BLANCREDITS:
+		case GS_SECRETCREDITS:
+		case GS_EVALUATION:
+		case GS_WAITINGPLAYERS:
+			return true;
+
+		default:
+			return false;
+	}
+}
+
 // Console refresh drawer, call each frame
 //
 void CON_Drawer(void)
@@ -1676,8 +1722,7 @@ void CON_Drawer(void)
 
 	if (con_curlines > 0)
 		CON_DrawConsole();
-	else if (gamestate == GS_LEVEL || gamestate == GS_INTERMISSION || gamestate == GS_CUTSCENE || gamestate == GS_CREDITS || gamestate == GS_BLANCREDITS
-		|| gamestate == GS_SECRETCREDITS || gamestate == GS_VOTING || gamestate == GS_EVALUATION || gamestate == GS_WAITINGPLAYERS)
+	else if (CON_GamestateDrawHudLines() == true)
 		CON_DrawHudlines();
 
 	Unlock_state();

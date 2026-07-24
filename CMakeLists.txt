@@ -29,32 +29,6 @@ if(APPLE)
     enable_language(OBJC)
 endif()
 
-##### PACKAGE CONFIGURATION #####
-
-set(SRB2_CPACK_GENERATOR "" CACHE STRING "Generator to use for making a package. E.g., ZIP, TGZ, DragNDrop (OSX only). Leave blank for default generator.")
-
-if("${SRB2_CPACK_GENERATOR}" STREQUAL "")
-	if("${CMAKE_SYSTEM_NAME}" MATCHES "Windows")
-		set(SRB2_CPACK_GENERATOR "ZIP")
-	elseif("${CMAKE_SYSTEM_NAME}" MATCHES "Linux")
-		set(SRB2_CPACK_GENERATOR "TGZ")
-	elseif("${CMAKE_SYSTEM_NAME}" MATCHES "Darwin")
-		set(SRB2_CPACK_GENERATOR "TGZ")
-	endif()
-endif()
-
-set(CPACK_GENERATOR ${SRB2_CPACK_GENERATOR})
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "BlanKart" CACHE STRING "Program name for display purposes")
-set(CPACK_PACKAGE_VENDOR "Team BlanKart" CACHE STRING "Vendor name for display purposes")
-#set(CPACK_PACKAGE_DESCRIPTION_FILE )
-set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
-set(CPACK_PACKAGE_VERSION_MAJOR ${SRB2_VERSION_MAJOR})
-set(CPACK_PACKAGE_VERSION_MINOR ${SRB2_VERSION_MINOR})
-set(CPACK_PACKAGE_VERSION_PATCH ${SRB2_VERSION_PATCH})
-set(CPACK_PACKAGE_INSTALL_DIRECTORY "CMake ${CMAKE_VERSION_MAJOR}.${CMAKE_VERSION_MINOR}")
-SET(CPACK_OUTPUT_FILE_PREFIX package)
-include(CPack)
-
 # Options
 
 if(("${CMAKE_SYSTEM_NAME}" MATCHES Windows) OR ("${CMAKE_SYSTEM_NAME}" MATCHES Darwin))
@@ -99,6 +73,14 @@ set(SRB2_CONFIG_ASSET_DIRECTORY "" CACHE PATH "Path to directory that contains a
 option(SRB2_CONFIG_LTO "Enable link time optimizations, improves performance at the cost of longer link times." ON)
 option(SRB2_CONFIG_TIDY "Enable clang tiny, checks compiled code for issues at the cost of longer compile times." OFF)
 option(SRB2_CONFIG_UPNP "Enable UPnP support for networking." ON)
+option(SRB2_CONFIG_NOAPPENDBUILD "Don't append the build type to the executable name" OFF)
+
+option(SRB2_CONFIG_DEDICATED "Build a dedicated server that requires less resources." OFF)
+
+if (SRB2_CONFIG_DEDICATED)
+	set(SRB2_CONFIG_HWRENDER "OFF")
+endif()
+
 
 if(SRB2_CONFIG_ENABLE_TESTS)
 	# https://github.com/catchorg/Catch2
@@ -147,18 +129,23 @@ add_subdirectory(thirdparty)
 if("${SRB2_CONFIG_SYSTEM_LIBRARIES}")
 	find_package(ZLIB REQUIRED)
 	find_package(PNG REQUIRED)
-	find_package(SDL3 REQUIRED)
 	find_package(CURL REQUIRED)
-	find_package(OPENMPT REQUIRED)
-if("${SRB2_CONFIG_USE_GME}")
-	find_package(libgme QUIET)
-endif()
-if("${SRB2_CONFIG_UPNP}")
-	find_package(miniupnpc REQUIRED)
-endif()
-	find_package(VPX REQUIRED)
-	find_package(Vorbis REQUIRED)
-	find_package(VorbisEnc REQUIRED)
+
+	if (NOT SRB2_CONFIG_DEDICATED)
+		find_package(OPENMPT REQUIRED)
+		if("${SRB2_CONFIG_USE_GME}")
+			find_package(libgme QUIET)
+		endif()
+		find_package(SDL3 REQUIRED)
+
+		find_package(VPX REQUIRED)
+		find_package(Vorbis REQUIRED)
+		find_package(VorbisEnc REQUIRED)
+	endif()
+
+	if("${SRB2_CONFIG_UPNP}")
+		find_package(miniupnpc REQUIRED)
+	endif()
 endif()
 
 if(${PROJECT_SOURCE_DIR} MATCHES ${PROJECT_BINARY_DIR})
@@ -193,7 +180,6 @@ set(BLANKART_EXE_SUFFIX "" CACHE STRING "Optional executable suffix, separated b
 include_directories(${CMAKE_CURRENT_BINARY_DIR}/src)
 
 add_subdirectory(src)
-add_subdirectory(assets)
 
 ## config.h generation
 set(GIT_EXECUTABLE "git" CACHE FILEPATH "Path to git binary")
@@ -211,6 +197,11 @@ if("${BLANKART_EXE_NAME}" STREQUAL "")
 
 	if(NOT "${SRB2_GIT_BRANCH}" STREQUAL "master" AND NOT SRB2_CONFIG_COMPILEAPPIMAGE)
 		list(APPEND EXE_NAME_PARTS ${SRB2_GIT_BRANCH})
+	endif()
+
+	if(NOT "${SRB2_CONFIG_NOAPPENDBUILD}")
+		string(TOLOWER "${CMAKE_BUILD_TYPE}" BLDTYPE_READOUT)
+		list(APPEND EXE_NAME_PARTS ${BLDTYPE_READOUT})
 	endif()
 
 	if(SRB2_CONFIG_COMPILEAPPIMAGE AND "${CMAKE_SYSTEM_NAME}" MATCHES "Linux")

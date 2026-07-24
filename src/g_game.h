@@ -55,6 +55,7 @@ extern struct roundqueue
 	UINT8 position;							// Head position in the round queue
 	UINT8 size;								// Number of entries in the round queue
 	boolean netcommunicate;					// As server, should we net-communicate this in XD_MAP?
+	boolean writetextmap;					// This queue is for automated map conversion
 	roundentry_t entries[ROUNDQUEUE_MAX];	// Entries in the round queue
 } roundqueue;
 
@@ -69,7 +70,6 @@ extern INT32 gameovertics;
 extern UINT8 ammoremovaltics;
 extern tic_t timeinmap; // Ticker for time spent in level (used for levelcard display)
 extern INT32 pausedelay;
-extern boolean pausebreakkey;
 
 extern boolean promptactive;
 
@@ -94,7 +94,17 @@ extern consvar_t cv_driftmode[MAXSPLITSCREENPLAYERS];
 extern consvar_t cv_deadzonex[MAXSPLITSCREENPLAYERS];
 extern consvar_t cv_deadzoney[MAXSPLITSCREENPLAYERS];
 extern consvar_t cv_deadzonet[MAXSPLITSCREENPLAYERS];
+extern consvar_t cv_deadzonetwod[MAXSPLITSCREENPLAYERS];
 extern consvar_t cv_deadzonestyle[MAXSPLITSCREENPLAYERS];
+
+typedef enum
+{
+	FREELOOKSTYLE_OFF = 0,
+	FREELOOKSTYLE_FLICK = 1,
+	FREELOOKSTYLE_ROTATIONAL = 2
+} freelookstyle_e;
+extern consvar_t cv_freelookstyle[MAXSPLITSCREENPLAYERS];
+extern consvar_t cv_freelookrequiresbutton[MAXSPLITSCREENPLAYERS];
 
 extern consvar_t cv_ghost_besttime, cv_ghost_bestlap, cv_ghost_last, cv_ghost_guest, cv_ghost_staff;
 
@@ -121,6 +131,9 @@ mapnum_t G_LevelTitleToMapNum(const char * leveltitle);
 mapnum_t G_KartMapToNative(mapnum_t mapnum);
 mapnum_t G_NativeMapToKart(mapnum_t mapnum);
 
+#define GAMEPADSHAKETHRESHOLD (UINT8_MAX/2)
+#define TILTTOSTICKEASE 6
+
 void G_ResetAnglePrediction(player_t *player);
 void G_BuildTiccmd(ticcmd_t *cmd, INT32 realtics, UINT8 ssplayer);
 
@@ -136,31 +149,6 @@ void G_FinalClipAimingPitch(INT32 *aiming, player_t *player, boolean skybox);
 
 extern angle_t localangle[MAXSPLITSCREENPLAYERS];
 extern INT32 localaiming[MAXSPLITSCREENPLAYERS]; // should be an angle_t but signed
-
-typedef enum
-{
-	DEADZONE_X,
-	DEADZONE_Y,
-	DEADZONE_BUTTON,
-} analogdeadzone_e;
-
-typedef enum
-{
-	ACCELEROMETER,
-	GYROSCOPE,
-} motionsensortype_e;
-
-#define MAXGAMEPADTILT (50*FRACUNIT/100)
-// #define ACCELEROMETERGRAVITY ((fixed_t)(9.80665f * ((float)FRACUNIT)))
-#define ACCELEROMETERGRAVITY 642688
-#define GAMEPADSHAKETHRESHOLD (UINT8_MAX/2)
-#define TILTTOSTICKEASE 6
-boolean G_GetGamepadCanUseTilt(INT32 p);
-void G_UpdateGamepadGravity(INT32 p, vector3_t gyro, vector3_t accel);
-INT32 G_GetGamepadTilt(INT32 p);
-vector3_t G_GetGamepadShake(INT32 p);
-vector3_t G_GetGamepadGravity(INT32 p);
-vector3_t G_PlayerInputSensor(UINT8 p, motionsensortype_e sensor);
 
 fixed_t G_GetDeadZoneType(INT32 p, SINT8 type);
 INT32 G_PlayerInputAnalog(UINT8 p, INT32 gc, boolean digital, SINT8 type);
@@ -215,6 +203,7 @@ void G_SpawnPlayer(INT32 playernum, boolean starpost);
 void G_DeferedInitNew(boolean pencoremode, mapnum_t map, INT32 pickedchar,
 	UINT8 ssplayers, boolean FLS);
 void G_DoLoadLevel(boolean resetplayer);
+void G_DoLoadLevelEx(boolean resetplayer, gamestate_t newstate);
 
 void G_StartTitleCard(void);
 void G_PreLevelTitleCard(void);
@@ -246,6 +235,8 @@ UINT8 G_GetGametypeColor(INT16 gt);
 void G_BeginLevelExit(void);
 void G_FinishExitLevel(void);
 void G_NextLevel(void);
+boolean G_MapIsSafe(mapnum_t map);
+mapnum_t G_CheckNextMap(boolean noadvancemap);
 void G_GetNextMap(void);
 void G_Continue(void);
 void G_UseContinue(void);
@@ -286,8 +277,6 @@ void G_LoadGameData(void);
 void G_LoadGameSettings(void);
 
 void G_SetGameModified(boolean silent, boolean major);
-
-void G_SetGamestate(gamestate_t newstate);
 
 boolean G_GamestateUsesLevel(void);
 
@@ -397,6 +386,18 @@ typedef struct
 	UINT8 kartspeed, kartweight, kartspeedrestat, kartweightrestat;
 } restatmessage_t;
 void G_HandleRestatMessage(restatmessage_t *rm);
+
+typedef enum
+{
+	PBUMP_STANDARD = 0,
+	PBUMP_GNDONLY,
+	PBUMP_NONE,
+	NUMPLAYERBUMPTYPES
+} ATTRPACK playerbumptype_t;
+
+extern playerbumptype_t playerbumpactive;
+
+extern boolean keyboardcontrolled;
 
 #ifdef __cplusplus
 } // extern "C"

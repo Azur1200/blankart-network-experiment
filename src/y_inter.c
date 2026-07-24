@@ -384,7 +384,11 @@ void Y_IntermissionDrawer(void)
 
 	if (useinterpic)
 		V_DrawScaledPatch(0, 0, 0, interpic);
+#ifdef HWRENDER
+	else if (y_screenbuffer != NULL && !(rendermode == render_opengl && cv_glscreentextures.value != 2))
+#else
 	else if (y_screenbuffer != NULL)
+#endif
 	{
 		if (rendermode == render_soft)
 			VID_BlitLinearScreen(y_screenbuffer, vid.screens[0], vid.width, vid.height, vid.width, vid.rowbytes);
@@ -543,9 +547,12 @@ void Y_IntermissionDrawer(void)
 					UINT8 *colormap = R_GetTranslationColormap(*data.character[i], *data.color[i], GTC_CACHE);
 					patch_t *facerank;
 
-					facerank = faceprefix[*data.character[i]][FACE_RANK];
+					boolean hires = K_UseHighResPortraits() && !manyplayers16 && !displayitemrolls;
+					facerank = faceprefix[*data.character[i]][hires ? FACE_WANTED : FACE_RANK];
+					SINT8 hiresoffsetx = hires ? 8: 0;
+					SINT8 hiresoffsety = hires ? 2: 0;
 
-					fixed_t scale = FRACUNIT;
+					fixed_t scale = hires ? FRACUNIT / 2 : FRACUNIT;
 
 					if (manyplayers16)
 					{
@@ -556,8 +563,10 @@ void Y_IntermissionDrawer(void)
 					else
 					{
 						INT32 xoffs, yoffs;
+						INT16 leftoffset = hires ? facerank->leftoffset / 2 : facerank->leftoffset;
+						INT16 topoffset = hires ? facerank->topoffset / 2 :facerank->topoffset;
 
-						scale = (displayitemrolls) ? FRACUNIT/2 : FRACUNIT;
+						scale = (hires || displayitemrolls) ? FRACUNIT/2 : FRACUNIT;
 
 						xoffs = FixedMul(16, scale);
 						yoffs = FixedMul(4, scale);
@@ -565,8 +574,8 @@ void Y_IntermissionDrawer(void)
 						if (displayitemrolls)
 						{
 							V_DrawFixedPatch(
-								((x+11-xscroll_px)*FRACUNIT) + ((facerank->leftoffset) * scale),
-								((y+1)*FRACUNIT) + ((facerank->topoffset) * scale),
+								((x+11-xscroll_px)*FRACUNIT) + ((leftoffset) * scale),
+								((y+1)*FRACUNIT) + ((topoffset) * scale),
 								scale,
 								0,
 								facerank,
@@ -583,7 +592,7 @@ void Y_IntermissionDrawer(void)
 						}
 						else
 						{
-							V_DrawFixedPatch((x+xoffs)<<FRACBITS, ((y-yoffs)<<FRACBITS), scale, 0, facerank, colormap);
+							V_DrawFixedPatch((x+xoffs+hiresoffsetx)<<FRACBITS, ((y-yoffs- +hiresoffsety)<<FRACBITS), scale, 0, facerank, colormap);
 						}
 					}
 				}
@@ -759,7 +768,25 @@ skiptallydrawer:
 		else if (modeattacking != ATTACKING_NONE)
 			string = va("Exiting in %d", tickdown);
 		else
-			string = va("%s starts in %d", cv_advancemap.string, tickdown);
+		{
+			mapnum_t next = G_CheckNextMap(false);
+			switch (next)
+			{
+			case NEXTMAP_VOTING:
+				string = "Vote";
+				break;
+			case NEXTMAP_CEREMONY:
+				string = "Ceremony";
+				break;
+			case NEXTMAP_RANDOM:
+				string = "Random";
+				break;
+			default:
+				string = next == prevmap ? "Same" : "Next";
+				break;
+			}
+			string = va("%s starts in %d", string, tickdown);
+		}
 
 		V_DrawCenteredString(BASEVIDWIDTH/2, 188, hilicol,
 			string);
@@ -770,19 +797,32 @@ skiptallydrawer:
 		{
 		case DSM_NOTSAVING:
 		{
-			char replaytext[40] = {0};
+			char replaytext[60] = {0};
 			INT32 flags = 0;
 			const char *item1 = gamecontrol[0][gc_lookback][0] != 0 ? G_KeynumToString(gamecontrol[0][gc_lookback][0]) : NULL;
 			const char *item2 = gamecontrol[0][gc_lookback][1] != 0 ? G_KeynumToString(gamecontrol[0][gc_lookback][1]) : NULL;
+			const char *item3 = gamecontrol[0][gc_lookback][2] != 0 ? G_KeynumToString(gamecontrol[0][gc_lookback][2]) : NULL;
+			const char *item4 = gamecontrol[0][gc_lookback][3] != 0 ? G_KeynumToString(gamecontrol[0][gc_lookback][3]) : NULL;
 
-			if (item1 != NULL && item2 != NULL)
+			if (item1 && item2 && item3 && item4)
 			{
-				flags |= V_6WIDTHSPACE;
-				snprintf(replaytext, 40, "%s/%s: Save Replay", item1, item2);
+				snprintf(replaytext, 60, "%s/%s/%s/%s: Save Replay", item1,item2,item3,item4);
+				flags = V_6WIDTHSPACE;
+			}
+			else if (item1 && item2 && item3)
+			{
+				snprintf(replaytext, 60, "%s/%s/%s: Save Replay", item1,item2,item3);
+				flags = V_6WIDTHSPACE;
+			}
+			else if (item1 && item2)
+			{
+				snprintf(replaytext, 60, "%s/%s: Save Replay", item1,item2);
+				flags = V_6WIDTHSPACE;
 			}
 			else
-				snprintf(replaytext, 40, "%s: Save Replay", item1 != NULL ? item1 : item2 != NULL ? item2 : "Look Backwards");
-
+			{
+				snprintf(replaytext, 60, "%s: Save Replay", item1 ? item1 : "Look Backwards");
+			}
 
 			V_DrawRightAlignedThinString(BASEVIDWIDTH - 2, 2, V_SNAPTOTOP|V_SNAPTORIGHT|V_ALLOWLOWERCASE|hilicol|flags, replaytext);
 			break;
@@ -790,10 +830,6 @@ skiptallydrawer:
 
 		case DSM_SAVED:
 			V_DrawRightAlignedThinString(BASEVIDWIDTH - 2, 2, V_SNAPTOTOP|V_SNAPTORIGHT|V_ALLOWLOWERCASE|hilicol, "Replay saved!");
-			break;
-
-		case DSM_TITLEENTRY:
-			ST_DrawDemoTitleEntry();
 			break;
 
 		default: // Don't render any text here
@@ -824,8 +860,13 @@ void Y_Ticker(void)
 
 	if (demo.recording)
 	{
-		if (demo.savemode == DSM_NOTSAVING && G_PlayerInputDown(0, gc_lookback, false, DEADZONE_BUTTON))
+		if (demo.savemode == DSM_NOTSAVING && G_PlayerInputDown(0, gc_lookback, false, DEADZONE_BUTTON) && !menustack[0] && !chat_on)
+		{
 			demo.savemode = DSM_TITLEENTRY;
+			M_OpenVirtualKeyboard(&demo.titlenameinput, demo.titlename, &replaysave);
+			M_StartControlPanel();
+			M_EnterMenu(MN_TYPINGDUMMY, false, 0);
+		}
 
 		if (demo.savemode == DSM_WILLSAVE || demo.savemode == DSM_WILLAUTOSAVE)
 			G_SaveDemo();

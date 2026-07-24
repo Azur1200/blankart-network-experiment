@@ -55,6 +55,8 @@
 // Not sure if this is necessary, but it was in w_wad.c, so I'm putting it here too -Shadow Hog
 #include <errno.h>
 
+#include <tracy/tracy/TracyC.h>
+
 mobj_t *skyboxmo[2]; // current skybox mobjs: 0 = viewpoint, 1 = centerpoint
 mobj_t *skyboxviewpnts[16]; // array of MT_SKYBOX viewpoint mobjs
 mobj_t *skyboxcenterpnts[16]; // array of MT_SKYBOX centerpoint mobjs
@@ -467,7 +469,7 @@ static inline sector_t *getSector(INT32 currentSector, INT32 line, INT32 side)
   */
 static inline boolean twoSided(INT32 sector, INT32 line)
 {
-	return (sectors[sector].lines[line])->sidenum[1] != 0xffff;
+	return (sectors[sector].lines[line])->sidenum[1] != NO_INDEX;
 }
 #endif
 
@@ -3007,7 +3009,15 @@ boolean P_ProcessSpecial(activator_t *activator, INT16 special, INT32 *args, cha
 				if (lumpnum == LUMPERROR || W_LumpLength(lumpnum) == 0)
 					CONS_Debug(DBG_SETUP, "Line type 415 Executor: script lump %s not found/not valid.\n", stringargs[0]);
 				else
-					COM_BufInsertText(W_CacheLumpNum(lumpnum, PU_CACHE));
+				{
+					void *lump = W_CacheLumpNum(lumpnum, PU_CACHE);
+					size_t len = W_LumpLength(lumpnum);
+					char *text = Z_Malloc(len + 1, PU_CACHE, NULL);
+					memcpy(text, lump, len);
+					text[len] = '\0';
+					COM_BufInsertText(text);
+					Z_Free(text);
+				}
 			}
 			break;
 
@@ -3398,7 +3408,7 @@ boolean P_ProcessSpecial(activator_t *activator, INT16 special, INT32 *args, cha
 					}
 
 					// Back side
-					if (args[2] != TMSD_FRONT && lines[linenum].sidenum[1] != 0xffff)
+					if (args[2] != TMSD_FRONT && lines[linenum].sidenum[1] != NO_INDEX)
 					{
 						this = &sides[lines[linenum].sidenum[1]];
 						if (always || this->toptexture) this->toptexture = set->toptexture;
@@ -3642,7 +3652,7 @@ boolean P_ProcessSpecial(activator_t *activator, INT16 special, INT32 *args, cha
 
 				if (args[2] & TMCF_RELATIVE)
 				{
-					extracolormap_t *target = (!udmf && (line->flags & ML_TFERLINE) && line->sidenum[1] != 0xFFFF) ?
+					extracolormap_t *target = (!udmf && (line->flags & ML_TFERLINE) && line->sidenum[1] != NO_INDEX) ?
 						sides[line->sidenum[1]].colormap_data : sectors[secnum].extra_colormap; // use back colormap instead of target sector
 
 						extracolormap_t *exc = R_AddColormaps(
@@ -3980,7 +3990,7 @@ boolean P_ProcessSpecial(activator_t *activator, INT16 special, INT32 *args, cha
 				}
 
 				if (!udmf && (line->flags & ML_TFERLINE)) // use back colormap instead of target sector
-					sectors[secnum].extra_colormap = (line->sidenum[1] != 0xFFFF) ?
+					sectors[secnum].extra_colormap = (line->sidenum[1] != NO_INDEX) ?
 					sides[line->sidenum[1]].colormap_data : NULL;
 
 				exc = sectors[secnum].extra_colormap;
@@ -4611,19 +4621,19 @@ void P_SetupSignExit(player_t *player)
 	}
 }
 
-static boolean P_IsMobjTouchingPlane(mobj_t *mo, sector_t *sec, fixed_t floorz, fixed_t ceilingz)
+static boolean P_IsMobjTouchingPlane(const mobj_t *mo, const sector_t *sec, fixed_t floorz, fixed_t ceilingz)
 {
 	boolean floorallowed = ((sec->flags & MSF_FLIPSPECIAL_FLOOR) && ((sec->flags & MSF_TRIGGERSPECIAL_HEADBUMP) || !(mo->eflags & MFE_VERTICALFLIP)) && (mo->z == floorz));
 	boolean ceilingallowed = ((sec->flags & MSF_FLIPSPECIAL_CEILING) && ((sec->flags &  MSF_TRIGGERSPECIAL_HEADBUMP) || (mo->eflags & MFE_VERTICALFLIP)) && (mo->z + mo->height == ceilingz));
 	return (floorallowed || ceilingallowed);
 }
 
-boolean P_IsMobjTouchingSectorPlane(mobj_t *mo, sector_t *sec)
+boolean P_IsMobjTouchingSectorPlane(const mobj_t *mo, const sector_t *sec)
 {
 	return P_IsMobjTouchingPlane(mo, sec, P_GetSpecialBottomZ(mo, sec, sec), P_GetSpecialTopZ(mo, sec, sec));
 }
 
-boolean P_IsMobjTouching3DFloor(mobj_t *mo, ffloor_t *fof, sector_t *sec)
+boolean P_IsMobjTouching3DFloor(const mobj_t *mo, const ffloor_t *fof, const sector_t *sec)
 {
 	fixed_t topheight = P_GetSpecialTopZ(mo, sectors + fof->secnum, sec);
 	fixed_t bottomheight = P_GetSpecialBottomZ(mo, sectors + fof->secnum, sec);
@@ -4641,7 +4651,7 @@ boolean P_IsMobjTouching3DFloor(mobj_t *mo, ffloor_t *fof, sector_t *sec)
 	}
 }
 
-boolean P_IsMobjTouchingPolyobj(mobj_t *mo, polyobj_t *po, sector_t *polysec)
+boolean P_IsMobjTouchingPolyobj(const mobj_t *mo, const polyobj_t *po, const sector_t *polysec)
 {
 	if (!(po->flags & POF_TESTHEIGHT)) // Don't do height checking
 		return true;
@@ -4799,6 +4809,145 @@ sector_t *P_MobjTouchingSectorSpecial(mobj_t *mo, INT32 section, INT32 number)
 			continue;
 
 		if (GETSECSPECIAL(node->m_sector->special, section) == number)
+			return node->m_sector;
+	}
+
+	return NULL;
+}
+
+static boolean P_SectorHasSpecial(sector_t *sec)
+{
+	if (sec->specialflags)
+		return true;
+
+	if (sec->damagetype != SD_NONE)
+		return true;
+
+	if (sec->triggertag)
+		return true;
+
+	if (sec->special)
+		return true;
+
+	return false;
+}
+
+static sector_t *P_MobjTouchingInstakill3DFloor(mobj_t *mo, sector_t *sector)
+{
+	ffloor_t *rover;
+
+	for (rover = sector->ffloors; rover; rover = rover->next)
+	{
+		if ((!rover) || (!rover->master) || (!rover->master->frontsector))
+			continue; // Fuck off
+
+		if (!P_SectorHasSpecial(rover->master->frontsector))
+			continue;
+
+		if (rover->master->frontsector->damagetype != SD_INSTAKILL && rover->master->frontsector->damagetype != SD_DEATHPIT)
+			continue;
+
+		if (!(rover->fofflags & FOF_EXISTS))
+			continue;
+
+		if (!P_IsMobjTouching3DFloor(mo, rover, sector))
+			continue;
+
+		// This FOF has the special we're looking for, but are we allowed to touch it?
+		if (sector == mo->subsector->sector
+			|| (rover->master->frontsector->flags & MSF_TRIGGERSPECIAL_TOUCH))
+			return rover->master->frontsector;
+	}
+
+	return NULL;
+}
+
+static sector_t *P_MobjTouchingInstakillPolyobj(mobj_t *mo)
+{
+	polyobj_t *po;
+	sector_t *polysec;
+	boolean touching = false;
+	boolean inside = false;
+
+	if (!mo->subsector)
+		return NULL; // Fuck off
+
+	for (po = mo->subsector->polyList; po; po = (polyobj_t *)(po->link.next))
+	{
+		if (po->flags & POF_NOSPECIALS)
+			continue;
+
+		polysec = po->lines[0]->backsector;
+
+		if (!polysec)
+			continue; // Fuck. Off.
+
+		if (!P_SectorHasSpecial(polysec))
+			continue;
+
+		if (polysec->damagetype != SD_INSTAKILL && polysec->damagetype != SD_DEATHPIT)
+			continue;
+
+		touching = (polysec->flags & MSF_TRIGGERSPECIAL_TOUCH) && P_MobjTouchingPolyobj(po, mo);
+		inside = P_MobjInsidePolyobj(po, mo);
+
+		if (!(inside || touching))
+			continue;
+
+		if (!P_IsMobjTouchingPolyobj(mo, po, polysec))
+			continue;
+
+		return polysec;
+	}
+
+	return NULL;
+}
+
+// Checks if an object is touching an instant-kill sector, such as a death pit.
+// Returns a valid sector if one is found, and NULL otherwise.
+sector_t *P_MobjTouchingInstakillSector(mobj_t *mo)
+{
+	msecnode_t *node = NULL;
+	sector_t *result = NULL;
+	boolean isTouching = false;
+
+	if (!mo->subsector)
+		return NULL;
+
+	if (!mo->subsector->sector)
+		return NULL;
+
+	result = P_MobjTouchingInstakill3DFloor(mo, mo->subsector->sector);
+	if (result)
+		return result;
+
+	result = P_MobjTouchingInstakillPolyobj(mo);
+	if (result)
+		return result;
+
+	UINT8 sectordamage = mo->subsector->sector->damagetype;
+
+	isTouching = P_IsMobjTouchingSectorPlane(mo, mo->subsector->sector);
+
+	if (P_SectorHasSpecial(mo->subsector->sector) && (sectordamage == SD_DEATHPIT || sectordamage == SD_INSTAKILL) && isTouching)
+		return mo->subsector->sector;
+
+	for (node = mo->touching_sectorlist; node; node = node->m_sectorlist_next)
+	{
+		if (node->m_sector == mo->subsector->sector) // Don't duplicate
+			continue;
+
+		result = P_MobjTouchingInstakill3DFloor(mo, node->m_sector);
+		if (result)
+			return result;
+
+		if (!(node->m_sector->flags & MSF_TRIGGERSPECIAL_TOUCH))
+			continue;
+
+		sectordamage = node->m_sector->damagetype;
+		isTouching = P_IsMobjTouchingSectorPlane(mo, node->m_sector);
+
+		if (P_SectorHasSpecial(node->m_sector) && (sectordamage == SD_DEATHPIT || sectordamage == SD_INSTAKILL) && (isTouching))
 			return node->m_sector;
 	}
 
@@ -5224,7 +5373,6 @@ static void P_ProcessPogoSpring(player_t *player, boolean isTouching, int type)
 
 static void P_ProcessBoostPanel(player_t *player, boolean isTouching, int type)
 {
-
 	if (player->mo->terrain && K_AffectingTerrainActive())
 	{
 		if (player->mo->terrain->flags & TRF_SNEAKERPANEL)
@@ -5239,7 +5387,6 @@ static void P_ProcessBoostPanel(player_t *player, boolean isTouching, int type)
 			return;
 		}
 	}
-
 
 	if (isTouching)
 	{
@@ -5352,24 +5499,19 @@ static void P_ProcessZoomTube(player_t *player, mtag_t sectag, boolean end)
 	player->speed = speed;
 }
 
-static boolean P_SectorHasSpecial(sector_t *sec)
+static void P_ProcessBumpyRoad(player_t *player, boolean isTouching)
 {
-	if (sec->specialflags)
-		return true;
+	if (player->mo->terrain && (player->mo->terrain->flags & TRF_BUMPY))
+	{
+		// Don't double process bumpy roads.
+		return;
+	}
 
-	if (sec->damagetype != SD_NONE)
-		return true;
-
-	if (sec->triggertag)
-		return true;
-
-	if (sec->special)
-		return true;
-
-	return false;
+	if (isTouching)
+	{
+		K_KartPlayerBumpyRoad(player);
+	}
 }
-
-
 
 static void P_EvaluateSpecialFlags(player_t *player, sector_t *sector, sector_t *roversector, boolean isTouching)
 {
@@ -5425,6 +5567,8 @@ static void P_EvaluateSpecialFlags(player_t *player, sector_t *sector, sector_t 
 			player->pflags |= PF_HITFINISHLINE;
 		}
 	}
+	if (sector->specialflags & SSF_BUMPYROAD)
+		P_ProcessBumpyRoad(player, isTouching);
 }
 
 static void P_EvaluateDamageType(player_t *player, sector_t *sector, boolean isTouching)
@@ -5716,25 +5860,42 @@ static void P_PlayerOnSpecialPolyobj(player_t *player)
   */
 void P_PlayerInSpecialSector(player_t *player)
 {
+	TracyCZone(__zone, true);
+	
 	sector_t *originalsector;
 	sector_t *loopsector;
 	msecnode_t *node;
 
 	if (!player->mo)
+	{
+		TracyCZoneEnd(__zone);
 		return;
+	}
 
 	K_ProcessTerrainEffect(player->mo);
 	originalsector = player->mo->subsector->sector;
 
 	P_PlayerOnSpecial3DFloor(player, originalsector); // Handle FOFs first.
-	if TELEPORTED(player->mo) return;
+	if TELEPORTED(player->mo)
+	{
+		TracyCZoneEnd(__zone);
+		return;
+	}
 
 	// Allow sector specials to be applied to polyobjects!
 	P_PlayerOnSpecialPolyobj(player);
-	if TELEPORTED(player->mo) return;
+	if TELEPORTED(player->mo)
+	{
+		TracyCZoneEnd(__zone);
+		return;
+	}
 
 	P_ProcessSpecialSector(player, originalsector, NULL);
-	if TELEPORTED(player->mo) return;
+	if TELEPORTED(player->mo)
+	{
+		TracyCZoneEnd(__zone);
+		return;
+	}
 
 	// Iterate through touching_sectorlist for SF_TRIGGERSPECIAL_TOUCH
 	for (node = player->mo->touching_sectorlist; node; node = node->m_sectorlist_next)
@@ -5746,14 +5907,24 @@ void P_PlayerInSpecialSector(player_t *player)
 
 		// Check 3D floors...
 		P_PlayerOnSpecial3DFloor(player, loopsector);
-		if TELEPORTED(player->mo) return;
+		if TELEPORTED(player->mo)
+		{
+			TracyCZoneEnd(__zone);
+			return;
+		}
 
 		if (!(loopsector->flags & MSF_TRIGGERSPECIAL_TOUCH))
 			continue;
 
 		P_ProcessSpecialSector(player, loopsector, NULL);
-		if TELEPORTED(player->mo) return;
+		if TELEPORTED(player->mo)
+		{
+			TracyCZoneEnd(__zone);
+			return;
+		}
 	}
+
+	TracyCZoneEnd(__zone);
 }
 
 static void P_CheckMobj3DFloorTrigger(mobj_t *mo, sector_t *sec)
@@ -8090,7 +8261,7 @@ void P_SpawnSpecials(boolean fromnetsave)
 
 /** Fuck polyobjects
   */
-void P_SpawnSpecialsThatRequireObjects(boolean fromnetsave)
+void P_SpawnSpecialsThatRequireObjects(boolean reloadinggamestate)
 {
 	size_t i;
 
@@ -8131,7 +8302,7 @@ void P_SpawnSpecialsThatRequireObjects(boolean fromnetsave)
 		}
 	}
 
-	if (!fromnetsave)
+	if (!reloadinggamestate)
 		P_RunLevelLoadExecutors();
 }
 
@@ -8594,7 +8765,7 @@ static void P_SpawnScrollers(void)
 						{
 							if (l->args[1] != TMSD_BACK)
 								Add_Scroller(sc_side, l->args[2] << (FRACBITS - SCROLL_SHIFT), l->args[3] << (FRACBITS - SCROLL_SHIFT), control, lines[s].sidenum[0], accel, 0);
-							if (l->args[1] != TMSD_FRONT && lines[s].sidenum[1] != 0xffff)
+							if (l->args[1] != TMSD_FRONT && lines[s].sidenum[1] != NO_INDEX)
 								Add_Scroller(sc_side, l->args[2] << (FRACBITS - SCROLL_SHIFT), l->args[3] << (FRACBITS - SCROLL_SHIFT), control, lines[s].sidenum[1], accel, 0);
 						}
 					}
@@ -8610,7 +8781,7 @@ static void P_SpawnScrollers(void)
 
 				if (l->args[0] != TMSD_FRONT)
 				{
-					if (l->sidenum[1] != 0xffff)
+					if (l->sidenum[1] != NO_INDEX)
 					{
 						Add_Scroller(sc_side, -l->args[1] << (FRACBITS - SCROLL_SHIFT), l->args[2] << (FRACBITS - SCROLL_SHIFT), -1, l->sidenum[1], accel, 0);
 					}

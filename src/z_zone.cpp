@@ -372,11 +372,15 @@ void Z_FreeTags(INT32 lowtag, INT32 hightag)
 		g_level_tiny_pool.release();
 	}
 
-	for (block = head.next; block != &head; block = next)
 	{
-		next = block->next; // get link before freeing
-		if (block->tag >= lowtag && block->tag <= hightag)
+		TracyCZoneN(__zone, "Z_Free Blocks", true);
+		for (block = head.next; block != &head; block = next)
+		{
+			next = block->next; // get link before freeing
+			if (block->tag >= lowtag && block->tag <= hightag)
 			Z_Free(MEMORY(block));
+		}
+		TracyCZoneEnd(__zone);
 	}
 	TracyCZoneEnd(__zone);
 }
@@ -449,6 +453,7 @@ void Z_CheckHeap(INT32 i)
 	memblock_t *block;
 	UINT32 blocknumon = 0;
 	void *given;
+	TracyCZone(__zone, true);
 
 	for (block = head.next; block != &head; block = block->next)
 	{
@@ -501,6 +506,8 @@ void Z_CheckHeap(INT32 i)
 			);
 		}
 	}
+
+	TracyCZoneEnd(__zone);
 }
 
 // ------------------------
@@ -620,6 +627,7 @@ static void Command_Memfree_f(void)
 	CONS_Printf(M_GetText("HUD graphics           : %7s KB\n"), sizeu1(Z_TagUsage(PU_HUDGFX)>>10));
 	CONS_Printf(M_GetText("Locked cache           : %7s KB\n"), sizeu1(Z_TagUsage(PU_CACHE)>>10));
 	CONS_Printf(M_GetText("Level                  : %7s KB\n"), sizeu1(Z_TagUsage(PU_LEVEL)>>10));
+	CONS_Printf(M_GetText("Level (pooled)         : %7s KB\n"), sizeu1(Z_LevelPoolUsage()>>10));
 	CONS_Printf(M_GetText("Special thinker        : %7s KB\n"), sizeu1(Z_TagUsage(PU_LEVSPEC)>>10));
 	CONS_Printf(M_GetText("All purgable           : %7s KB\n"),
 		sizeu1(Z_TagsUsage(PU_PURGELEVEL, INT32_MAX)>>10));
@@ -674,6 +682,14 @@ static void Command_Memdump_f(void)
 char *Z_StrDup(const char *s)
 {
 	return strcpy((char*)ZZ_Alloc(strlen(s) + 1), s);
+}
+
+size_t Z_LevelPoolUsage(void)
+{
+	return g_level_large_pool.allocated_bytes()
+	+ g_level_med_pool.allocated_bytes()
+	+ g_level_small_pool.allocated_bytes()
+	+ g_level_tiny_pool.allocated_bytes();
 }
 
 void* Z_LevelPoolMalloc(size_t size)
