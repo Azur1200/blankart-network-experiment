@@ -125,7 +125,7 @@ Impl::QueueState Impl::encode_queues()
 	{
 		for (auto& p : copy)
 		{
-			auto frame = convert_indexed_video_frame(*p);
+			auto frame = convert_staging_video_frame(*p);
 
 			video_encoder_->encode(std::move(frame));
 		}
@@ -133,7 +133,7 @@ Impl::QueueState Impl::encode_queues()
 		update_video_frame_rate_avg();
 	};
 
-	check(audio_queue_, encode_audio);
+	//check(audio_queue_, encode_audio);
 	check(video_queue_, encode_video);
 
 	if (flushed)

@@ -1214,10 +1214,13 @@ void M_SaveFrame(void)
 
 	if (moviemode == MM_AVRECORDER)
 	{
-		// TODO: replace once hwr2 twodee is finished
 		if (rendermode == render_soft)
 		{
 			M_AVRecorder_CopySoftwareScreen();
+		}
+		else if (rendermode ==  render_opengl)
+		{
+			M_AVRecorder_CopyOpenGLScreen();
 		}
 
 		if (M_AVRecorder_IsExpired())

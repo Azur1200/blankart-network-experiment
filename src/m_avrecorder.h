@@ -21,12 +21,12 @@ void M_AVRecorder_AddCommands(void);
 const char *M_AVRecorder_GetFileExtension(void);
 
 // True if successully opened.
-boolean M_AVRecorder_Open(const char *filename);
+dboolean M_AVRecorder_Open(const char *filename);
 
 void M_AVRecorder_Close(void);
 
 // Check whether AVRecorder is still valid. Call M_AVRecorder_Close if expired.
-boolean M_AVRecorder_IsExpired(void);
+dboolean M_AVRecorder_IsExpired(void);
 
 const char *M_AVRecorder_GetCurrentFormat(void);
 
@@ -34,8 +34,9 @@ void M_AVRecorder_PrintCurrentConfiguration(void);
 
 void M_AVRecorder_DrawFrameRate(void);
 
-// TODO: remove once hwr2 twodee is finished
 void M_AVRecorder_CopySoftwareScreen(void);
+
+void M_AVRecorder_CopyOpenGLScreen(void);
 
 extern consvar_t
 	cv_movie_custom_resolution,

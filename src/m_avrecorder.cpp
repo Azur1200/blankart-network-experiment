@@ -29,6 +29,10 @@
 #include "st_stuff.h" // st_palette
 #include "v_video.h"  // pLocalPalette
 
+#ifdef HWRENDER
+#include "hardware/hw_main.h"
+#endif
+
 using namespace srb2::media;
 
 namespace
@@ -114,6 +118,7 @@ static AVRecorder::Config configure()
 	}
 
 	cfg.video = {
+		.width = 0, .height = 0,
 		.frame_rate = cv_movie_fps.value,
 	};
 
@@ -166,7 +171,7 @@ static AVRecorder::Config configure()
 	return cfg;
 }
 
-boolean M_AVRecorder_Open(const char* filename)
+dboolean M_AVRecorder_Open(const char* filename)
 {
 	try
 	{
@@ -176,7 +181,7 @@ boolean M_AVRecorder_Open(const char* filename)
 
 		g_av_recorder = std::make_shared<AVRecorder>(cfg);
 
-		I_UpdateAudioRecorder();
+		// I_UpdateAudioRecorder();
 
 		return true;
 	}
@@ -191,7 +196,7 @@ void M_AVRecorder_Close(void)
 {
 	g_av_recorder.reset();
 
-	I_UpdateAudioRecorder();
+	// I_UpdateAudioRecorder();
 }
 
 const char* M_AVRecorder_GetFileExtension(void)
@@ -213,7 +218,7 @@ void M_AVRecorder_PrintCurrentConfiguration(void)
 	g_av_recorder->print_configuration();
 }
 
-boolean M_AVRecorder_IsExpired(void)
+dboolean M_AVRecorder_IsExpired(void)
 {
 	SRB2_ASSERT(g_av_recorder != nullptr);
 
@@ -230,12 +235,11 @@ void M_AVRecorder_DrawFrameRate(void)
 	g_av_recorder->draw_statistics();
 }
 
-// TODO: remove once hwr2 twodee is finished
 void M_AVRecorder_CopySoftwareScreen(void)
 {
 	SRB2_ASSERT(g_av_recorder != nullptr);
 
-	auto frame = g_av_recorder->new_indexed_video_frame(vid.width, vid.height);
+	auto frame = g_av_recorder->new_staging_video_frame(vid.width, vid.height, true);
 
 	if (!frame)
 	{
@@ -248,5 +252,24 @@ void M_AVRecorder_CopySoftwareScreen(void)
 	std::copy(pal.begin(), pal.end(), frame->palette.begin());
 	std::copy(scr.begin(), scr.end(), frame->screen.begin());
 
-	g_av_recorder->push_indexed_video_frame(std::move(frame));
+	g_av_recorder->push_staging_video_frame(std::move(frame));
+}
+
+void M_AVRecorder_CopyOpenGLScreen(void)
+{
+	SRB2_ASSERT(g_av_recorder != nullptr);
+
+	auto frame = g_av_recorder->new_staging_video_frame(vid.width, vid.height, false);
+
+	if (!frame)
+	{
+		return;
+	}
+
+	tcb::span<const std::byte> linear = tcb::as_bytes(tcb::span(HWR_GetScreenshot(1), 3 * vid.width * vid.height));
+
+	auto linear_begin = reinterpret_cast<const uint8_t*>(linear.begin());
+	auto linear_end = reinterpret_cast<const uint8_t*>(linear.end());
+	std::copy(linear_begin, linear_end, frame->screen.begin());
+	g_av_recorder->push_staging_video_frame(std::move(frame));
 }
