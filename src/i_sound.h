@@ -18,6 +18,7 @@
 #include "sounds.h"
 #include "command.h"
 #include "m_fixed.h"
+#include "tables.h"
 
 #ifdef HAVE_OPENAL
 #include "AL/al.h"
@@ -107,7 +108,7 @@ typedef struct
 	} al;
 #endif
 
-	UINT32 type;
+	uint32_t type;
 
 	struct
 	{
@@ -133,7 +134,7 @@ typedef struct
 		float hfreference;
 		float lfreference;
 		float room_rolloff_factor;
-		boolean decay_hflimit;
+		dboolean decay_hflimit;
 	} eaxreverb;
 
 	struct
@@ -150,13 +151,13 @@ typedef struct
 		float late_reverb_delay;
 		float air_absorption_gainhf;
 		float room_rolloff_factor;
-		boolean decay_hflimit;
+		dboolean decay_hflimit;
 	} reverb;
 
 	struct
 	{
-		SINT8 waveform;
-		INT16 phase;
+		int8_t waveform;
+		int16_t phase;
 		float rate;
 		float depth;
 		float feedback;
@@ -183,8 +184,8 @@ typedef struct
 
 	struct
 	{
-		SINT8 waveform;
-		INT16 phase;
+		int8_t waveform;
+		int16_t phase;
 		float rate;
 		float depth;
 		float feedback;
@@ -194,31 +195,31 @@ typedef struct
 	struct
 	{
 		float frequency;
-		SINT8 left_direction;
-		SINT8 right_direction;
+		int8_t left_direction;
+		int8_t right_direction;
 	} freqshift;
 
 	struct
 	{
-		SINT8 phonemea;
-		SINT8 phonemeb;
-		SINT8 phonemea_coarse_tuning;
-		SINT8 phonemeb_coarse_tuning;
-		SINT8 waveform;
+		int8_t phonemea;
+		int8_t phonemeb;
+		int8_t phonemea_coarse_tuning;
+		int8_t phonemeb_coarse_tuning;
+		int8_t waveform;
 		float rate;
 	} vocal_morpher;
 
 	struct
 	{
-		SINT8 coarse_tune;
-		SINT8 fine_tune;
+		int8_t coarse_tune;
+		int8_t fine_tune;
 	} pitchshift;
 
 	struct
 	{
 		float frequency;
 		float highpass_cutoff;
-		SINT8 waveform;
+		int8_t waveform;
 	} ringmod;
 
 	struct
@@ -231,7 +232,7 @@ typedef struct
 
 	struct
 	{
-		boolean onoff;
+		dboolean onoff;
 	} compressor;
 
 	struct
@@ -251,7 +252,7 @@ typedef struct
 
 /**	\brief Sound subsystem runing and waiting
 */
-extern UINT8 sound_started;
+extern uint8_t sound_started;
 
 /**	\brief info of samplerate
 */
@@ -299,7 +300,12 @@ void I_UpdateAudioRecorder(void);
 
 	\return	sfx handle
 */
-INT32 I_StartSound(sfxenum_t id, UINT8 vol, UINT8 sep, UINT8 pitch, UINT8 priority, INT32 channel, efx_t *efx, const void *origin);
+
+#ifdef DUALSNDBUFFER
+void I_StartSound(sfxenum_t id, uint8_t vol, uint8_t sep, uint8_t pitch, uint8_t priority, int32_t channel, efx_t *efx, const void *origin, int32_t *handleL, int32_t *handleR);
+#else
+int32_t I_StartSound(sfxenum_t id, uint8_t vol, uint8_t sep, uint8_t pitch, uint8_t priority, int32_t channel, efx_t *efx, const void *origin);
+#endif
 
 /**	\brief	Stops a sound channel.
 
@@ -307,7 +313,7 @@ INT32 I_StartSound(sfxenum_t id, UINT8 vol, UINT8 sep, UINT8 pitch, UINT8 priori
 
 	\return	void
 */
-void I_StopSound(INT32 handle);
+void I_StopSound(int32_t handle);
 
 /**	\brief Some digital sound drivers need this.
 */
@@ -319,7 +325,7 @@ void I_UpdateSound(void);
 
 	\return	0 if no longer playing, 1 if playing.
 */
-boolean I_SoundIsPlaying(INT32 handle);
+dboolean I_SoundIsPlaying(int32_t handle);
 
 
 
@@ -332,7 +338,11 @@ boolean I_SoundIsPlaying(INT32 handle);
 
 	\return	void
 */
-void I_UpdateSoundParams(INT32 handle, UINT8 vol, UINT8 sep, UINT8 pitch, efx_t *efx, const void *origin);
+#ifdef DUALSNDBUFFER
+void I_UpdateSoundParams(int32_t handle, uint8_t vol, uint8_t sep, uint8_t pitch, efx_t *efx, const void *origin, int8_t direction);
+#else
+void I_UpdateSoundParams(int32_t handle, uint8_t vol, uint8_t sep, uint8_t pitch, efx_t *efx, const void *origin);
+#endif
 
 /**	\brief	The I_SetSfxVolume function
 
@@ -340,7 +350,7 @@ void I_UpdateSoundParams(INT32 handle, UINT8 vol, UINT8 sep, UINT8 pitch, efx_t 
 
 	\return	void
 */
-void I_SetSfxVolume(UINT8 volume);
+void I_SetSfxVolume(uint8_t volume);
 
 /// ------------------------
 //  MUSIC SYSTEM
@@ -359,26 +369,27 @@ void I_ShutdownMusic(void);
 /// ------------------------
 
 musictype_t I_SongType(void);
-boolean I_SongPlaying(void);
-boolean I_SongPaused(void);
+dboolean I_SongPlaying(void);
+dboolean I_SongPaused(void);
+dboolean I_SongStopped(void);
 
 /// ------------------------
 //  MUSIC EFFECTS
 /// ------------------------
 
-boolean I_SetSongSpeed(float speed);
+dboolean I_SetSongSpeed(float speed);
 
 /// ------------------------
 //  MUSIC SEEKING
 /// ------------------------
 
-UINT32 I_GetSongLength(void);
+uint32_t I_GetSongLength(void);
 
-boolean I_SetSongLoopPoint(UINT32 looppoint);
-UINT32 I_GetSongLoopPoint(void);
+dboolean I_SetSongLoopPoint(uint32_t looppoint);
+uint32_t I_GetSongLoopPoint(void);
 
-boolean I_SetSongPosition(UINT32 position);
-UINT32 I_GetSongPosition(void);
+dboolean I_SetSongPosition(uint32_t position);
+uint32_t I_GetSongPosition(void);
 
 void I_UpdateSongLagThreshold (void);
 void I_UpdateSongLagConditions (void);
@@ -396,7 +407,7 @@ void I_UpdateSongLagConditions (void);
 
 	\todo Remove this
 */
-boolean I_LoadSong(char *data, size_t len);
+dboolean I_LoadSong(char *data, size_t len);
 
 /**	\brief	See ::I_LoadSong, then think backwards
 
@@ -416,7 +427,7 @@ void I_UnloadSong(void);
 
 	\todo pass music name, not handle
 */
-boolean I_PlaySong(boolean looping);
+dboolean I_PlaySong(dboolean looping);
 
 /**	\brief	Stops a song over 3 seconds
 
@@ -449,20 +460,20 @@ void I_ResumeSong(void);
 
 	\return	void
 */
-void I_SetMusicVolume(UINT8 volume);
+void I_SetMusicVolume(uint8_t volume);
 
-boolean I_SetSongTrack(INT32 track);
+dboolean I_SetSongTrack(int32_t track);
 
 /// ------------------------
 /// MUSIC FADING
 /// ------------------------
 
-void I_SetInternalMusicVolume(UINT8 volume);
+void I_SetInternalMusicVolume(uint8_t volume);
 void I_StopFadingSong(void);
-boolean I_FadeSongFromVolume(UINT8 target_volume, UINT8 source_volume, UINT32 ms, void (*callback)(void));
-boolean I_FadeSong(UINT8 target_volume, UINT32 ms, void (*callback)(void));
-boolean I_FadeOutStopSong(UINT32 ms);
-boolean I_FadeInPlaySong(UINT32 ms, boolean looping);
+dboolean I_FadeSongFromVolume(uint8_t target_volume, uint8_t source_volume, uint32_t ms, void (*callback)(void));
+dboolean I_FadeSong(uint8_t target_volume, uint32_t ms, void (*callback)(void));
+dboolean I_FadeOutStopSong(uint32_t ms);
+dboolean I_FadeInPlaySong(uint32_t ms, dboolean looping);
 
 efx_t *I_CreateEFX(efx_t *efx);
 float I_GetEFXTail(efx_t *efx);
@@ -473,7 +484,12 @@ void I_DeleteGlobalEFX(void);
 
 void I_InitEFXArray(efx_t *efx);
 
-extern consvar_t cv_soundefx;
+void I_UpdateListener(listener_t *listener);
+
+void I_RegisterSoundStuff(void);
+
+dboolean I_3DSound(void);
+void I_UpdateSpeedofSoundScale(fixed_t scale);
 
 #ifdef __cplusplus
 } // extern "C"

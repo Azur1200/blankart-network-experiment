@@ -21,212 +21,129 @@
 #include "lua_hud.h" // hud_running errors
 #include "lua_hook.h" // hook_cmd_running errors
 
-enum mobj_e {
-	mobj_valid = 0,
-	mobj_x,
-	mobj_y,
-	mobj_z,
-	mobj_snext,
-	mobj_sprev,
-	mobj_angle,
-	mobj_pitch,
-	mobj_roll,
-	mobj_slopepitch,
-	mobj_sloperoll,
-	mobj_rollangle,
-	mobj_sprite,
-	mobj_frame,
-	mobj_sprite2,
-	mobj_anim_duration,
-	mobj_spritexscale,
-	mobj_spriteyscale,
-	mobj_spritexoffset,
-	mobj_spriteyoffset,
-	mobj_floorspriteslope,
-	mobj_lightlevel,
-	mobj_sectors,
-	mobj_subsector,
-	mobj_floorz,
-	mobj_ceilingz,
-	mobj_floorrover,
-	mobj_ceilingrover,
-	mobj_radius,
-	mobj_height,
-	mobj_momx,
-	mobj_momy,
-	mobj_momz,
-	mobj_pmomz,
-	mobj_tics,
-	mobj_state,
-	mobj_flags,
-	mobj_flags2,
-	mobj_eflags,
-	mobj_renderflags,
-#if 0
-	mobj_renderflags2,
-#endif
-	mobj_skin,
-	mobj_voice,
-	mobj_color,
-	mobj_bnext,
-	mobj_bprev,
-	mobj_hnext,
-	mobj_hprev,
-	mobj_type,
-	mobj_info,
-	mobj_health,
-	mobj_movedir,
-	mobj_movecount,
-	mobj_target,
-	mobj_reactiontime,
-	mobj_threshold,
-	mobj_player,
-	mobj_lastlook,
-	mobj_spawnpoint,
-	mobj_tracer,
-	mobj_friction,
-	mobj_movefactor,
-	mobj_gravity,
-	mobj_fuse,
-	mobj_watertop,
-	mobj_waterbottom,
-	mobj_mobjnum,
-	mobj_scale,
-	mobj_destscale,
-	mobj_scalespeed,
-	mobj_extravalue1,
-	mobj_extravalue2,
-	mobj_extravalue3,
-	mobj_cusval,
-	mobj_cvmem,
-	mobj_mobjlifetime,
-	mobj_standingslope,
-	mobj_colorized,
-	mobj_mirrored,
-	mobj_shadowscale,
-	mobj_whiteshadow,
-	mobj_sprxoff,
-	mobj_spryoff,
-	mobj_sprzoff,
-	mobj_bakexoff,
-	mobj_bakeyoff,
-	mobj_bakezoff,
-	mobj_bakexpiv,
-	mobj_bakeypiv,
-	mobj_bakezpiv,
-	mobj_terrain,
-	mobj_dispoffset,
-	mobj_tid,
-	mobj_special,
-	mobj_args,
-	mobj_stringargs
+// mobj_ fields
+#define MOBJFIELDS(X) \
+	X(valid) \
+	X(x) \
+	X(y) \
+	X(z) \
+	X(snext) \
+	X(sprev) \
+	X(angle) \
+	X(pitch) \
+	X(roll) \
+	X(slopepitch) \
+	X(sloperoll) \
+	X(rollangle) \
+	X(sprite) \
+	X(frame) \
+	X(sprite2) \
+	X(anim_duration) \
+	X(spritexscale) \
+	X(spriteyscale) \
+	X(realxscale) \
+	X(realyscale) \
+	X(spritexoffset) \
+	X(spriteyoffset) \
+	X(realxoffset) \
+	X(realyoffset) \
+	X(floorspriteslope) \
+	X(lightlevel) \
+	X(sectors) \
+	X(subsector) \
+	X(floorz) \
+	X(ceilingz) \
+	X(floorrover) \
+	X(ceilingrover) \
+	X(radius) \
+	X(height) \
+	X(momx) \
+	X(momy) \
+	X(momz) \
+	X(pmomz) \
+	X(tics) \
+	X(state) \
+	X(flags) \
+	X(flags2) \
+	X(eflags) \
+	X(renderflags) \
+	X(renderflags2) \
+	X(skin) \
+	X(voice) \
+	X(color) \
+	X(bnext) \
+	X(bprev) \
+	X(hnext) \
+	X(hprev) \
+	X(type) \
+	X(info) \
+	X(health) \
+	X(movedir) \
+	X(movecount) \
+	X(target) \
+	X(reactiontime) \
+	X(threshold) \
+	X(player) \
+	X(lastlook) \
+	X(spawnpoint) \
+	X(tracer) \
+	X(friction) \
+	X(movefactor) \
+	X(gravity) \
+	X(fuse) \
+	X(watertop) \
+	X(waterbottom) \
+	X(mobjnum) \
+	X(scale) \
+	X(destscale) \
+	X(scalespeed) \
+	X(extravalue1) \
+	X(extravalue2) \
+	X(extravalue3) \
+	X(cusval) \
+	X(cvmem) \
+	X(mobjlifetime) \
+	X(standingslope) \
+	X(colorized) \
+	X(mirrored) \
+	X(shadowscale) \
+	X(whiteshadow) \
+	X(sprxoff) \
+	X(spryoff) \
+	X(sprzoff) \
+	X(bakexoff) \
+	X(bakeyoff) \
+	X(bakezoff) \
+	X(bakexpiv) \
+	X(bakeypiv) \
+	X(bakezpiv) \
+	X(terrain) \
+	X(dispoffset) \
+	X(tid) \
+	X(special) \
+	X(args) \
+	X(stringargs) \
+	X(bubbleplow) \
+	X(bubbleplowforget)
+
+enum mobj_e
+{
+#define ENUMITEM(name) mobj_##name,
+	MOBJFIELDS(ENUMITEM)
 };
 
 static const char *const mobj_opt[] = {
-	"valid",
-	"x",
-	"y",
-	"z",
-	"snext",
-	"sprev",
-	"angle",
-	"pitch",
-	"roll",
-	"slopepitch",
-	"sloperoll",
-	"rollangle",
-	"sprite",
-	"frame",
-	"sprite2",
-	"anim_duration",
-	"spritexscale",
-	"spriteyscale",
-	"spritexoffset",
-	"spriteyoffset",
-	"floorspriteslope",
-	"lightlevel",
-	"sectors",
-	"subsector",
-	"floorz",
-	"ceilingz",
-	"floorrover",
-	"ceilingrover",
-	"radius",
-	"height",
-	"momx",
-	"momy",
-	"momz",
-	"pmomz",
-	"tics",
-	"state",
-	"flags",
-	"flags2",
-	"eflags",
-	"renderflags",
-#if 0
-	"renderflags2",
-#endif
-	"skin",
-	"voice",
-	"color",
-	"bnext",
-	"bprev",
-	"hnext",
-	"hprev",
-	"type",
-	"info",
-	"health",
-	"movedir",
-	"movecount",
-	"target",
-	"reactiontime",
-	"threshold",
-	"player",
-	"lastlook",
-	"spawnpoint",
-	"tracer",
-	"friction",
-	"movefactor",
-	"gravity",
-	"fuse",
-	"watertop",
-	"waterbottom",
-	"mobjnum",
-	"scale",
-	"destscale",
-	"scalespeed",
-	"extravalue1",
-	"extravalue2",
-	"extravalue3",
-	"cusval",
-	"cvmem",
-	"mobjlifetime",
-	"standingslope",
-	"colorized",
-	"mirrored",
-	"shadowscale",
-	"whiteshadow",
-	"sprxoff",
-	"spryoff",
-	"sprzoff",
-	"bakexoff",
-	"bakeyoff",
-	"bakezoff",
-	"bakexpiv",
-	"bakeypiv",
-	"bakezpiv",
-	"terrain",
-	"dispoffset",
-	"tid",
-	"special",
-	"args",
-	"stringargs",
-	NULL};
+#define ENUMITEMNAME(name) #name,
+	MOBJFIELDS(ENUMITEMNAME)
+	NULL,
+};
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 #define UNIMPLEMENTED luaL_error(L, LUA_QL("mobj_t") " field " LUA_QS " is not implemented for Lua and cannot be accessed.", mobj_opt[field])
 
 #define F(x) x - 'A'
-static UINT32 spr2frame(UINT8 spr2, UINT32 frame)
+static uint32_t spr2frame(uint8_t spr2, uint32_t frame)
 {
 	switch (spr2)
 	{
@@ -326,7 +243,7 @@ static int mobj_get(lua_State *L)
 
 	if (!mo || !G_GamestateUsesLevel()) {
 		if (field == mobj_valid) {
-			lua_pushboolean(L, 0);
+			lua_pushdboolean(L, 0);
 			return 1;
 		}
 		if (!mo) {
@@ -338,7 +255,7 @@ static int mobj_get(lua_State *L)
 	switch(field)
 	{
 	case mobj_valid:
-		lua_pushboolean(L, 1);
+		lua_pushdboolean(L, 1);
 		break;
 	case mobj_x:
 		lua_pushfixed(L, mo->x);
@@ -380,7 +297,7 @@ static int mobj_get(lua_State *L)
 		break;
 	case mobj_frame:
 	{
-		UINT32 frame = mo->frame;
+		uint32_t frame = mo->frame;
 		// translate SPR2 back to frames
 		if (lua_compatmode && mo->sprite == SPR_PLAY)
 			frame = (frame & ~FF_FRAMEMASK) | spr2frame(mo->sprite2, mo->frame);
@@ -399,11 +316,23 @@ static int mobj_get(lua_State *L)
 	case mobj_spriteyscale:
 		lua_pushfixed(L, mo->spriteyscale);
 		break;
+	case mobj_realxscale:
+		lua_pushfixed(L, mo->realxscale);
+		break;
+	case mobj_realyscale:
+		lua_pushfixed(L, mo->realyscale);
+		break;
 	case mobj_spritexoffset:
 		lua_pushfixed(L, mo->spritexoffset);
 		break;
 	case mobj_spriteyoffset:
 		lua_pushfixed(L, mo->spriteyoffset);
+		break;
+	case mobj_realxoffset:
+		lua_pushfixed(L, mo->realxoffset);
+		break;
+	case mobj_realyoffset:
+		lua_pushfixed(L, mo->realyoffset);
 		break;
 	case mobj_floorspriteslope:
 		LUA_PushUserdata(L, mo->floorspriteslope, META_SLOPE);
@@ -461,7 +390,7 @@ static int mobj_get(lua_State *L)
 		break;
 	case mobj_flags2:
 	{
-		UINT32 flags2 = mo->flags2;
+		uint32_t flags2 = mo->flags2;
 		if (lua_compatmode && (mo->renderflags & RF_DONTDRAW) == RF_DONTDRAW)
 			flags2 |= MF2_DONTDRAW;
 		if (lua_compatmode && (mo->renderflags & RF_GHOSTLY))
@@ -471,7 +400,7 @@ static int mobj_get(lua_State *L)
 	}
 	case mobj_eflags:
 	{
-		UINT32 eflags = mo->eflags;  // yes, not UINT16
+		uint32_t eflags = mo->eflags;  // yes, not uint16_t
 		if (lua_compatmode)
 		{
 			// The old eflags compat system causes rendering issues for characters like
@@ -487,11 +416,9 @@ static int mobj_get(lua_State *L)
 	case mobj_renderflags:
 		lua_pushinteger(L, mo->renderflags);
 		break;
-#if 0
 	case mobj_renderflags2:
 		lua_pushinteger(L, mo->renderflags2);
 		break;
-#endif
 	case mobj_skin: // skin name or nil, not struct
 		if (!mo->skin)
 			return 0;
@@ -504,8 +431,12 @@ static int mobj_get(lua_State *L)
 		lua_pushinteger(L, mo->color);
 		break;
 	case mobj_bnext:
-		LUA_PushUserdata(L, mo->bnext, META_MOBJ);
-		break;
+		if (mo->blocknode && mo->blocknode->bnext) {
+			LUA_PushUserdata(L, mo->blocknode->bnext->mobj.mobj, META_MOBJ);
+			break;
+		}
+		else
+			return 0;
 	case mobj_bprev:
 		// bprev -- same deal as sprev above, but for the blockmap.
 		return UNIMPLEMENTED;
@@ -624,16 +555,16 @@ static int mobj_get(lua_State *L)
 		LUA_PushUserdata(L, mo->standingslope, META_SLOPE);
 		break;
 	case mobj_colorized:
-		lua_pushboolean(L, mo->colorized);
+		lua_pushdboolean(L, mo->colorized);
 		break;
 	case mobj_mirrored:
-		lua_pushboolean(L, mo->mirrored);
+		lua_pushdboolean(L, mo->mirrored);
 		break;
 	case mobj_shadowscale:
 		lua_pushfixed(L, mo->shadowscale);
 		break;
 	case mobj_whiteshadow:
-		lua_pushboolean(L, mo->whiteshadow);
+		lua_pushdboolean(L, mo->whiteshadow);
 		break;
 	case mobj_sprxoff:
 		lua_pushfixed(L, mo->sprxoff);
@@ -680,6 +611,17 @@ static int mobj_get(lua_State *L)
 	case mobj_stringargs:
 		LUA_PushUserdata(L, mo->stringargs, META_THINGSTRINGARGS);
 		break;
+	case mobj_bubbleplow:
+		if (mo->bubbleplow && P_MobjWasRemoved(mo->bubbleplow))
+		{ // don't put invalid mobj back into Lua.
+			P_SetTarget(&mo->bubbleplow, NULL);
+			return 0;
+		}
+		LUA_PushUserdata(L, mo->bubbleplow, META_MOBJ);
+		break;
+	case mobj_bubbleplowforget:
+		lua_pushinteger(L, mo->bubbleplowforget);
+		break;
 	default: // extra custom variables in Lua memory
 		lua_getfield(L, LUA_REGISTRYINDEX, LREG_EXTVARS);
 		I_Assert(lua_istable(L, -1));
@@ -698,21 +640,21 @@ static int mobj_get(lua_State *L)
 	return 1;
 }
 
-static inline UINT32 eflags_vischeck(UINT32 eflags)
+static inline uint32_t eflags_vischeck(uint32_t eflags)
 {
-	UINT8 playerhide;
+	uint8_t playerhide;
 
 	playerhide = 0;
 	if (eflags & RF_DONTDRAW)
 	{
 		// Visibility checks are necessary
-		playerhide = (UINT8)((eflags & RF_DONTDRAW) >> RF_HIDESHIFT);
+		playerhide = (uint8_t)((eflags & RF_DONTDRAW) >> RF_HIDESHIFT);
 
 		// Hiding is the opposite of visibility.
 		playerhide = (~playerhide) & 0x0F;
 	}
 
-	return ((UINT32)(playerhide) << RF_HIDESHIFT);
+	return ((uint32_t)(playerhide) << RF_HIDESHIFT);
 }
 
 #define NOSET luaL_error(L, LUA_QL("mobj_t") " field " LUA_QS " should not be set directly.", mobj_opt[field])
@@ -786,7 +728,7 @@ static int mobj_set(lua_State *L)
 		{
 			if (mo->sprite != SPR_PLAY && newsprite == SPR_PLAY) // switch to spr2
 			{
-				UINT8 outframe;
+				uint8_t outframe;
 				mo->sprite2 = P_KartFrameToSprite2(mo->skin, mo->frame, &outframe);
 				mo->frame = (mo->frame & ~FF_FRAMEMASK) | outframe;
 			}
@@ -802,19 +744,19 @@ static int mobj_set(lua_State *L)
 		// Check for SPR2
 		if (lua_compatmode && mo->sprite == SPR_PLAY)
 		{
-			UINT8 outframe;
-			UINT32 newframe = luaL_checkinteger(L, 3);
+			uint8_t outframe;
+			uint32_t newframe = luaL_checkinteger(L, 3);
 			mo->sprite2 = P_KartFrameToSprite2(mo->skin, newframe, &outframe);
 			mo->frame = (newframe & ~FF_FRAMEMASK) | outframe;
 		}
 		else
-			mo->frame = (UINT32)luaL_checkinteger(L, 3);
+			mo->frame = (uint32_t)luaL_checkinteger(L, 3);
 		break;
 	case mobj_sprite2:
-		mo->sprite2 = P_GetSkinSprite2(((skin_t *)mo->skin), (UINT8)luaL_checkinteger(L, 3), mo->player);
+		mo->sprite2 = P_GetSkinSprite2(((skin_t *)mo->skin), (uint8_t)luaL_checkinteger(L, 3), mo->player);
 		break;
 	case mobj_anim_duration:
-		mo->anim_duration = (UINT16)luaL_checkinteger(L, 3);
+		mo->anim_duration = (uint16_t)luaL_checkinteger(L, 3);
 		break;
 	case mobj_spritexscale:
 		mo->spritexscale = luaL_checkfixed(L, 3);
@@ -822,16 +764,28 @@ static int mobj_set(lua_State *L)
 	case mobj_spriteyscale:
 		mo->spriteyscale = luaL_checkfixed(L, 3);
 		break;
+	case mobj_realxscale:
+		mo->realxscale = luaL_checkfixed(L, 3);
+		break;
+	case mobj_realyscale:
+		mo->realyscale = luaL_checkfixed(L, 3);
+		break;
 	case mobj_spritexoffset:
 		mo->spritexoffset = luaL_checkfixed(L, 3);
 		break;
 	case mobj_spriteyoffset:
 		mo->spriteyoffset = luaL_checkfixed(L, 3);
 		break;
+	case mobj_realxoffset:
+		mo->realxoffset = luaL_checkfixed(L, 3);
+		break;
+	case mobj_realyoffset:
+		mo->realyoffset = luaL_checkfixed(L, 3);
+		break;
 	case mobj_floorspriteslope:
 		return NOSET;
 	case mobj_lightlevel:
-		mo->lightlevel = (INT16)luaL_checkinteger(L, 3);
+		mo->lightlevel = (int16_t)luaL_checkinteger(L, 3);
 		break;
 	case mobj_sectors:
 		return NOSETPOS;
@@ -906,7 +860,7 @@ static int mobj_set(lua_State *L)
 	}
 	case mobj_flags: // special handling for MF_NOBLOCKMAP and MF_NOSECTOR
 	{
-		UINT32 flags = luaL_checkinteger(L, 3);
+		uint32_t flags = luaL_checkinteger(L, 3);
 		if ((flags & (MF_NOBLOCKMAP|MF_NOSECTOR)) != (mo->flags & (MF_NOBLOCKMAP|MF_NOSECTOR)))
 		{
 			P_UnsetThingPosition(mo);
@@ -917,7 +871,6 @@ static int mobj_set(lua_State *L)
 				sector_list = NULL;
 			}
 			mo->snext = NULL, mo->sprev = NULL;
-			mo->bnext = NULL, mo->bprev = NULL;
 			P_SetThingPosition(mo);
 		}
 		else
@@ -926,7 +879,7 @@ static int mobj_set(lua_State *L)
 	}
 	case mobj_flags2:
 	{
-		UINT32 flags2 = luaL_checkinteger(L, 3);
+		uint32_t flags2 = luaL_checkinteger(L, 3);
 		if (lua_compatmode)
 		{
 			if (flags2 & MF2_DONTDRAW)
@@ -944,8 +897,8 @@ static int mobj_set(lua_State *L)
 	}
 	case mobj_eflags:
 	{
-		UINT32 eflags = luaL_checkinteger(L, 3);
-		UINT32 visflags = 0;
+		uint32_t eflags = luaL_checkinteger(L, 3);
+		uint32_t visflags = 0;
 		if (lua_compatmode)
 		{
 			// eeeyup.
@@ -958,32 +911,36 @@ static int mobj_set(lua_State *L)
 				mo->renderflags |= visflags;
 			}
 		}
-		mo->eflags = (UINT16)eflags;
+		mo->eflags = (uint16_t)eflags;
 		break;
 	}
 	case mobj_renderflags:
-		mo->renderflags = (UINT32)luaL_checkinteger(L, 3);
+		mo->renderflags = (uint32_t)luaL_checkinteger(L, 3);
 		break;
-#if 0
 	case mobj_renderflags2:
-		mo->renderflags2 = (UINT32)luaL_checkinteger(L, 3);
+		mo->renderflags2 = (uint32_t)luaL_checkinteger(L, 3);
 		break;
-#endif
 	case mobj_skin: // set skin by name
 	{
-		INT32 i;
+		int32_t i;
 		char skin[SKINNAMESIZE+1]; // all skin names are limited to this length
 		strlcpy(skin, luaL_checkstring(L, 3), sizeof skin);
 		strlwr(skin); // all skin names are lowercase
+		uint32_t hash = HASH32(skin, strlen(skin));
 		for (i = 0; i < numskins; i++)
-			if (fastcmp(skins[i].name, skin))
+		{
+			if (skins[i]->namehash != hash)
+				continue;
+
+			if (fastcmp(skins[i]->name, skin))
 			{
 				if (!mo->player || R_SkinUsable(mo->player-players, i))
 				{
-					R_ApplySkin(mo, &skins[i]);
+					R_ApplySkin(mo, skins[i]);
 				}
 				return 0;
 			}
+		}
 		return luaL_error(L, "mobj.skin '%s' not found!", skin);
 	}
 	case mobj_voice:
@@ -994,7 +951,7 @@ static int mobj_set(lua_State *L)
 		//break;
 	case mobj_color:
 	{
-		UINT16 newcolor = (UINT16)luaL_checkinteger(L,3);
+		uint16_t newcolor = (uint16_t)luaL_checkinteger(L,3);
 		if (newcolor >= numskincolors)
 			return luaL_error(L, "mobj.color %d out of range (0 - %d).", newcolor, numskincolors-1);
 		mo->color = newcolor;
@@ -1143,16 +1100,16 @@ static int mobj_set(lua_State *L)
 	case mobj_standingslope:
 		return NOSET;
 	case mobj_colorized:
-		mo->colorized = luaL_checkboolean(L, 3);
+		mo->colorized = luaL_checkdboolean(L, 3);
 		break;
 	case mobj_mirrored:
-		mo->mirrored = luaL_checkboolean(L, 3);
+		mo->mirrored = luaL_checkdboolean(L, 3);
 		break;
 	case mobj_shadowscale:
 		mo->shadowscale = luaL_checkfixed(L, 3);
 		break;
 	case mobj_whiteshadow:
-		mo->whiteshadow = luaL_checkboolean(L, 3);
+		mo->whiteshadow = luaL_checkdboolean(L, 3);
 		break;
 	case mobj_sprxoff:
 		mo->sprxoff = luaL_checkfixed(L, 3);
@@ -1197,6 +1154,18 @@ static int mobj_set(lua_State *L)
 		return NOSET;
 	case mobj_stringargs:
 		return NOSET;
+	case mobj_bubbleplow:
+		if (lua_isnil(L, 3))
+			P_SetTarget(&mo->bubbleplow, NULL);
+		else
+		{
+			mobj_t *bubbleplow = *((mobj_t **)luaL_checkudata(L, 3, META_MOBJ));
+			P_SetTarget(&mo->bubbleplow, bubbleplow);
+		}
+		break;
+	case mobj_bubbleplowforget:
+		mo->bubbleplowforget = luaL_checkinteger(L, 3);
+		break;
 	default:
 		lua_getfield(L, LUA_REGISTRYINDEX, LREG_EXTVARS);
 		I_Assert(lua_istable(L, -1));
@@ -1228,7 +1197,7 @@ static int mobj_set(lua_State *L)
 // args, i -> args[i]
 static int thingargs_get(lua_State *L)
 {
-	INT32 *args = *((INT32**)luaL_checkudata(L, 1, META_THINGARGS));
+	int32_t *args = *((int32_t**)luaL_checkudata(L, 1, META_THINGARGS));
 	int i = luaL_checkinteger(L, 2);
 	if (i < 0 || i >= NUM_MAPTHING_ARGS)
 		return luaL_error(L, LUA_QL("mapthing_t.args") " index cannot be %d", i);
@@ -1313,7 +1282,7 @@ static int mapthing_get(lua_State *L)
 
 	if (!mt) {
 		if (field == mapthing_valid) {
-			lua_pushboolean(L, false);
+			lua_pushdboolean(L, false);
 			return 1;
 		}
 		if (devparm)
@@ -1324,7 +1293,7 @@ static int mapthing_get(lua_State *L)
 	switch (field)
 	{
 		case mapthing_valid:
-			lua_pushboolean(L, true);
+			lua_pushdboolean(L, true);
 			break;
 		case mapthing_x:
 			lua_pushinteger(L, mt->x);
@@ -1401,25 +1370,25 @@ static int mapthing_set(lua_State *L)
 	switch (field)
 	{
 		case mapthing_x:
-			mt->x = (INT16)luaL_checkinteger(L, 3);
+			mt->x = (int16_t)luaL_checkinteger(L, 3);
 			break;
 		case mapthing_y:
-			mt->y = (INT16)luaL_checkinteger(L, 3);
+			mt->y = (int16_t)luaL_checkinteger(L, 3);
 			break;
 		case mapthing_angle:
-			mt->angle = (INT16)luaL_checkinteger(L, 3);
+			mt->angle = (int16_t)luaL_checkinteger(L, 3);
 			break;
 		case mapthing_pitch:
-			mt->pitch = (INT16)luaL_checkinteger(L, 3);
+			mt->pitch = (int16_t)luaL_checkinteger(L, 3);
 			break;
 		case mapthing_roll:
-			mt->roll = (INT16)luaL_checkinteger(L, 3);
+			mt->roll = (int16_t)luaL_checkinteger(L, 3);
 			break;
 		case mapthing_type:
-			mt->type = (UINT16)luaL_checkinteger(L, 3);
+			mt->type = (uint16_t)luaL_checkinteger(L, 3);
 			break;
 		case mapthing_options:
-			mt->options = (UINT16)luaL_checkinteger(L, 3);
+			mt->options = (uint16_t)luaL_checkinteger(L, 3);
 			break;
 		case mapthing_scale:
 			mt->scale = luaL_checkfixed(L, 3);
@@ -1431,14 +1400,14 @@ static int mapthing_set(lua_State *L)
 			mt->spriteyscale = luaL_checkfixed(L, 3);
 			break;
 		case mapthing_z:
-			mt->z = (INT16)luaL_checkinteger(L, 3);
+			mt->z = (int16_t)luaL_checkinteger(L, 3);
 			break;
 		case mapthing_extrainfo:
 		{
-			INT32 extrainfo = luaL_checkinteger(L, 3);
+			int32_t extrainfo = luaL_checkinteger(L, 3);
 			if (extrainfo & ~15)
 				return luaL_error(L, "mapthing_t extrainfo set %d out of range (%d - %d)", extrainfo, 0, 15);
-			mt->extrainfo = (UINT8)extrainfo;
+			mt->extrainfo = (uint8_t)extrainfo;
 			break;
 		}
 		case mapthing_tid:

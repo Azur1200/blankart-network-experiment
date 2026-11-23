@@ -16,6 +16,7 @@
 #include "../r_local.h"
 #include "../g_game.h"
 #include "../r_fps.h"
+#include "../r_sky.h" // noencoresky
 
 
 // ==========================================================================
@@ -24,7 +25,7 @@
 
 static gl_sky_t gl_sky;
 
-static void HWR_SkyDomeVertex(gl_sky_t *sky, gl_skyvertex_t *vbo, int r, int c, signed char yflip, float delta, boolean foglayer)
+static void HWR_SkyDomeVertex(gl_sky_t *sky, gl_skyvertex_t *vbo, int r, int c, signed char yflip, float delta, dboolean foglayer)
 {
 	const float radians = (float)(M_PIl / 180.0f);
 	const float scale = 10000.0f;
@@ -170,7 +171,7 @@ void HWR_DrawSkyBackground(player_t *player)
 
 	if (cv_glskydome.value)
 	{
-		UINT8 viewnum = R_GetViewNumber();
+		uint8_t viewnum = R_GetViewNumber();
 		camera_t *thiscam = &camera[viewnum];
 
 		FTransform dometransform;
@@ -201,7 +202,7 @@ void HWR_DrawSkyBackground(player_t *player)
 		HWR_RollTransform(&dometransform, viewroll);
 		dometransform.splitscreen = r_splitscreen;
 
-		HWR_GetTexture(texturetranslation[skytexture], false);
+		HWR_GetTexture(texturetranslation[skytexture], noencoresky);
 
 		if (gl_sky.texture != texturetranslation[skytexture])
 		{
@@ -223,7 +224,7 @@ void HWR_DrawSkyBackground(player_t *player)
 		float aspectratio;
 		float angleturn;
 
-		HWR_GetTexture(texturetranslation[skytexture], false);
+		HWR_GetTexture(texturetranslation[skytexture], noencoresky);
 
 		aspectratio = (float)vid.width/(float)vid.height;
 

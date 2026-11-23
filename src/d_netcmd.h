@@ -55,7 +55,7 @@ extern consvar_t cv_itemrespawn;
 extern consvar_t cv_pointlimit;
 extern consvar_t cv_timelimit;
 extern consvar_t cv_numlaps;
-extern UINT32 timelimitintics, extratimeintics, secretextratime;
+extern uint32_t timelimitintics, extratimeintics, secretextratime;
 extern consvar_t cv_allowexitlevel;
 
 extern consvar_t cv_votemaxrows;
@@ -112,6 +112,7 @@ extern consvar_t cv_kartstacking_maxvanillaboost;
 extern consvar_t cv_kartstacking_speedboostdropoff;
 extern consvar_t cv_kartstacking_speedboostdropoff_brake;
 extern consvar_t cv_kartstacking_accelstack;
+extern consvar_t cv_kartstacking_metabolism;
 
 extern consvar_t cv_kartstacking_sneaker_easyspeedboost;
 extern consvar_t cv_kartstacking_sneaker_normalspeedboost;
@@ -134,6 +135,8 @@ extern consvar_t cv_kartstacking_smonitor_speedboost;
 extern consvar_t cv_kartstacking_smonitor_fastestspeed;
 extern consvar_t cv_kartstacking_smonitor_accelboost;
 extern consvar_t cv_kartstacking_smonitor_handleboost;
+extern consvar_t cv_kartstacking_smonitor_gripboost_min;
+extern consvar_t cv_kartstacking_smonitor_gripboost_max;
 extern consvar_t cv_kartstacking_smonitor_stackable;
 
 extern consvar_t cv_kartstacking_flame_speedval;
@@ -229,18 +232,33 @@ extern consvar_t cv_kartexplosion_limitlifetime_cap;
 extern consvar_t cv_kartslipdash;
 extern consvar_t cv_kartslopeboost;
 extern consvar_t cv_kartinvintheme;
-extern consvar_t cv_kartinvindamage, cv_kartorbijawzdmg;
+extern consvar_t cv_kartinvindamage, cv_kartorbijawzdmg, cv_kartorbijawzsoftdmg;
 extern consvar_t cv_kartsmonitordist;
 extern consvar_t cv_kartsmonitor_congadist;
 extern consvar_t cv_kartsmonitor_decaydist;
 extern consvar_t cv_kartsmonitor_decaytime;
 extern consvar_t cv_kartsmonitor_intangible;
 
+// Rank-score bounds
+extern consvar_t cv_kartrank_lowestscore, cv_kartrank_highestscore;
+
+// Ranking values, since this is overall opinionated
+extern consvar_t cv_kartrank_progressionpoints, cv_kartrank_spbtimepoints,
+    cv_kartrank_driftboostpoints, cv_kartrank_hitconfirmpoints, cv_kartrank_offroad_divisor,
+    cv_kartrank_lawnmowerthreshold, cv_kartrank_wallbonkpenalty, cv_kartrank_hazardpenalty,
+    cv_kartrank_respawnpenalty, cv_kartrank_hazardmercy, cv_kartrank_respawnmercy,
+    cv_kartrank_leadertimepoints, cv_kartrank_finishbonus, cv_kartrank_finishpenalty,
+    cv_kartrank_genericpartime, cv_kartrank_maxpotentialprogress, cv_kartrank_minprogress;
+
+extern consvar_t cv_kartrank_partimehelper;
+
 // opinionated stuff for testing
 extern consvar_t cv_kartbubble_defense_canidle;
 extern consvar_t cv_kartbubble_defense_damagerate;
 extern consvar_t cv_kartbubble_boost_allow;
 extern consvar_t cv_kartbubble_boost_offroadignore;
+extern consvar_t cv_kartbubble_pierceshield;
+extern consvar_t cv_kartbubble_killonreflect;
 extern consvar_t cv_kartflame_fastfuel;
 extern consvar_t cv_kartflame_offroadburn;
 extern consvar_t cv_kartflame_shove;
@@ -251,8 +269,15 @@ extern consvar_t cv_kartattraction_aoeshove;
 extern consvar_t cv_kartaltshrink_arrowbullet;
 extern consvar_t cv_kartaltshrink_arrowbulletthres;
 extern consvar_t cv_kartaltshrink_runneranger;
+extern consvar_t cv_kartaltshrink_rouletteonuse;
+
+extern consvar_t cv_kartstartboost_runnerbonus;
+extern consvar_t cv_kartsoftbump;
 
 extern consvar_t cv_kartairsquish;
+extern consvar_t cv_kartfloatysquish;
+
+extern consvar_t cv_karthyudorostealbehind;
 
 extern consvar_t cv_kartairdrop;
 
@@ -291,7 +316,18 @@ extern consvar_t cv_kartlegacyoddsdist;
 
 extern consvar_t cv_kartspbrush;
 
+extern consvar_t cv_kartoddscale;
+extern consvar_t cv_kartoddscale_regular;
+extern consvar_t cv_kartoddscale_spb;
+
+extern consvar_t cv_usegenericlapsounds;
+
 extern consvar_t cv_itemlist;
+extern consvar_t cv_kartraceranks;
+extern consvar_t cv_kartrankpenalties;
+
+// These are a bit more opinionated, so let's let hosts toggle these
+extern consvar_t cv_kartrank_driftbonus, cv_kartrank_hitbonus;
 
 extern consvar_t cv_encorevotes;
 
@@ -301,11 +337,12 @@ extern consvar_t cv_kartdebugitem, cv_kartdebugamount, cv_kartdebugdistribution,
 extern consvar_t cv_kartdebugshrink;
 extern consvar_t cv_kartdebugcheckpoint, cv_kartdebugnodes, cv_kartdebugcolorize, cv_kartdebugdirector;
 extern consvar_t cv_kartdebugwaypoints, cv_kartdebuglap, cv_kartdebugbot, cv_kartdebugcluster, cv_kartdebugrings;
+extern consvar_t cv_kartdebugprogress;
 extern consvar_t cv_gptest;
 
 extern consvar_t cv_itemfinder;
 
-extern consvar_t cv_inttime, cv_rolltime, cv_advancemap;
+extern consvar_t cv_inttime, cv_rolltime, cv_graphtime, cv_rankscoretime, cv_advancemap;
 extern consvar_t cv_overtime;
 extern consvar_t cv_startinglives;
 
@@ -343,6 +380,9 @@ extern consvar_t cv_ps_thinkframe_page;
 extern consvar_t cv_ps_samplesize;
 extern consvar_t cv_ps_descriptor;
 
+void lua_profile_OnChange(void);
+extern consvar_t cv_lua_profile;
+
 extern consvar_t cv_director;
 
 extern consvar_t cv_schedule;
@@ -351,10 +391,31 @@ extern consvar_t cv_debugmappatch;
 
 extern consvar_t cv_allowmismatchmappatch;
 
+extern consvar_t cv_neospringbackx;
+extern consvar_t cv_neospringbacky;
+
+extern consvar_t cv_neospringfrontx;
+extern consvar_t cv_neospringfronty;
+extern consvar_t cv_neospringfrontbackz;
+
+extern consvar_t cv_neospringtopbotx;
+extern consvar_t cv_neospringtopboty;
+extern consvar_t cv_neospringtopz;
+extern consvar_t cv_neospringbotz;
+
+extern consvar_t cv_neospringleftx;
+extern consvar_t cv_neospringlefty;
+extern consvar_t cv_neospringleftz;
+
+
+extern consvar_t cv_neospringrightx;
+extern consvar_t cv_neospringrighty;
+extern consvar_t cv_neospringrightz;
+
 extern char timedemo_name[256];
-extern boolean timedemo_csv;
+extern dboolean timedemo_csv;
 extern char timedemo_csv_id[256];
-extern boolean timedemo_quit;
+extern dboolean timedemo_quit;
 
 typedef enum
 {
@@ -400,6 +461,7 @@ typedef enum
 	XD_MAPQUEUE,	// 38
 	XD_CLANTAGSET,	// 39
 	XD_CLANTAGCLEAR,// 40
+	XD_LIVESOC, // 41
 
 	MAXNETXCMD
 } netxcmd_t;
@@ -410,20 +472,20 @@ extern const char *netxcmdnames[MAXNETXCMD - 1];
 //bitwise structs make packing bits a little easier, but byte alignment harder?
 //todo: decide whether to make the other netcommands conform, or just get rid of this experiment.
 struct changeteam_packet_t {
-	UINT32 playernum    : 5;  // value 0 to 31
-	UINT32 newteam      : 5;  // value 0 to 31
-	UINT32 verification : 1;  // value 0 to 1
-	UINT32 autobalance  : 1;  // value 0 to 1
-	UINT32 scrambled    : 1;  // value 0 to 1
+	uint32_t playernum    : 5;  // value 0 to 31
+	uint32_t newteam      : 5;  // value 0 to 31
+	uint32_t verification : 1;  // value 0 to 1
+	uint32_t autobalance  : 1;  // value 0 to 1
+	uint32_t scrambled    : 1;  // value 0 to 1
 } ATTRPACK;
 
 struct changeteam_value_t {
-	UINT16 l; // liitle endian
-	UINT16 b; // big enian
+	uint16_t l; // liitle endian
+	uint16_t b; // big enian
 } ATTRPACK;
 
 //Since we do not want other files/modules to know about this data buffer we union it here with a Short Int.
-//Other files/modules will hand the INT16 back to us and we will decode it here.
+//Other files/modules will hand the int16_t back to us and we will decode it here.
 //We don't have to use a union, but we would then send four bytes instead of two.
 typedef union {
 	changeteam_packet_t packet;
@@ -433,34 +495,35 @@ typedef union {
 // add game commands, needs cleanup
 void D_RegisterServerCommands(void);
 void D_RegisterClientCommands(void);
-void CleanupPlayerName(INT32 playernum, const char *newname);
-boolean EnsurePlayerNameIsGood(char *name, INT32 playernum);
-void WeaponPref_Send(UINT8 ssplayer);
-void WeaponPref_Save(UINT8 **cp, INT32 playernum);
-void WeaponPref_Parse(UINT8 **cp, INT32 playernum);
-void D_SendPlayerConfig(UINT8 n);
+void CleanupPlayerName(int32_t playernum, const char *newname);
+dboolean EnsurePlayerNameIsGood(char *name, int32_t playernum);
+void WeaponPref_Send(uint8_t ssplayer);
+void WeaponPref_Save(uint8_t **cp, int32_t playernum);
+void WeaponPref_Parse(uint8_t **cp, int32_t playernum);
+void D_SendPlayerConfig(uint8_t n);
 void Command_ExitGame_f(void);
 void Command_Retry_f(void);
-void D_GameTypeChanged(INT32 lastgametype); // not a real _OnChange function anymore
-void D_MapChange(mapnum_t pmapnum, INT32 pgametype, boolean pencoremode, boolean presetplayers, INT32 pdelay, boolean pskipprecutscene, boolean pforcespecialstage);
+void D_GameTypeChanged(int32_t lastgametype); // not a real _OnChange function anymore
+void D_MapChange(mapnum_t pmapnum, int32_t pgametype, dboolean pencoremode, dboolean presetplayers, int32_t pdelay, dboolean pskipprecutscene, dboolean pforcespecialstage);
 void D_SetupVote(void);
-void D_ModifyClientVote(UINT8 player, SINT8 voted);
+void D_ModifyClientVote(uint8_t player, int8_t voted);
 void D_PickVote(void);
 void ObjectPlace_OnChange(void);
-boolean IsPlayerAdmin(INT32 playernum);
-void SetAdminPlayer(INT32 playernum);
+dboolean IsPlayerAdmin(int32_t playernum);
+void SetAdminPlayer(int32_t playernum);
 void ClearAdminPlayers(void);
-void RemoveAdminPlayer(INT32 playernum);
+void RemoveAdminPlayer(int32_t playernum);
 void ItemFinder_OnChange(void);
 void D_SetPassword(const char *pw);
 void D_ClearPassword(void);
+int32_t D_LookupPlayer(const char *s);
 
-void P_SetPlayerSpectator(INT32 playernum);
+void P_SetPlayerSpectator(int32_t playernum);
 
 struct scheduleTask_t
 {
-	UINT16 basetime;
-	UINT16 timer;
+	uint16_t basetime;
+	uint16_t timer;
 	char *command;
 };
 
@@ -470,7 +533,7 @@ extern size_t schedule_len;
 
 void Schedule_Run(void);
 void Schedule_Insert(scheduleTask_t *addTask);
-void Schedule_Add(INT16 basetime, INT16 timeleft, const char *command);
+void Schedule_Add(int16_t basetime, int16_t timeleft, const char *command);
 void Schedule_Clear(void);
 
 typedef enum
@@ -488,10 +551,10 @@ void Automate_Run(automateEvents_t type);
 void Automate_Set(automateEvents_t type, const char *command);
 void Automate_Clear(void);
 
-void D_Cheat(INT32 playernum, INT32 cheat, ...);
+void D_Cheat(int32_t playernum, int32_t cheat, ...);
 
 // used for the player setup menu
-UINT8 CanChangeSkin(INT32 playernum);
+uint8_t CanChangeSkin(int32_t playernum);
 
 #ifdef __cplusplus
 } // extern "C"

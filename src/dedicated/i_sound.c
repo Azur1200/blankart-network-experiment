@@ -14,7 +14,7 @@
 #include "../i_sound.h"
 
 
-UINT8 sound_started = false;
+uint8_t sound_started = false;
 
 consvar_t cv_soundefx = CVAR_INIT ("soundefx", "On", CV_SAVE, CV_OnOff, NULL);
 
@@ -33,6 +33,11 @@ void I_UpdateSound(void)
 
 }
 
+void I_UpdateListener(listener_t *listener)
+{
+	(void)listener;
+}
+
 void *I_GetSfx(sfxinfo_t *sfx)
 {
 	(void)sfx;
@@ -45,7 +50,11 @@ void I_FreeSfx(sfxinfo_t *sfx)
 	(void)sfx;
 }
 
-void I_UpdateSoundParams(INT32 handle, UINT8 vol, UINT8 sep, UINT8 pitch, efx_t *efx, const void *origin)
+#ifdef DUALSNDBUFFER
+void I_UpdateSoundParams(int32_t handle, uint8_t vol, uint8_t sep, uint8_t pitch, efx_t *efx, const void *origin, int8_t direction)
+#else
+void I_UpdateSoundParams(int32_t handle, uint8_t vol, uint8_t sep, uint8_t pitch, efx_t *efx, const void *origin)
+#endif
 {
 	(void)handle;
 	(void)vol;
@@ -53,9 +62,16 @@ void I_UpdateSoundParams(INT32 handle, UINT8 vol, UINT8 sep, UINT8 pitch, efx_t 
 	(void)pitch;
 	(void)efx;
 	(void)origin;
+#ifdef DUALSNDBUFFER
+	(void)direction;
+#endif
 }
 
-INT32 I_StartSound(sfxenum_t id, UINT8 vol, UINT8 sep, UINT8 pitch, UINT8 priority, INT32 channel, efx_t *efx, const void * origin)
+#ifdef DUALSNDBUFFER
+void I_StartSound(sfxenum_t id, uint8_t vol, uint8_t sep, uint8_t pitch, uint8_t priority, int32_t channel, efx_t *efx, const void *origin, int32_t *handleL, int32_t *handleR)
+#else
+int32_t I_StartSound(sfxenum_t id, uint8_t vol, uint8_t sep, uint8_t pitch, uint8_t priority, int32_t channel, efx_t *efx, const void *origin)
+#endif
 {
 	(void)id;
 	(void)vol;
@@ -65,21 +81,26 @@ INT32 I_StartSound(sfxenum_t id, UINT8 vol, UINT8 sep, UINT8 pitch, UINT8 priori
 	(void)channel;
 	(void)efx;
 	(void)origin;
+#ifdef DUALSNDBUFFER
+	(void)handleL;
+	(void)handleR;
+#else
 	return 0;
+#endif
 }
 
-void I_StopSound(INT32 handle)
+void I_StopSound(int32_t handle)
 {
 	(void)handle;
 }
 
-boolean I_SoundIsPlaying(INT32 handle)
+dboolean I_SoundIsPlaying(int32_t handle)
 {
 	(void)handle;
 	return false;
 }
 
-void I_SetSfxVolume(UINT8 volume)
+void I_SetSfxVolume(uint8_t volume)
 {
 	(void)volume;
 }
@@ -99,51 +120,56 @@ musictype_t I_SongType(void)
 	return MU_NONE;
 }
 
-boolean I_SongPlaying(void)
+dboolean I_SongPlaying(void)
 {
 	return true;
 }
 
-boolean I_SongPaused(void)
+dboolean I_SongPaused(void)
 {
 	return false;
 }
 
-boolean I_SetSongSpeed(float speed)
+dboolean I_SongStopped(void)
+{
+	return false;
+}
+
+dboolean I_SetSongSpeed(float speed)
 {
 	(void)speed;
 	return false;
 }
 
-UINT32 I_GetSongLength(void)
+uint32_t I_GetSongLength(void)
 {
 	return 0;
 }
 
-boolean I_SetSongLoopPoint(UINT32 looppoint)
+dboolean I_SetSongLoopPoint(uint32_t looppoint)
 {
 	(void)looppoint;
 	return false;
 }
 
-UINT32 I_GetSongLoopPoint(void)
+uint32_t I_GetSongLoopPoint(void)
 {
 	return 0;
 }
 
-boolean I_SetSongPosition(UINT32 position)
+dboolean I_SetSongPosition(uint32_t position)
 {
 	(void)position;
 	return false;
 }
 
-UINT32 I_GetSongPosition(void)
+uint32_t I_GetSongPosition(void)
 {
 	return 0;
 }
 
 
-boolean I_LoadSong(char *data, size_t len)
+dboolean I_LoadSong(char *data, size_t len)
 {
 	(void)data;
 	(void)len;
@@ -155,7 +181,7 @@ void I_UnloadSong(void)
 
 }
 
-boolean I_PlaySong(boolean looping)
+dboolean I_PlaySong(dboolean looping)
 {
 	(void)looping;
 	return false;
@@ -176,12 +202,12 @@ void I_ResumeSong(void)
 
 }
 
-void I_SetMusicVolume(UINT8 volume)
+void I_SetMusicVolume(uint8_t volume)
 {
 	(void)volume;
 }
 
-boolean I_SetSongTrack(INT32 track)
+dboolean I_SetSongTrack(int32_t track)
 {
 	(void)track;
 	return false;
@@ -190,7 +216,7 @@ boolean I_SetSongTrack(INT32 track)
 void I_UpdateSongLagThreshold(void){}
 void I_UpdateSongLagConditions(void){}
 
-void I_SetInternalMusicVolume(UINT8 volume)
+void I_SetInternalMusicVolume(uint8_t volume)
 {
 	(void)volume;
 }
@@ -200,7 +226,7 @@ void I_StopFadingSong(void)
 
 }
 
-boolean I_FadeSongFromVolume(UINT8 target_volume, UINT8 source_volume, UINT32 ms, void (*callback)(void))
+dboolean I_FadeSongFromVolume(uint8_t target_volume, uint8_t source_volume, uint32_t ms, void (*callback)(void))
 {
 	(void)target_volume;
 	(void)source_volume;
@@ -209,7 +235,7 @@ boolean I_FadeSongFromVolume(UINT8 target_volume, UINT8 source_volume, UINT32 ms
 	return false;
 }
 
-boolean I_FadeSong(UINT8 target_volume, UINT32 ms, void (*callback)(void))
+dboolean I_FadeSong(uint8_t target_volume, uint32_t ms, void (*callback)(void))
 {
 	(void)target_volume;
 	(void)ms;
@@ -217,13 +243,13 @@ boolean I_FadeSong(UINT8 target_volume, UINT32 ms, void (*callback)(void))
 	return false;
 }
 
-boolean I_FadeOutStopSong(UINT32 ms)
+dboolean I_FadeOutStopSong(uint32_t ms)
 {
 	(void)ms;
 	return false;
 }
 
-boolean I_FadeInPlaySong(UINT32 ms, boolean looping)
+dboolean I_FadeInPlaySong(uint32_t ms, dboolean looping)
 {
 	(void)ms;
 	(void)looping;
@@ -262,3 +288,20 @@ void I_InitEFXArray(efx_t *efx)
 {
 	(void)efx;
 }
+
+void I_RegisterSoundStuff(void)
+{
+
+}
+
+dboolean I_3DSound(void)
+{
+	return false;
+}
+
+void I_UpdateSpeedofSoundScale(fixed_t scale)
+{
+
+}
+
+

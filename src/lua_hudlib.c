@@ -39,198 +39,189 @@
 
 #define HUDONLY if (!hud_running) return luaL_error(L, "HUD rendering code should not be called outside of rendering hooks!");
 
-boolean hud_running = false;
+dboolean hud_running = false;
 
-boolean hud_interpolate = false;
-UINT8 hud_interptag = 0;
-UINT32 hud_interpcounter = 0;
-boolean hud_interpstring = false;
-boolean hud_interplatch = false;
+dboolean hud_interpolate = false;
+uint8_t hud_interptag = 0;
+uint32_t hud_interpcounter = 0;
+dboolean hud_interpstring = false;
+dboolean hud_interplatch = false;
 
-static UINT8 hud_enabled[(hud_MAX/8)+1];
+static uint8_t hud_enabled[(hud_MAX/8)+1];
 
-static UINT8 camnum = 1;
+static uint8_t camnum = 1;
 
-static boolean cliprectenabled;
+static dboolean cliprectenabled;
 
-// must match enum hud in lua_hud.h
+// The definitions for this are contained in lua_hud.h
 static const char *const hud_disable_options[] = {
-	"stagetitle",
-	"textspectator",
-	"crosshair",
-	"scores",
-	"time",
-	"gametypeinfo",	// Bumpers / Karma / Laps depending on gametype
-	"minimap",
-	"item",
-	"position",
-	"nametags",
-	"check",		// "CHECK" f-zero indicator
-	"minirankings",	// Gametype rankings to the left
-	"battlerankingsbumpers",	// bumper drawer for battle. Useful if you want to make a custom battle gamemode without bumpers being involved.
-	"battlefullscreen",			// battlefullscreen func (WAIT, ATTACK OR PROTECT ...)
-	"battlecomebacktimer",		// come back timer in battlefullscreen
-	"wanted",
-	"speedometer",
-	"rings",
-	"lives",
-	"freeplay",
-	"rankings",
-	"lapsplits",
-	"itemtimers",
-
-	"intermissiontally",
-	"intermissionmessages",
-	NULL};
-
-// you know, let's actually make sure that the table is synced.
-// because fuck knows how many times this has happened at this point. :v
-I_StaticAssert(sizeof(hud_disable_options) / sizeof(*hud_disable_options) == hud_MAX+1);
-
-enum patch {
-	patch_valid = 0,
-	patch_width,
-	patch_height,
-	patch_leftoffset,
-	patch_topoffset
+#define ENUMITEMNAME(name) #name,
+	HUDFIELDS(ENUMITEMNAME)
+	NULL,
 };
+#undef ENUMITEMNAME
+
+// patch_ fields
+#define PATCHFIELDS(X) \
+	X(valid) \
+	X(width) \
+	X(height) \
+	X(leftoffset) \
+	X(topoffset)
+
+enum patch
+{
+#define ENUMITEM(name) patch_##name,
+	PATCHFIELDS(ENUMITEM)
+};
+
 static const char *const patch_opt[] = {
-	"valid",
-	"width",
-	"height",
-	"leftoffset",
-	"topoffset",
-	NULL};
+#define ENUMITEMNAME(name) #name,
+	PATCHFIELDS(ENUMITEMNAME)
+	NULL,
+};
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 // alignment types for v.drawString
-enum align {
-	align_left = 0,
-	align_center,
-	align_right,
-	align_small,
-	align_smallcenter,
-	align_smallright,
-	align_thin,
-	align_thincenter,
-	align_thinright
+// align_ fields
+// I hate C macros, why can't I use '-' :face_holding_back_tears:
+#define ALIGNFIELDS(X) \
+    X(left, "left") \
+    X(center, "center") \
+    X(right, "right") \
+    X(small, "small") \
+    X(small_center, "small-center") \
+    X(small_right, "small-right") \
+    X(thin, "thin") \
+    X(thin_center, "thin-center") \
+    X(thin_right, "thin-right")
+
+enum align
+{
+#define ENUMITEM(em, str) align_##em,
+	ALIGNFIELDS(ENUMITEM)
 };
+
 static const char *const align_opt[] = {
-	"left",
-	"center",
-	"right",
-	"small",
-	"small-center",
-	"small-right",
-	"thin",
-	"thin-center",
-	"thin-right",
-	NULL};
+#define ENUMITEMNAME(em, str) str,
+	ALIGNFIELDS(ENUMITEMNAME)
+	NULL,
+};
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 // width types for v.stringWidth
-enum widtht {
-	widtht_normal = 0,
-	widtht_small,
-	widtht_thin
+// widtht_ fields
+#define WIDTHTFIELDS(X) \
+	X(normal) \
+	X(small) \
+	X(thin)
+
+enum widtht
+{
+#define ENUMITEM(name) widtht_##name,
+	WIDTHTFIELDS(ENUMITEM)
 };
+
 static const char *const widtht_opt[] = {
-	"normal",
-	"small",
-	"thin",
-	NULL};
-
-enum cameraf {
-	camera_chase = 0,
-	camera_aiming,
-	camera_x,
-	camera_y,
-	camera_z,
-	camera_angle,
-	camera_subsector,
-	camera_floorz,
-	camera_ceilingz,
-	camera_radius,
-	camera_height,
-	camera_momx,
-	camera_momy,
-	camera_momz,
-	camera_pan,
-	camera_pitch,
-	camera_pnum,
-	camera_freecam,
+#define ENUMITEMNAME(name) #name,
+	WIDTHTFIELDS(ENUMITEMNAME)
+	NULL,
 };
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
+// camera_ fields
+#define CAMERAFIELDS(X) \
+	X(chase) \
+	X(aiming) \
+	X(x) \
+	X(y) \
+	X(z) \
+	X(angle) \
+	X(subsector) \
+	X(floorz) \
+	X(ceilingz) \
+	X(radius) \
+	X(height) \
+	X(momx) \
+	X(momy) \
+	X(momz) \
+	X(pan) \
+	X(pitch) \
+	X(pnum) \
+	X(freecam)
+
+enum cameraf
+{
+#define ENUMITEM(name) camera_##name,
+	CAMERAFIELDS(ENUMITEM)
+};
 
 static const char *const camera_opt[] = {
-	"chase",
-	"aiming",
-	"x",
-	"y",
-	"z",
-	"angle",
-	"subsector",
-	"floorz",
-	"ceilingz",
-	"radius",
-	"height",
-	"momx",
-	"momy",
-	"momz",
-	"pan",
-	"pitch",
-	"pnum",
-	"freecam",
-	NULL};
+#define ENUMITEMNAME(name) #name,
+	CAMERAFIELDS(ENUMITEMNAME)
+	NULL,
+};
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
-enum hudpatch {
-	hudpatch_item = 0,
-	hudpatch_itemmul,
-	hudpatch_itemalt
+// hudpatch_ fields
+#define HUDPATCHFIELDS(X) \
+	X(item) \
+	X(itemmul) \
+	X(itemalt)
+
+enum hudpatch
+{
+#define ENUMITEM(name) hudpatch_##name,
+	HUDPATCHFIELDS(ENUMITEM)
 };
 
 static const char *const hud_patch_options[] = {
-	"item",
-	"itemmul",
-	"itemalt",
-	NULL};
+#define ENUMITEMNAME(name) #name,
+	HUDPATCHFIELDS(ENUMITEMNAME)
+	NULL,
+};
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
-enum hudoffsets {
-	hudoffsets_item = 0,
-	hudoffsets_time,
-	hudoffsets_gametypeinfo,
-	hudoffsets_rings,
-	hudoffsets_countdown,
-	hudoffsets_speedometer,
-	hudoffsets_accessibility,
-	hudoffsets_position,
-	hudoffsets_minirankings,
-	hudoffsets_startcountdown,
-	hudoffsets_check,
-	hudoffsets_minimap,
-	hudoffsets_wanted,
-	//hudoffsets_statdisplay,
+// hudoffsets_ fields
+#define HUDOFFSETSFIELDS(X) \
+	X(item) \
+	X(time) \
+	X(gametypeinfo) \
+	X(rings) \
+	X(countdown) \
+	X(speedometer) \
+	X(accessibility) \
+	X(position) \
+	X(minirankings) \
+	X(startcountdown) \
+	X(check) \
+	X(minimap) \
+	X(wanted) \
+	/*X(statdisplay)*/ \
+
+enum hudoffsets
+{
+#define ENUMITEM(name) hudoffsets_##name,
+	HUDOFFSETSFIELDS(ENUMITEM)
 };
 
 static const char *const hud_offsets_options[] = {
-	"item",
-	"time",
-	"gametypeinfo",
-	"rings",
-	"countdown",
-	"speedometer",
-	"accessibility",
-	"position",
-	"minirankings",
-	"startcountdown",
-	"check",
-	"minimap",
-	"wanted",
-	//"statdisplay",
-	NULL};
+#define ENUMITEMNAME(name) #name,
+	HUDOFFSETSFIELDS(ENUMITEMNAME)
+	NULL,
+};
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 static int colormap_get(lua_State *L)
 {
-	const UINT8 *colormap = *((UINT8 **)luaL_checkudata(L, 1, META_COLORMAP));
-	UINT32 i = luaL_checkinteger(L, 2);
+	const uint8_t *colormap = *((uint8_t **)luaL_checkudata(L, 1, META_COLORMAP));
+	uint32_t i = luaL_checkinteger(L, 2);
 	if (i >= 256)
 		return luaL_error(L, "colormap index %d out of range (0 - %d)", i, 255);
 	lua_pushinteger(L, colormap[i]);
@@ -247,7 +238,7 @@ static int patch_get(lua_State *L)
 	// patches are invalidated when switching renderers
 	if (!patch) {
 		if (field == patch_valid) {
-			lua_pushboolean(L, 0);
+			lua_pushdboolean(L, 0);
 			return 1;
 		}
 		return LUA_ErrInvalid(L, "patch_t");
@@ -256,7 +247,7 @@ static int patch_get(lua_State *L)
 	switch (field)
 	{
 	case patch_valid:
-		lua_pushboolean(L, patch != NULL);
+		lua_pushdboolean(L, patch != NULL);
 		break;
 	case patch_width:
 		lua_pushinteger(L, patch->width);
@@ -292,7 +283,7 @@ static int camera_get(lua_State *L)
 	switch (field)
 	{
 	case camera_chase:
-		lua_pushboolean(L, cam->chase);
+		lua_pushdboolean(L, cam->chase);
 		break;
 	case camera_aiming:
 		lua_pushinteger(L, cam->aiming);
@@ -343,7 +334,7 @@ static int camera_get(lua_State *L)
 		lua_pushinteger(L, camnum);
 		break;
 	case camera_freecam:
-		lua_pushboolean(L, cam->freecam);
+		lua_pushdboolean(L, cam->freecam);
 		break;
 	}
 	return 1;
@@ -386,7 +377,7 @@ static int lib_lenCamera(lua_State *L)
 static int libd_patchExists(lua_State *L)
 {
 	HUDONLY
-	lua_pushboolean(L, W_LumpExists(luaL_checkstring(L, 1)));
+	lua_pushdboolean(L, W_LumpExists(luaL_checkstring(L, 1)));
 	return 1;
 }
 
@@ -398,9 +389,9 @@ static int libd_cachePatch(lua_State *L)
 	if (name[0] && name[0] <= NUMFACES)
 	{
 		// skin.facerank has a secret message for us
-		INT32 skin = R_SkinAvailable(name+1);
+		int32_t skin = R_SkinAvailableEx(name+1, false);
 		if (skin != -1)
-			patch = faceprefix[skin][(UINT8)name[0]-1];
+			patch = faceprefix[skin][(uint8_t)name[0]-1];
 		else
 			return luaL_error(L, "Skin %s not found", name+1);
 	}
@@ -411,7 +402,7 @@ static int libd_cachePatch(lua_State *L)
 	if (lua_isnumber(L, 2))
 	{
 		angle_t rollangle = luaL_checkangle(L, 2);
-		INT32 rot = R_GetRollAngle(rollangle);
+		int32_t rot = R_GetRollAngle(rollangle);
 		if (rot) {
 			patch_t *rotpatch = Patch_GetRotated(patch, rot, false);
 			LUA_PushUserdata(L, rotpatch, META_PATCH);
@@ -427,9 +418,9 @@ static int libd_cachePatch(lua_State *L)
 // v.getSpritePatch(sprite, [frame, [angle, [rollangle]]])
 static int libd_getSpritePatch(lua_State *L)
 {
-	UINT32 i; // sprite prefix
-	UINT32 frame = 0; // 'A'
-	UINT8 angle = 0;
+	uint32_t i; // sprite prefix
+	uint32_t frame = 0; // 'A'
+	uint8_t angle = 0;
 	spritedef_t *sprdef;
 	spriteframe_t *sprframe;
 	HUDONLY
@@ -483,13 +474,13 @@ static int libd_getSpritePatch(lua_State *L)
 	{
 		// rotsprite?????
 		angle_t rollangle = luaL_checkangle(L, 4);
-		INT32 rot = R_GetRollAngle(rollangle);
+		int32_t rot = R_GetRollAngle(rollangle);
 
 		if (rot) {
-			patch_t *rotsprite = Patch_GetRotatedSprite(sprframe, frame, angle, sprframe->flip & (1<<angle), true, &spriteinfo[i], rot);
+			patch_t *rotsprite = Patch_GetRotatedSprite(sprframe, frame, angle, sprframe->flip & (1<<angle), true, false, &spriteinfo[i], rot);
 			LUA_PushUserdata(L, rotsprite, META_PATCH);
-			lua_pushboolean(L, false);
-			lua_pushboolean(L, true);
+			lua_pushdboolean(L, false);
+			lua_pushdboolean(L, true);
 			return 3;
 		}
 	}
@@ -497,20 +488,20 @@ static int libd_getSpritePatch(lua_State *L)
 
 	// push both the patch and it's "flip" value
 	LUA_PushUserdata(L, W_CachePatchNum(sprframe->lumppat[angle], PU_SPRITE), META_PATCH);
-	lua_pushboolean(L, (sprframe->flip & (1<<angle)) != 0);
+	lua_pushdboolean(L, (sprframe->flip & (1<<angle)) != 0);
 	return 2;
 }
 
 // v.getSprite2Patch(skin, sprite, [super?,] [frame, [angle, [rollangle]]])
 static int libd_getSprite2Patch(lua_State *L)
 {
-	INT32 i; // skin number
+	int32_t i; // skin number
 	playersprite_t j; // sprite2 prefix
-	UINT32 frame = 0; // 'A'
-	UINT8 angle = 0;
+	uint32_t frame = 0; // 'A'
+	uint8_t angle = 0;
 	spritedef_t *sprdef;
 	spriteframe_t *sprframe;
-	boolean super = false; // add FF_SPR2SUPER to sprite2 if true
+	dboolean super = false; // add FF_SPR2SUPER to sprite2 if true
 	HUDONLY
 
 	// get skin first!
@@ -525,9 +516,16 @@ static int libd_getSprite2Patch(lua_State *L)
 	else // find skin by name
 	{
 		const char *name = luaL_checkstring(L, 1);
+		uint32_t hash = HASH32(name, strlen(name));
 		for (i = 0; i < numskins; i++)
-			if (fastcmp(skins[i].name, name))
+		{
+			if (skins[i]->namehash != hash)
+				continue;
+
+			if (fastcmp(skins[i]->name, name))
 				break;
+		}
+
 		if (i >= numskins)
 			return 0;
 	}
@@ -551,26 +549,26 @@ static int libd_getSprite2Patch(lua_State *L)
 		for (j = 0; j < free_spr2; j++)
 			if (fastcmp(name, spr2names[j]))
 				break;
-		// if you want super flags you'll have to use the optional boolean following this
+		// if you want super flags you'll have to use the optional dboolean following this
 		if (j >= free_spr2)
 			return 0;
 	}
 	else
 		return 0;
 
-	if (lua_isboolean(L, 2)) // optional boolean for superness
+	if (lua_isdboolean(L, 2)) // optional dboolean for superness
 	{
-		super = lua_toboolean(L, 2); // note: this can override FF_SPR2SUPER from sprite number
+		super = lua_todboolean(L, 2); // note: this can override FF_SPR2SUPER from sprite number
 		lua_remove(L, 2); // remove
 	}
-	// if it's not boolean then just assume it's the frame number
+	// if it's not dboolean then just assume it's the frame number
 
 	if (super)
 		j |= FF_SPR2SUPER;
 
-	j = P_GetSkinSprite2(&skins[i], j, NULL); // feed skin and current sprite2 through to change sprite2 used if necessary
+	j = P_GetSkinSprite2(skins[i], j, NULL); // feed skin and current sprite2 through to change sprite2 used if necessary
 
-	sprdef = &skins[i].sprites[j];
+	sprdef = &skins[i]->sprites[j];
 
 	// set frame number
 	frame = luaL_optinteger(L, 2, 0);
@@ -590,18 +588,19 @@ static int libd_getSprite2Patch(lua_State *L)
 	if (angle >= ((sprframe->rotate & SRF_3DGE) ? 16 : 8)) // out of range?
 		return 0;
 
+	// todo: vehicles
 #ifdef ROTSPRITE
 	if (lua_isnumber(L, 4))
 	{
 		// rotsprite?????
 		angle_t rollangle = luaL_checkangle(L, 4);
-		INT32 rot = R_GetRollAngle(rollangle);
+		int32_t rot = R_GetRollAngle(rollangle);
 
 		if (rot) {
-			patch_t *rotsprite = Patch_GetRotatedSprite(sprframe, frame, angle, sprframe->flip & (1<<angle), true, &skins[i].sprinfo[j], rot);
+			patch_t *rotsprite = Patch_GetRotatedSprite(sprframe, frame, angle, sprframe->flip & (1<<angle), true, false, &skins[i]->sprinfo[j], rot);
 			LUA_PushUserdata(L, rotsprite, META_PATCH);
-			lua_pushboolean(L, false);
-			lua_pushboolean(L, true);
+			lua_pushdboolean(L, false);
+			lua_pushdboolean(L, true);
 			return 3;
 		}
 	}
@@ -609,15 +608,15 @@ static int libd_getSprite2Patch(lua_State *L)
 
 	// push both the patch and it's "flip" value
 	LUA_PushUserdata(L, W_CachePatchNum(sprframe->lumppat[angle], PU_SPRITE), META_PATCH);
-	lua_pushboolean(L, (sprframe->flip & (1<<angle)) != 0);
+	lua_pushdboolean(L, (sprframe->flip & (1<<angle)) != 0);
 	return 2;
 }
 
 static int libd_draw(lua_State *L)
 {
-	INT32 x, y, flags;
+	int32_t x, y, flags;
 	patch_t *patch;
-	UINT8 *colormap = NULL;
+	uint8_t *colormap = NULL;
 	huddrawlist_h list;
 
 	HUDONLY
@@ -628,7 +627,7 @@ static int libd_draw(lua_State *L)
 		return LUA_ErrInvalid(L, "patch_t");
 	flags = luaL_optinteger(L, 4, 0);
 	if (!lua_isnoneornil(L, 5))
-		colormap = *((UINT8 **)luaL_checkudata(L, 5, META_COLORMAP));
+		colormap = *((uint8_t **)luaL_checkudata(L, 5, META_COLORMAP));
 
 	flags &= ~V_PARAMMASK; // Don't let crashes happen.
 
@@ -646,9 +645,9 @@ static int libd_draw(lua_State *L)
 static int libd_drawScaled(lua_State *L)
 {
 	fixed_t x, y, scale;
-	INT32 flags;
+	int32_t flags;
 	patch_t *patch;
-	UINT8 *colormap = NULL;
+	uint8_t *colormap = NULL;
 	huddrawlist_h list;
 
 	HUDONLY
@@ -662,7 +661,7 @@ static int libd_drawScaled(lua_State *L)
 		return LUA_ErrInvalid(L, "patch_t");
 	flags = luaL_optinteger(L, 5, 0);
 	if (!lua_isnoneornil(L, 6))
-		colormap = *((UINT8 **)luaL_checkudata(L, 6, META_COLORMAP));
+		colormap = *((uint8_t **)luaL_checkudata(L, 6, META_COLORMAP));
 
 	flags &= ~V_PARAMMASK; // Don't let crashes happen.
 
@@ -680,9 +679,9 @@ static int libd_drawScaled(lua_State *L)
 static int libd_drawStretched(lua_State *L)
 {
 	fixed_t x, y, hscale, vscale;
-	INT32 flags;
+	int32_t flags;
 	patch_t *patch;
-	UINT8 *colormap = NULL;
+	uint8_t *colormap = NULL;
 	huddrawlist_h list;
 
 	HUDONLY
@@ -697,7 +696,7 @@ static int libd_drawStretched(lua_State *L)
 	patch = *((patch_t **)luaL_checkudata(L, 5, META_PATCH));
 	flags = luaL_optinteger(L, 6, 0);
 	if (!lua_isnoneornil(L, 7))
-		colormap = *((UINT8 **)luaL_checkudata(L, 7, META_COLORMAP));
+		colormap = *((uint8_t **)luaL_checkudata(L, 7, META_COLORMAP));
 
 	flags &= ~V_PARAMMASK; // Don't let crashes happen.
 
@@ -720,15 +719,15 @@ static int libd_drawAffine(lua_State *L)
 	affine_t transform = {};
 	luaL_checktype(L, 3, LUA_TTABLE);
 	patch_t *patch = *((patch_t **)luaL_checkudata(L, 4, META_PATCH));
-	INT32 flags = luaL_optinteger(L, 5, 0);
-	UINT8 *colormap = NULL;
+	int32_t flags = luaL_optinteger(L, 5, 0);
+	uint8_t *colormap = NULL;
 	if (!lua_isnoneornil(L, 6))
-		colormap = *((UINT8 **)luaL_checkudata(L, 6, META_COLORMAP));
+		colormap = *((uint8_t **)luaL_checkudata(L, 6, META_COLORMAP));
 
 	lua_pushnil(L);
 	while (lua_next(L, 3))
 	{
-		INT32 i = 0;
+		int32_t i = 0;
 		const char *k = NULL;
 		if (lua_isnumber(L, -2))
 			i = lua_tointeger(L, -2);
@@ -769,20 +768,17 @@ static int libd_drawOnMinimap(lua_State *L)
 {
 	fixed_t x, y, scale;	// coordinates of the object
 	patch_t *patch;	// patch we want to draw
-	UINT8 *colormap = NULL;	// do we want to colormap this patch?
-	boolean centered;	// the patch is centered and doesn't need readjusting on x/y coordinates.
+	uint8_t *colormap = NULL;	// do we want to colormap this patch?
+	dboolean centered;	// the patch is centered and doesn't need readjusting on x/y coordinates.
 	huddrawlist_h list;
 
 	// variables used to replicate k_kart's mmap drawer:
-	INT32 mx, my;
-	INT32 splitflags, minimaptrans;
-
-	// base position of the minimap which also takes splits into account:
-	INT32 MM_X, MM_Y;
+	int32_t mx, my;
+	int32_t splitflags = 0, minimaptrans = cv_kartminimap.value;
 
 	// variables used for actually drawing the icon:
-	fixed_t amnumxpos, amnumypos;
-	INT32 amxpos, amypos;
+	position_t amnumpos = {0};
+	int32_t amxpos, amypos;
 
 	fixed_t patchw, patchh;
 
@@ -792,63 +788,18 @@ static int libd_drawOnMinimap(lua_State *L)
 	scale = luaL_checkinteger(L, 3);
 	patch = *((patch_t **)luaL_checkudata(L, 4, META_PATCH));
 	if (!lua_isnoneornil(L, 5))
-		colormap = *((UINT8 **)luaL_checkudata(L, 5, META_COLORMAP));
-	centered = lua_optboolean(L, 6);
+		colormap = *((uint8_t **)luaL_checkudata(L, 5, META_COLORMAP));
+	centered = lua_optdboolean(L, 6);
 
 	// replicate exactly what source does for its minimap drawer; AKA hardcoded garbo.
-
-	// first, check what position the mmap is supposed to be in (pasted from k_kart.c):
-	MM_X = BASEVIDWIDTH - 50;		// 270
-	MM_Y = (BASEVIDHEIGHT/2)-16; //  84
-	if (r_splitscreen)
-	{
-		MM_Y = (BASEVIDHEIGHT/2);
-		if (r_splitscreen > 1)	// 3P : bottom right
-		{
-			MM_X = (3*BASEVIDWIDTH/4);
-			MM_Y = (3*BASEVIDHEIGHT/4);
-
-			if (r_splitscreen > 2) // 4P: centered
-			{
-				MM_X = (BASEVIDWIDTH/2);
-				MM_Y = (BASEVIDHEIGHT/2);
-			}
-		}
-	}
-
-	// splitscreen flags
-	splitflags = (r_splitscreen == 3 ? 0 : V_SNAPTORIGHT);	// flags should only be 0 when it's centered (4p split)
-
-	{
-		const tic_t length = TICRATE/2;
-
-		if (!lt_exitticker)
-			return 0;
-		minimaptrans = cv_kartminimap.value;
-		if (lt_exitticker < length)
-			minimaptrans = (((INT32)lt_exitticker)*minimaptrans)/((INT32)length);
-		if (!minimaptrans)
-			return 0;
-	}
-
-
-	minimaptrans = ((10-minimaptrans)<<FF_TRANSSHIFT);
-	splitflags |= minimaptrans;
-
-	if (!(r_splitscreen == 2))
-	{
-		splitflags &= ~minimaptrans;
-		splitflags |= V_HUDTRANSHALF;
-	}
-
-	splitflags &= ~V_HUDTRANSHALF;
-	splitflags |= V_HUDTRANS;
 
 	// Draw the HUD only when playing in a level.
 	// hu_stuff needs this, unlike st_stuff.
 	if (gamestate != GS_LEVEL)
 		return 0;
 
+	// Only draw for the first player
+	// Maybe move this somewhere else where this won't be a concern?
 	if (stplyrnum != 0)
 		return 0;
 
@@ -857,8 +808,21 @@ static int libd_drawOnMinimap(lua_State *L)
 		return 0; // no pic, just get outta here
 	}
 
-	mx = MM_X - (minimapinfo.minimap_pic->width/2);
-	my = MM_Y - (minimapinfo.minimap_pic->height/2);
+	drawinfo_t info;
+	K_getMinimapDrawinfo(&info);
+	mx = info.x;
+	my = info.y;
+
+	minimaptrans = K_GetMinimapTransFlags();
+	if (!minimaptrans) return 0; // Exit early if it wouldn't draw anyway.
+
+	splitflags = info.flags;
+
+	if ((r_splitscreen < 2)||(r_splitscreen == 3)) // 1/2P right aligned
+	{
+		if (!lt_exitticker)
+			return 0;
+	}
 
 	// let offsets transfer to the heads, too!
 	if (encoremode)
@@ -867,31 +831,26 @@ static int libd_drawOnMinimap(lua_State *L)
 		mx -= minimapinfo.minimap_pic->leftoffset;
 	my -= minimapinfo.minimap_pic->topoffset;
 
-	// now that we have replicated this behavior, we can draw an icon from our supplied x, y coordinates by replicating k_kart.c's totally understandable uncommented code!!!
-
-	amnumxpos = (FixedMul(x, minimapinfo.zoom) - minimapinfo.offs_x);
-	amnumypos = -(FixedMul(y, minimapinfo.zoom) - minimapinfo.offs_y);
-
-	if (encoremode)
-		amnumxpos = -amnumxpos;
+	if (cv_minihead.value)
+		scale /= 2;
 
 	// scale patch coords
-	patchw = patch->width*scale /2;
-	patchh = patch->height*scale /2;
+	patchw = patch->width*scale/2;
+	patchh = patch->height*scale/2;
 
 	if (centered)
 		patchw = patchh = 0;	// patch is supposedly already centered, don't butt in.
 
-	amxpos = amnumxpos + ((mx + minimapinfo.minimap_pic->width/2)<<FRACBITS) - patchw;
-	amypos = amnumypos + ((my + minimapinfo.minimap_pic->height/2)<<FRACBITS) - patchh;
+	// now that we have replicated this behavior, we can draw an icon from our supplied x, y coordinates by replicating k_kart.c's totally understandable uncommented code!!!
+	amnumpos = K_GetKartObjectPosToMinimapPos(x, y);
+
+	amxpos = amnumpos.x + ((mx + minimapinfo.minimap_pic->width/2)<<FRACBITS) - patchw;
+	amypos = amnumpos.y + ((my + minimapinfo.minimap_pic->height/2)<<FRACBITS) - patchh;
 
 	// and NOW we can FINALLY DRAW OUR GOD DAMN PATCH :V
 	lua_getfield(L, LUA_REGISTRYINDEX, "HUD_DRAW_LIST");
 	list = (huddrawlist_h)lua_touserdata(L, -1);
 	lua_pop(L, 1);
-
-	if (cv_minihead.value)
-		scale /= 2;
 
 	if (LUA_HUD_IsDrawListValid(list))
 		LUA_HUD_AddDrawScaled(list, amxpos, amypos, scale, patch, splitflags, colormap);
@@ -902,7 +861,7 @@ static int libd_drawOnMinimap(lua_State *L)
 
 static int libd_drawNum(lua_State *L)
 {
-	INT32 x, y, flags, num;
+	int32_t x, y, flags, num;
 	huddrawlist_h list;
 
 	HUDONLY
@@ -925,7 +884,7 @@ static int libd_drawNum(lua_State *L)
 
 static int libd_drawPaddedNum(lua_State *L)
 {
-	INT32 x, y, flags, num, digits;
+	int32_t x, y, flags, num, digits;
 	huddrawlist_h list;
 
 	HUDONLY
@@ -949,8 +908,8 @@ static int libd_drawPaddedNum(lua_State *L)
 
 static int libd_drawPingNum(lua_State *L)
 {
-	INT32 x, y, flags, num;
-	UINT8 *colormap = NULL;
+	int32_t x, y, flags, num;
+	uint8_t *colormap = NULL;
 	huddrawlist_h list;
 	HUDONLY
 	x = luaL_checkinteger(L, 1);
@@ -959,7 +918,7 @@ static int libd_drawPingNum(lua_State *L)
 	flags = luaL_optinteger(L, 4, 0);
 	flags &= ~V_PARAMMASK; // Don't let crashes happen.
 	if (!lua_isnoneornil(L, 5))
-		colormap = *((UINT8 **)luaL_checkudata(L, 5, META_COLORMAP));
+		colormap = *((uint8_t **)luaL_checkudata(L, 5, META_COLORMAP));
 
 	lua_getfield(L, LUA_REGISTRYINDEX, "HUD_DRAW_LIST");
 	list = (huddrawlist_h)lua_touserdata(L, -1);
@@ -975,11 +934,11 @@ static int libd_drawPingNum(lua_State *L)
 static int libd_drawFill(lua_State *L)
 {
 	huddrawlist_h list;
-	INT32 x = luaL_optinteger(L, 1, 0);
-	INT32 y = luaL_optinteger(L, 2, 0);
-	INT32 w = luaL_optinteger(L, 3, BASEVIDWIDTH);
-	INT32 h = luaL_optinteger(L, 4, BASEVIDHEIGHT);
-	INT32 c = luaL_optinteger(L, 5, 31);
+	int32_t x = luaL_optinteger(L, 1, 0);
+	int32_t y = luaL_optinteger(L, 2, 0);
+	int32_t w = luaL_optinteger(L, 3, BASEVIDWIDTH);
+	int32_t h = luaL_optinteger(L, 4, BASEVIDHEIGHT);
+	int32_t c = luaL_optinteger(L, 5, 31);
 
 	HUDONLY
 
@@ -1000,12 +959,12 @@ static int libd_drawFill(lua_State *L)
 static int libd_drawFixedLine(lua_State *L)
 {
 	huddrawlist_h list;
-	INT32 x1 = luaL_optinteger(L, 1, 0);
-	INT32 y1 = luaL_optinteger(L, 2, 0);
-	INT32 x2 = luaL_optinteger(L, 3, 0);
-	INT32 y2 = luaL_optinteger(L, 4, 0);
-	INT32 width = luaL_optinteger(L, 5, FRACUNIT);
-	INT32 c = luaL_optinteger(L, 6, 31);
+	int32_t x1 = luaL_optinteger(L, 1, 0);
+	int32_t y1 = luaL_optinteger(L, 2, 0);
+	int32_t x2 = luaL_optinteger(L, 3, 0);
+	int32_t y2 = luaL_optinteger(L, 4, 0);
+	int32_t width = luaL_optinteger(L, 5, FRACUNIT);
+	int32_t c = luaL_optinteger(L, 6, 31);
 
 	HUDONLY
 
@@ -1026,7 +985,7 @@ static int libd_drawFixedLine(lua_State *L)
 
 static int libd_getSectorColormap(lua_State *L)
 {
-	boolean has_sector = false;
+	dboolean has_sector = false;
 	sector_t *sector = NULL;
 	if (!lua_isnoneornil(L, 1))
 	{
@@ -1037,7 +996,7 @@ static int libd_getSectorColormap(lua_State *L)
 	fixed_t y = luaL_checkfixed(L, 3);
 	fixed_t z = luaL_checkfixed(L, 4);
 	int lightlevel = luaL_optinteger(L, 5, 255);
-	UINT8 *colormap = NULL;
+	uint8_t *colormap = NULL;
 	extracolormap_t *exc = NULL;
 
 	INLEVEL
@@ -1065,9 +1024,9 @@ static int libd_getSectorColormap(lua_State *L)
 
 static int libd_fadeScreen(lua_State *L)
 {
-	UINT16 color = luaL_checkinteger(L, 1);
-	UINT8 strength = luaL_checkinteger(L, 2);
-	const UINT8 maxstrength = ((color & 0xFF00) ? 32 : 10);
+	uint16_t color = luaL_checkinteger(L, 1);
+	uint8_t strength = luaL_checkinteger(L, 2);
+	const uint8_t maxstrength = ((color & 0xFF00) ? 32 : 10);
 	huddrawlist_h list;
 
 	HUDONLY
@@ -1109,7 +1068,7 @@ static int libd_drawString(lua_State *L)
 	fixed_t x = luaL_checkinteger(L, 1);
 	fixed_t y = luaL_checkinteger(L, 2);
 	const char *str = luaL_checkstring(L, 3);
-	INT32 flags = luaL_optinteger(L, 4, V_ALLOWLOWERCASE);
+	int32_t flags = luaL_optinteger(L, 4, V_ALLOWLOWERCASE);
 	enum align align = Lua_optoption(L, 5, align_left, align_fields_ref);
 
 	flags &= ~V_PARAMMASK; // Don't let crashes happen.
@@ -1140,20 +1099,20 @@ static int libd_drawString(lua_State *L)
 	case align_small:
 		V_DrawSmallString(x, y, flags, str);
 		break;
-	case align_smallcenter:
+	case align_small_center:
 		V_DrawCenteredSmallString(x, y, flags, str);
 		break;
-	case align_smallright:
+	case align_small_right:
 		V_DrawRightAlignedSmallString(x, y, flags, str);
 		break;
 	// tny_font
 	case align_thin:
 		V_DrawThinString(x, y, flags, str);
 		break;
-	case align_thincenter:
+	case align_thin_center:
 		V_DrawCenteredThinString(x, y, flags, str);
 		break;
-	case align_thinright:
+	case align_thin_right:
 		V_DrawRightAlignedThinString(x, y, flags, str);
 		break;
 	}
@@ -1166,10 +1125,10 @@ static int libd_drawTitleCardString(lua_State *L)
 	fixed_t x = luaL_checkinteger(L, 1);
 	fixed_t y = luaL_checkinteger(L, 2);
 	const char *str = luaL_checkstring(L, 3);
-	INT32 flags = luaL_optinteger(L, 4, V_ALLOWLOWERCASE);
-	boolean rightalign = lua_optboolean(L, 5);
-	INT32 timer = luaL_optinteger(L, 6, 0);
-	INT32 threshold = luaL_optinteger(L, 7, 0);
+	int32_t flags = luaL_optinteger(L, 4, V_ALLOWLOWERCASE);
+	dboolean rightalign = lua_optdboolean(L, 5);
+	int32_t timer = luaL_optinteger(L, 6, 0);
+	int32_t threshold = luaL_optinteger(L, 7, 0);
 	huddrawlist_h list;
 
 	flags &= ~V_PARAMMASK; // Don't let crashes happen.
@@ -1191,7 +1150,7 @@ static int libd_drawKartString(lua_State *L)
 	fixed_t x = luaL_checkinteger(L, 1);
 	fixed_t y = luaL_checkinteger(L, 2);
 	const char *str = luaL_checkstring(L, 3);
-	INT32 flags = luaL_optinteger(L, 4, V_ALLOWLOWERCASE);
+	int32_t flags = luaL_optinteger(L, 4, V_ALLOWLOWERCASE);
 	huddrawlist_h list;
 
 	flags &= ~V_PARAMMASK; // Don't let crashes happen.
@@ -1214,7 +1173,7 @@ static int libd_setClipRect(lua_State *L)
 	fixed_t y = luaL_checkinteger(L, 2);
 	fixed_t w = luaL_checkinteger(L, 3);
 	fixed_t h = luaL_checkinteger(L, 4);
-	INT32 flags = luaL_optinteger(L, 5, 0);
+	int32_t flags = luaL_optinteger(L, 5, 0);
 	huddrawlist_h list;
 
 	flags &= ~V_PARAMMASK; // Don't let crashes happen.
@@ -1263,7 +1222,7 @@ int widtht_fields_ref = LUA_NOREF;
 static int libd_stringWidth(lua_State *L)
 {
 	const char *str = luaL_checkstring(L, 1);
-	INT32 flags = luaL_optinteger(L, 2, V_ALLOWLOWERCASE);
+	int32_t flags = luaL_optinteger(L, 2, V_ALLOWLOWERCASE);
 	enum widtht widtht = Lua_optoption(L, 3, widtht_normal, widtht_fields_ref);
 
 	HUDONLY
@@ -1284,15 +1243,15 @@ static int libd_stringWidth(lua_State *L)
 
 static int libd_getColormap(lua_State *L)
 {
-	INT32 skinnum = TC_DEFAULT;
+	int32_t skinnum = TC_DEFAULT;
 	skincolornum_t color = luaL_optinteger(L, 2, 0);
-	UINT8* colormap = NULL;
+	uint8_t* colormap = NULL;
 	HUDONLY
 	if (lua_isnoneornil(L, 1))
 		; // defaults to TC_DEFAULT
 	else if (lua_type(L, 1) == LUA_TNUMBER) // skin number
 	{
-		skinnum = (INT32)luaL_checkinteger(L, 1);
+		skinnum = (int32_t)luaL_checkinteger(L, 1);
 
 		if (lua_compatmode)
 		{
@@ -1335,7 +1294,7 @@ static int libd_getColormap(lua_State *L)
 	else // skin name
 	{
 		const char *skinname = luaL_checkstring(L, 1);
-		INT32 i = R_SkinAvailable(skinname);
+		int32_t i = R_SkinAvailable(skinname);
 		if (i != -1) // if -1, just default to TC_DEFAULT as above
 			skinnum = i;
 	}
@@ -1354,24 +1313,24 @@ static int libd_getColorHudPatch(lua_State *L)
 	HUDONLY
 	enum hudpatch option = Lua_optoption(L, 1, -1, hud_patch_fields_ref);
 	patch_t *patch;
-	UINT8 *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
-	boolean small, dark, multi;
+	uint8_t *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
+	dboolean small, dark, multi;
 
 	switch (option) {
 		case hudpatch_item:
-			small = lua_optboolean(L, 2);
-			dark = lua_optboolean(L, 3);
+			small = lua_optdboolean(L, 2);
+			dark = lua_optdboolean(L, 3);
 			patch = K_getItemBoxPatch(small, dark);
 			if (!cv_colorizeditembox.value)
 				colormap = NULL;
 			break;
 		case hudpatch_itemmul:
-			small = lua_optboolean(L, 2);
+			small = lua_optdboolean(L, 2);
 			patch = K_getItemMulPatch(small);
 			break;
 		case hudpatch_itemalt:
-			small = lua_optboolean(L, 2);
-			multi = lua_optboolean(L, 3);
+			small = lua_optdboolean(L, 2);
+			multi = lua_optdboolean(L, 3);
 			patch = K_getItemAltPatch(small, multi);
 			break;
 		default:
@@ -1397,14 +1356,14 @@ static int libd_getHudColor(lua_State *L)
 static int libd_useColorHud(lua_State *L)
 {
 	HUDONLY
-	lua_pushboolean(L, K_UseColorHud());
+	lua_pushdboolean(L, K_UseColorHud());
 	return 1;
 }
 
 static int libd_getStringColormap(lua_State *L)
 {
-	INT32 flags = luaL_checkinteger(L, 1);
-	UINT8* colormap = NULL;
+	int32_t flags = luaL_checkinteger(L, 1);
+	uint8_t* colormap = NULL;
 	HUDONLY
 	colormap = V_GetStringColormap(flags & V_CHARCOLORMASK);
 	if (colormap) {
@@ -1501,7 +1460,7 @@ static int libd_RandomByte(lua_State *L)
 
 static int libd_RandomKey(lua_State *L)
 {
-	INT32 a = (INT32)luaL_checkinteger(L, 1);
+	int32_t a = (int32_t)luaL_checkinteger(L, 1);
 
 	HUDONLY
 	if (a > 65536)
@@ -1512,12 +1471,12 @@ static int libd_RandomKey(lua_State *L)
 
 static int libd_RandomRange(lua_State *L)
 {
-	INT32 a = (INT32)luaL_checkinteger(L, 1);
-	INT32 b = (INT32)luaL_checkinteger(L, 2);
+	int32_t a = (int32_t)luaL_checkinteger(L, 1);
+	int32_t b = (int32_t)luaL_checkinteger(L, 2);
 
 	HUDONLY
 	if (b < a) {
-		INT32 c = a;
+		int32_t c = a;
 		a = b;
 		b = c;
 	}
@@ -1539,7 +1498,7 @@ static int libd_RandomChance(lua_State *L)
 {
 	fixed_t p = luaL_checkfixed(L, 1);
 	HUDONLY
-	lua_pushboolean(L, M_RandomChance(p));
+	lua_pushdboolean(L, M_RandomChance(p));
 	return 1;
 }
 
@@ -1671,8 +1630,8 @@ static int libd_interpolate(lua_State *L)
 	HUDONLY
 
 	// do type checking even if interpolation is disabled
-	boolean newinterpolate;
-	UINT8 newtag;
+	dboolean newinterpolate;
+	uint8_t newtag;
 
 	if (lua_isnumber(L, 1))
 	{
@@ -1681,7 +1640,7 @@ static int libd_interpolate(lua_State *L)
 	}
 	else
 	{
-		newinterpolate = luaL_checkboolean(L, 1);
+		newinterpolate = luaL_checkdboolean(L, 1);
 		newtag = 0;
 	}
 
@@ -1694,7 +1653,7 @@ static int libd_interpolate(lua_State *L)
 static int libd_interpLatch(lua_State *L)
 {
 	HUDONLY
-	hud_interpstring = hud_interplatch = luaL_checkboolean(L, 1);
+	hud_interpstring = hud_interplatch = luaL_checkdboolean(L, 1);
 	return 0;
 }
 
@@ -1786,15 +1745,18 @@ static int lib_hudenabled(lua_State *L)
 {
 	enum hud option = Lua_optoption(L, 1, -1, hud_disable_fields_ref);
 	if (hud_enabled[option/8] & (1<<(option%8)))
-		lua_pushboolean(L, true);
+		lua_pushdboolean(L, true);
 	else
-		lua_pushboolean(L, false);
+		lua_pushdboolean(L, false);
 
 	return 1;
 }
 
 static int lib_hudsetvotebackground(lua_State *L)
-{
+{	
+	if (dedicated)
+		return 0;
+
 	// Reset to default
 	memset(VoteScreen.luaPrefix, 0, sizeof(VoteScreen.luaPrefix));
 	VoteScreen.timePerAnimFrame = 2;
@@ -1814,7 +1776,7 @@ static int lib_hudsetvotebackground(lua_State *L)
 
 	if (!lua_isnoneornil(L, 2))
 	{
-		INT32 time_per_frame = luaL_checkinteger(L, 2);
+		int32_t time_per_frame = luaL_checkinteger(L, 2);
 
 		if (time_per_frame <= 0)
 			return luaL_argerror(L, 2, "time per frame should be 1 or more");
@@ -1834,7 +1796,7 @@ int hud_offsets_fields_ref = LUA_NOREF;
 static int lib_hudgetoffsets(lua_State *L)
 {
 	enum hudoffsets option = Lua_optoption(L, 1, -1, hud_offsets_fields_ref);
-	INT32 ofx, ofy;
+	int32_t ofx, ofy;
 
 #define OFS(it) ofx = cv_##it##_xoffset.value; ofy = cv_##it##_yoffset.value; break;
 #define OFY(it) ofx = 0; ofy = cv_##it##_yoffset.value; break;
@@ -1871,20 +1833,24 @@ static int lib_hudaddtimer(lua_State *L)
 
 	luaL_checktype(L, 3, LUA_TTABLE);
 
-	INT32 patches_size = lua_objlen(L, 3);
+	int32_t patches_size = lua_objlen(L, 3);
 	CLEANUP(pfree) const char **patches = calloc(patches_size, sizeof(const char*));
-	for (INT32 i = 0; i < patches_size; ++i)
+
+	if (patches == NULL)
+		I_Error("lib_hudaddtimer: Out of memory!\n");
+
+	for (int32_t i = 0; i < patches_size; ++i)
 	{
 		lua_rawgeti(L, 3, i+1);
 		patches[i] = lua_tostring(L, -1);
 		lua_pop(L, 1);
 	}
 
-	INT32 anim_duration = luaL_optinteger(L, 4, 1);
+	int32_t anim_duration = luaL_optinteger(L, 4, 1);
 
-	UINT32 flags = luaL_optinteger(L, 5, 0);
+	uint32_t flags = luaL_optinteger(L, 5, 0);
 
-	boolean unsorted = lua_toboolean(L, 6);
+	dboolean unsorted = lua_todboolean(L, 6);
 
 	lua_Integer timer_func_ref;
 
@@ -1968,7 +1934,7 @@ int LUA_HudLib(lua_State *L)
 	return 0;
 }
 
-boolean LUA_HudEnabled(enum hud option)
+dboolean LUA_HudEnabled(enum hud option)
 {
 	if (!gL || hud_enabled[option/8] & (1<<(option%8)))
 		return true;

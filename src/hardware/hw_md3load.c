@@ -142,9 +142,9 @@ static void LatLngInit(void)
 	}
 }
 
-static boolean latlnginit = false;
+static dboolean latlnginit = false;
 
-model_t *MD3_LoadModel(const char *fileName, int ztag, boolean useFloat)
+model_t *MD3_LoadModel(const char *fileName, int ztag, dboolean useFloat)
 {
 	const float WUNITS = 1.0f;
 	model_t *retModel = NULL;
@@ -156,7 +156,7 @@ model_t *MD3_LoadModel(const char *fileName, int ztag, boolean useFloat)
 	char *buffer;
 	int surfEnd;
 	int i, t;
-	int matCount;
+	//int matCount;
 	FILE *f;
 
 	if (!latlnginit)
@@ -179,6 +179,10 @@ model_t *MD3_LoadModel(const char *fileName, int ztag, boolean useFloat)
 
 	// read in file
 	buffer = malloc(fileLen);
+
+	if (buffer == NULL)
+		I_Error("Failled to allocate md3load buffer");
+
 	fileReadLen = fread(buffer, fileLen, 1, f);
 	fclose(f);
 
@@ -239,7 +243,7 @@ model_t *MD3_LoadModel(const char *fileName, int ztag, boolean useFloat)
 		frames++;
 	}
 
-	matCount = 0;
+	//matCount = 0;
 	for (i = 0, surfEnd = 0; i < mdh->numSurfaces; i++)
 	{
 		int j;
@@ -249,7 +253,7 @@ model_t *MD3_LoadModel(const char *fileName, int ztag, boolean useFloat)
 
 		mdShader = (md3Shader*)((char*)mdS + mdS->offsetShaders);
 
-		for (j = 0; j < mdS->numShaders; j++, matCount++)
+		for (j = 0; j < mdS->numShaders; j++/*, matCount++*/)
 		{
 			size_t len = strlen(mdShader[j].name);
 			mdShader[j].name[len-1] = 'z';
@@ -279,7 +283,7 @@ model_t *MD3_LoadModel(const char *fileName, int ztag, boolean useFloat)
 				*ptr++ = 'z';
 				*ptr++ = '\0';
 
-				sprintf(openfilename, "%s/%s", "textures", normalMapName);
+				snprintf(openfilename, sizeof(openfilename), "%s/%s", "textures", normalMapName);
 				// Convert backslashes to forward slashes
 				for (int k = 0; k < 1024; k++)
 				{

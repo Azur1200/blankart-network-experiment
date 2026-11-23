@@ -33,6 +33,11 @@
 
 #include "time.h" // For log timestamps
 
+#ifdef HAVE_LIBBACKTRACE
+#include <backtrace.h>
+struct backtrace_state *bt_state = NULL;
+#endif
+
 #ifdef HAVE_SDL
 
 #if defined (_WIN32) && !defined (main)
@@ -75,7 +80,7 @@ static void InitLogging(void)
 	const char *format;
 	const char *reldir;
 	int left;
-	boolean fileabs;
+	dboolean fileabs;
 #if defined (__unix__) || defined(__APPLE__) || defined (UNIXCOMMON)
 	const char *link;
 #endif
@@ -184,6 +189,19 @@ int main(int argc, char **argv)
 	myargc = argc;
 	myargv = argv; /// \todo pull out path to exe from this string
 
+#ifdef HAVE_LIBBACKTRACE
+	bt_state = backtrace_create_state(
+		argv[0],
+#ifdef HAVE_THREADS
+		1,
+#else
+		0,
+#endif
+		NULL,
+		NULL
+	);
+#endif
+
 #ifdef _WIN32
 	ChDirToExe();
 #endif
@@ -214,7 +232,7 @@ int main(int argc, char **argv)
 #endif
 
 	// startup SRB2
-	CONS_Printf("Setting up SRB2Kart...\n");
+	CONS_Printf("Setting up BlanKart...\n");
 	D_SRB2Main();
 #ifdef LOGMESSAGES
 	if (!M_CheckParm("-nolog"))

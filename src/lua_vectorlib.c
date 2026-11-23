@@ -14,25 +14,30 @@
 #include "lua_libs.h"
 
 // shared by both Vector2D and Vector3D
-enum vectorfield_e {
-	vectorfield_clone = 0,
-	vectorfield_opposite,
-	vectorfield_x,
-	vectorfield_y,
-	vectorfield_z,
-	vectorfield_length,
-	vectorfield_normalized,
+
+// vectorfield_ fields
+#define VECTORFIELDS(X) \
+	X(clone) \
+	X(opposite) \
+	X(x) \
+	X(y) \
+	X(z) \
+	X(length) \
+	X(normalized)
+
+enum vectorfield_e
+{
+#define ENUMITEM(name) vectorfield_##name,
+	VECTORFIELDS(ENUMITEM)
 };
 
 static const char *const vectorfield_opt[] = {
-	"vector_clone",
-	"vector_opposite",
-	"x",
-	"y",
-	"z",
-	"vector_length",
-	"vector_normalized",
-	NULL};
+#define ENUMITEMNAME(name) #name,
+	VECTORFIELDS(ENUMITEMNAME)
+	NULL,
+};
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 ////////////////////////////
 // VECTOR2 STATIC MEMBERS //
@@ -142,7 +147,7 @@ static int vector3d_eq(lua_State *L)
 {
 	vector3_t *vec1 = luaL_checkudata(L, 1, META_VECTOR3);
 	vector3_t *vec2 = luaL_checkudata(L, 2, META_VECTOR3);
-	lua_pushboolean(L, FV3_Equal(vec1, vec2));
+	lua_pushdboolean(L, FV3_Equal(vec1, vec2));
 	return 1;
 }
 

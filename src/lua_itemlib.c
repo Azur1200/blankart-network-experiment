@@ -19,27 +19,29 @@
 #include "lua_hud.h" // hud_running errors
 #include "lua_hook.h" // hook_cmd_running errors
 
+// itemvars_ fields
+#define ITEMVARSFIELDS(X) \
+	X(equipstyle) \
+	X(equipstylealt) \
+	X(flags) \
+	X(flagsalt) \
+	/*X(graphics) see K_GetItemGraphics*/ \
+	X(altcvar) \
+	X(altenabled)
+
 enum itemvars
 {
-	itemvars_equipstyle,
-	itemvars_equipstylealt,
-	itemvars_flags,
-	itemvars_flagsalt,
-	//itemvars_graphics, // see K_GetItemGraphics
-	itemvars_altcvar,
-	itemvars_altenabled,
+#define ENUMITEM(name) itemvars_##name,
+	ITEMVARSFIELDS(ENUMITEM)
 };
 
 static const char *const itemvars_opt[] = {
-	"equipstyle",
-	"equipstylealt",
-	"flags",
-	"flagsalt",
-	//"graphics",
-	"altcvar",
-	"altenabled",
-	NULL
+#define ENUMITEMNAME(name) #name,
+	ITEMVARSFIELDS(ENUMITEMNAME)
+	NULL,
 };
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 int itemvars_fields_ref = LUA_NOREF;
 
@@ -69,7 +71,7 @@ static int item_get(lua_State *L)
 		LUA_PushUserdata(L, item->altcvar, META_CVAR);
 		break;
 	case itemvars_altenabled:
-		lua_pushboolean(L, item->altenabled);
+		lua_pushdboolean(L, item->altenabled);
 		break;
 	default:
 		return luaL_error(L, LUA_QL("kartitem_t") " has no field named " LUA_QS, itemvars_opt[field]);
@@ -94,31 +96,31 @@ static int item_num(lua_State *L)
 	return 1;
 }
 
+// resultvars_ fields
+#define RESULTVARSFIELDS(X) \
+	X(type) \
+	X(amount) \
+	X(displayname) \
+	X(isalt) \
+	X(flags) \
+	/*X(odds)*/ \
+	/*X(uniqueodds)*/ \
+	X(basecooldown) \
+	X(cooldown)
+
 enum resultvars
 {
-	resultvars_type,
-	resultvars_amount,
-	resultvars_displayname,
-	resultvars_isalt,
-	resultvars_flags,
-	//resultvars_odds,
-	//resultvars_uniqueodds,
-	resultvars_basecooldown,
-	resultvars_cooldown,
+#define ENUMITEM(name) resultvars_##name,
+	RESULTVARSFIELDS(ENUMITEM)
 };
 
 static const char *const resultvars_opt[] = {
-	"type",
-	"amount",
-	"displayname",
-	"isalt",
-	"flags",
-	//"odds",
-	//"uniqueodds",
-	"basecooldown",
-	"cooldown",
-	NULL
+#define ENUMITEMNAME(name) #name,
+	RESULTVARSFIELDS(ENUMITEMNAME)
+	NULL,
 };
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 int resultvars_fields_ref = LUA_NOREF;
 
@@ -142,7 +144,7 @@ static int result_get(lua_State *L)
 		lua_pushstring(L, result->displayname);
 		break;
 	case resultvars_isalt:
-		lua_pushboolean(L, result->isalt);
+		lua_pushdboolean(L, result->isalt);
 		break;
 	case resultvars_flags:
 		lua_pushinteger(L, result->flags);
@@ -211,7 +213,7 @@ static int result_num(lua_State *L)
 static int graphics_get(lua_State *L)
 {
 	kartitemgraphics_t *graphics = *((kartitemgraphics_t**)luaL_checkudata(L, 1, META_KARTITEMGRAPHICS));
-	INT32 index = luaL_checkinteger(L, 2);
+	int32_t index = luaL_checkinteger(L, 2);
 
 	if (index < 0 || index >= graphics->numpatches)
 		return luaL_error(L, "patch index %d out of range (0 - %d)", index, graphics->numpatches-1);
@@ -234,7 +236,7 @@ static int graphics_num(lua_State *L)
 
 static int lib_iterateKartItems(lua_State *L)
 {
-	INT32 i;
+	int32_t i;
 
 	if (lua_gettop(L) < 2)
 	{
@@ -261,7 +263,7 @@ static int lib_iterateKartItems(lua_State *L)
 
 static int lib_iterateKartResults(lua_State *L)
 {
-	INT32 i;
+	int32_t i;
 
 	if (lua_gettop(L) < 2)
 	{
@@ -290,7 +292,7 @@ static int lib_getKartItem(lua_State *L)
 {
 	if (lua_type(L, 2) == LUA_TNUMBER)
 	{
-		INT32 i = luaL_checkinteger(L, 2);
+		int32_t i = luaL_checkinteger(L, 2);
 		if (i < 1 || i >= numkartitems)
 			return luaL_error(L, "kartitem index %d out of range (1 - %d)", i, numkartitems-1);
 		LUA_PushUserdata(L, &kartitems[i], META_KARTITEM);
@@ -316,7 +318,7 @@ static int lib_getKartResult(lua_State *L)
 {
 	if (lua_type(L, 2) == LUA_TNUMBER)
 	{
-		INT32 i = luaL_checkinteger(L, 2);
+		int32_t i = luaL_checkinteger(L, 2);
 		if (i < 0 || i >= numkartresults)
 			return luaL_error(L, "kartresult index %d out of range (0 - %d)", i, numkartresults-1);
 		LUA_PushUserdata(L, &kartresults[i], META_KARTRESULT);

@@ -231,7 +231,7 @@ typedef struct
 } md2frame_t;
 
 // Load the model
-model_t *MD2_LoadModel(const char *fileName, int ztag, boolean useFloat)
+model_t *MD2_LoadModel(const char *fileName, int ztag, dboolean useFloat)
 {
 	FILE *f;
 
@@ -311,6 +311,10 @@ model_t *MD2_LoadModel(const char *fileName, int ztag, boolean useFloat)
 
 	// read in file
 	buffer = malloc(fileLen);
+
+	if (buffer == NULL)
+		I_Error("Failled to allocate md2load buffer");
+
 	if (fread(buffer, fileLen, 1, f)) { } // squash ignored fread error
 	fclose(f);
 
@@ -390,7 +394,7 @@ model_t *MD2_LoadModel(const char *fileName, int ztag, boolean useFloat)
 					*ptr++ = 'z';
 					*ptr++ = '\0';
 
-					sprintf(openfilename, "%s/%s", "textures", normalMapName);
+					snprintf(openfilename, sizeof(openfilename), "%s/%s", "textures", normalMapName);
 					// Convert backslashes to forward slashes
 					for (int k = 0; k < 1024; k++)
 					{

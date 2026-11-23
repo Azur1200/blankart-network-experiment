@@ -79,6 +79,7 @@
 #include "k_vote.h"
 
 #include "radio_finish.h"
+#include "radio_feed.h"
 
 // for MapLoad hook
 #include "lua_script.h"
@@ -116,6 +117,8 @@
 #include "p_deepcopy.h"
 #include "k_specialstage.h"
 #include "k_itemlist.hpp"
+#include "k_dialogue.h"
+#include "k_hud_message.h"
 #include "g_input.h"
 
 #include "blan/b_soc.h"
@@ -133,15 +136,15 @@ consvar_t cv_writetextmap_includemappatch = CVAR_INIT ("writetextmap_includemapp
 // Map hash, calculated on level load.
 // Sent to clients in PT_SERVERINFO.
 //
-UINT64 maphash = 0;
+uint64_t maphash = 0;
 
 //
 // MAP related Lookup tables.
 // Store VERTEXES, LINEDEFS, SIDEDEFS, etc.
 //
 
-boolean udmf = false;
-INT32 udmf_version = 0, patch_version = 0;
+dboolean udmf = false;
+int32_t udmf_version = 0, patch_version = 0;
 mapnamespace_t mapnamespace = MNS_UNKNOWN;
 size_t numvertexes = 0, numsegs = 0, numsectors = 0, numsubsectors = 0, numnodes = 0, numlines = 0, numsides = 0, nummapthings = 0;
 static size_t numpatchmapthings = 0;
@@ -154,35 +157,41 @@ node_t *nodes = NULL;
 line_t *lines = NULL;
 side_t *sides = NULL;
 mapthing_t *mapthings = NULL;
-static boolean basemaptyperemoval[65536] = {};
+static dboolean basemaptyperemoval[65536] = {};
 sector_t *spawnsectors = NULL;
 line_t *spawnlines = NULL;
 side_t *spawnsides = NULL;
-INT32 numstarposts = 0;
-INT32 numbosswaypoints = 0;
-boolean ringsactive = false;
-boolean stackingactive = false;
-boolean chainingactive = false;
-boolean slipdashactive = false;
-boolean purpledriftactive = false;
-boolean slopeboostactive = false;
-boolean draftingactive = false;
-UINT8	airdropactive = 0;
-UINT8 airthrustactive = 0;
-boolean recoverydashactive = false;
-boolean keepstuffactive = false;
-boolean waterskipbricks = false;
-boolean itemlittering = false;
-boolean itempushing = false;
-UINT8   bumpsparkactive = 0;
-boolean itemlistactive = false;
-boolean trailslow_active = false;
+int32_t numstarposts = 0;
+int32_t higheststarpost = 0;
+int32_t numbosswaypoints = 0;
+dboolean ringsactive = false;
+dboolean stackingactive = false;
+dboolean chainingactive = false;
+dboolean slipdashactive = false;
+dboolean purpledriftactive = false;
+dboolean slopeboostactive = false;
+dboolean draftingactive = false;
+uint8_t	airdropactive = 0;
+uint8_t airthrustactive = 0;
+dboolean recoverydashactive = false;
+dboolean keepstuffactive = false;
+dboolean waterskipbricks = false;
+dboolean itemlittering = false;
+dboolean itempushing = false;
+uint8_t   bumpsparkactive = 0;
+dboolean itemlistactive = false;
+dboolean trailslow_active = false;
 playerbumptype_t playerbumpactive = PBUMP_STANDARD;
-UINT16 bossdisabled = 0;
-boolean stoppedclock = false;
-boolean levelloading = false;
-boolean levelloaded = false;
-UINT8 levelfadecol = 0;
+dboolean rankingactive = false;
+dboolean ranking_penaltyactive = false;
+dboolean ranking_hitbonusactive = false;
+dboolean ranking_driftbonusactive = false;
+dboolean cannotrank = false; // We can't rank this race!
+uint16_t bossdisabled = 0;
+dboolean stoppedclock = false;
+dboolean levelloading = false;
+dboolean levelloaded = false;
+uint8_t levelfadecol = 0;
 
 virtres_t *curmapvirt = NULL;
 
@@ -194,27 +203,28 @@ virtres_t *curmapvirt = NULL;
 // by spatial subdivision in 2D.
 //
 // Blockmap size.
-INT32 bmapwidth = 0, bmapheight = 0; // size in mapblocks
+int32_t bmapwidth = 0, bmapheight = 0; // size in mapblocks
 
-INT32 *blockmap = NULL; // INT32 for large maps
+int32_t *blockmap = NULL; // int32_t for large maps
 // offsets in blockmap are from here
-INT32 *blockmaplump = NULL; // Big blockmap
+int32_t *blockmaplump = NULL; // Big blockmap
 
 // origin of block map
 fixed_t bmaporgx = 0, bmaporgy = 0;
 // for thing chains
-mobj_t **blocklinks = NULL;
-precipmobj_t **precipblocklinks = NULL;
+blocknode_t **blocklinks = NULL;
+blocknode_t **precipblocklinks = NULL;
+
 
 // REJECT
 // For fast sight rejection.
 // Speeds up enemy AI by skipping detailed LineOf Sight calculation.
 // Without special effect, this could be used as a PVS lookup as well.
 //
-UINT8 *rejectmatrix = NULL;
+uint8_t *rejectmatrix = NULL;
 
 // Maintain single and multi player starting spots.
-INT32 numdmstarts = 0, numcoopstarts = 0, numredctfstarts = 0, numbluectfstarts = 0;
+int32_t numdmstarts = 0, numcoopstarts = 0, numredctfstarts = 0, numbluectfstarts = 0;
 
 mapthing_t *deathmatchstarts[MAX_DM_STARTS] = {};
 mapthing_t *playerstarts[MAXPLAYERS] = {};
@@ -223,20 +233,20 @@ mapthing_t *redctfstarts[MAXPLAYERS] = {};
 
 // Global state for PartialAddWadFile/MultiSetupWadFiles
 // Might be replacable with parameters, but non-trivial when the functions are called on separate tics
-static SINT8 partadd_stage = -1;
-static boolean partadd_replacescurrentmap = false;
-static boolean partadd_terrainloaded = false;
-static boolean partadd_important = false;
-UINT16 partadd_earliestfile = UINT16_MAX;
+static int8_t partadd_stage = -1;
+static dboolean partadd_replacescurrentmap = false;
+static dboolean partadd_terrainloaded = false;
+static dboolean partadd_important = false;
+uint16_t partadd_earliestfile = UINT16_MAX;
 
 // Maintain *ZOOM TUBE* waypoints
 // Renamed because SRB2Kart owns real waypoints.
 mobj_t *tubewaypoints[NUMTUBEWAYPOINTSEQUENCES][TUBEWAYPOINTSEQUENCESIZE] = {};
-UINT16 numtubewaypoints[NUMTUBEWAYPOINTSEQUENCES] = {};
+uint16_t numtubewaypoints[NUMTUBEWAYPOINTSEQUENCES] = {};
 // for warnings
-boolean usedspawnfinishline = false;
+dboolean usedspawnfinishline = false;
 
-void P_AddTubeWaypoint(UINT8 sequence, UINT8 id, mobj_t *waypoint)
+void P_AddTubeWaypoint(uint8_t sequence, uint8_t id, mobj_t *waypoint)
 {
 	P_SetTarget(&tubewaypoints[sequence][id], waypoint);
 	if (id >= numtubewaypoints[sequence])
@@ -245,7 +255,7 @@ void P_AddTubeWaypoint(UINT8 sequence, UINT8 id, mobj_t *waypoint)
 
 static void P_ResetTubeWaypoints(void)
 {
-	UINT16 sequence, id;
+	uint16_t sequence, id;
 	for (sequence = 0; sequence < NUMTUBEWAYPOINTSEQUENCES; sequence++)
 	{
 		for (id = 0; id < numtubewaypoints[sequence]; id++)
@@ -255,20 +265,20 @@ static void P_ResetTubeWaypoints(void)
 	}
 }
 
-mobj_t *P_GetFirstTubeWaypoint(UINT8 sequence)
+mobj_t *P_GetFirstTubeWaypoint(uint8_t sequence)
 {
 	return tubewaypoints[sequence][0];
 }
 
-mobj_t *P_GetLastTubeWaypoint(UINT8 sequence)
+mobj_t *P_GetLastTubeWaypoint(uint8_t sequence)
 {
 	return tubewaypoints[sequence][numtubewaypoints[sequence] - 1];
 }
 
-mobj_t *P_GetPreviousTubeWaypoint(mobj_t *current, boolean wrap)
+mobj_t *P_GetPreviousTubeWaypoint(mobj_t *current, dboolean wrap)
 {
-	UINT8 sequence = current->threshold;
-	UINT8 id = current->health;
+	uint8_t sequence = current->threshold;
+	uint8_t id = current->health;
 
 	if (id == 0)
 	{
@@ -283,10 +293,10 @@ mobj_t *P_GetPreviousTubeWaypoint(mobj_t *current, boolean wrap)
 	return tubewaypoints[sequence][id];
 }
 
-mobj_t *P_GetNextTubeWaypoint(mobj_t *current, boolean wrap)
+mobj_t *P_GetNextTubeWaypoint(mobj_t *current, dboolean wrap)
 {
-	UINT8 sequence = current->threshold;
-	UINT8 id = current->health;
+	uint8_t sequence = current->threshold;
+	uint8_t id = current->health;
 
 	if (id == numtubewaypoints[sequence] - 1)
 	{
@@ -301,9 +311,9 @@ mobj_t *P_GetNextTubeWaypoint(mobj_t *current, boolean wrap)
 	return tubewaypoints[sequence][id];
 }
 
-mobj_t *P_GetClosestTubeWaypoint(UINT8 sequence, mobj_t *mo)
+mobj_t *P_GetClosestTubeWaypoint(uint8_t sequence, mobj_t *mo)
 {
-	UINT8 wp;
+	uint8_t wp;
 	mobj_t *mo2, *result = NULL;
 	fixed_t bestdist = 0;
 	fixed_t curdist;
@@ -328,10 +338,10 @@ mobj_t *P_GetClosestTubeWaypoint(UINT8 sequence, mobj_t *mo)
 }
 
 // Return true if all waypoints are in the same location
-boolean P_IsDegeneratedTubeWaypointSequence(UINT8 sequence)
+dboolean P_IsDegeneratedTubeWaypointSequence(uint8_t sequence)
 {
 	mobj_t *first, *waypoint;
-	UINT8 wp;
+	uint8_t wp;
 
 	if (numtubewaypoints[sequence] <= 1)
 		return true;
@@ -379,11 +389,11 @@ FUNCNORETURN static ATTRNORETURN void CorruptMapError(const char *msg)
 
 	if (gamemap > 0 && gamemap <= nummapheaders && mapheaderinfo[gamemap-1])
 	{
-		sprintf(mapname, "%s", mapheaderinfo[gamemap-1]->lumpname);
+		snprintf(mapname, sizeof(mapname), "%s", mapheaderinfo[gamemap-1]->lumpname);
 	}
 	else
 	{
-		sprintf(mapname, "ID %d", gamemap-1);
+		snprintf(mapname, sizeof(mapname), "ID %d", gamemap-1);
 	}
 
 	CON_LogMessage("Map ");
@@ -479,15 +489,22 @@ static void P_ClearSingleMapHeaderInfo(mapnum_t num)
 	mapheaderinfo[num]->menuflags = 0;
 	mapheaderinfo[num]->mobj_scale = FRACUNIT;
 	mapheaderinfo[num]->default_waypoint_radius = 0;
+	mapheaderinfo[num]->par_time[0] = 0;
+	mapheaderinfo[num]->par_time[1] = 0;
+	mapheaderinfo[num]->par_time[2] = 0;
+	mapheaderinfo[num]->par_time[3] = 0;
 	P_ClearMapHeaderLighting(&mapheaderinfo[num]->lighting);
 	P_ClearMapHeaderLighting(&mapheaderinfo[num]->lighting_encore);
 	mapheaderinfo[num]->use_encore_lighting = false;
+	mapheaderinfo[num]->disable_encore_sky = false;
 	S_InitEFXArray(mapheaderinfo[num]->globalEFX);
 #if 1 // equivalent to "FlickyList = DEMO"
 	P_SetDemoFlickies(num);
 #else // equivalent to "FlickyList = NONE"
 	P_DeleteFlickies(num);
 #endif
+
+	mapheaderinfo[num]->justPlayed = 0;
 
 	mapheaderinfo[num]->customopts = NULL;
 	mapheaderinfo[num]->numCustomOptions = 0;
@@ -580,10 +597,10 @@ size_t P_PrecacheLevelFlats(void)
 levelflat refers to an array of level flats,
 or NULL if we want to allocate it now.
 */
-static INT32
-Ploadflat (levelflat_t *levelflat, const char *flatname, boolean resize)
+static int32_t
+Ploadflat (levelflat_t *levelflat, const char *flatname, dboolean resize)
 {
-	boolean ranOutOfSpace = (!!(numlevelflats >= nummaxflats));
+	dboolean ranOutOfSpace = (!!(numlevelflats >= nummaxflats));
 	// Scan through the already found flats, return if it matches.
 	for (size_t i = 0; i < numlevelflats; i++)
 	{
@@ -644,7 +661,7 @@ Ploadflat (levelflat_t *levelflat, const char *flatname, boolean resize)
 
 // Auxiliary function. Find a flat in the active wad files,
 // allocate an id for it, and set the levelflat (to speedup search)
-INT32 P_AddLevelFlat(const char *flatname, levelflat_t *levelflat)
+int32_t P_AddLevelFlat(const char *flatname, levelflat_t *levelflat)
 {
 	return Ploadflat(levelflat, flatname, false);
 }
@@ -653,7 +670,7 @@ INT32 P_AddLevelFlat(const char *flatname, levelflat_t *levelflat)
 // same as P_AddLevelFlat, except this is not setup so we must realloc levelflats to fit in the new flat
 // no longer a static func in lua_maplib.c because p_saveg.c also needs it
 //
-INT32 P_AddLevelFlatRuntime(const char *flatname)
+int32_t P_AddLevelFlatRuntime(const char *flatname)
 {
 	return Ploadflat(levelflats, flatname, true);
 }
@@ -661,7 +678,7 @@ INT32 P_AddLevelFlatRuntime(const char *flatname)
 // help function for $$$.sav checking
 // this simply returns the flat # for the name given
 //
-INT32 P_CheckLevelFlat(const char *flatname)
+int32_t P_CheckLevelFlat(const char *flatname)
 {
 	size_t i;
 	levelflat_t *levelflat = levelflats;
@@ -677,7 +694,7 @@ INT32 P_CheckLevelFlat(const char *flatname)
 		return 0; // ??? flat was not found, this should not happen!
 
 	// level flat id
-	return (INT32)i;
+	return (int32_t)i;
 }
 
 //
@@ -759,7 +776,7 @@ static int cmp_loopends(const void *a, const void *b)
 	return maincomp != 0 ? maincomp : intsign((mt1 - mapthings) - (mt2 - mapthings));
 }
 
-static void P_SpawnMapThings(boolean spawnemblems, boolean patch)
+static void P_SpawnMapThings(dboolean spawnemblems, dboolean patch)
 {
 	size_t i;
 	mapthing_t *mt;
@@ -865,7 +882,7 @@ void P_WriteThings(void)
 	size_t i, length;
 	mapthing_t *mt;
 	savebuffer_t save = {0};
-	INT16 temp;
+	int16_t temp;
 
 	if (P_SaveBufferAlloc(&save, nummapthings * sizeof (mapthing_t)) == false)
 	{
@@ -881,7 +898,7 @@ void P_WriteThings(void)
 
 		WRITEINT16(save.p, mt->angle);
 
-		temp = (INT16)(mt->type + ((INT16)mt->extrainfo << 12));
+		temp = (int16_t)(mt->type + ((int16_t)mt->extrainfo << 12));
 		WRITEINT16(save.p, temp);
 		WRITEUINT16(save.p, mt->options);
 	}
@@ -900,7 +917,7 @@ void P_WriteThings(void)
 // MAP LOADING FUNCTIONS
 //
 
-static void P_LoadVertices(UINT8 *data)
+static void P_LoadVertices(uint8_t *data)
 {
 	mapvertex_t *mv = (mapvertex_t *)data;
 	vertex_t *v = vertexes;
@@ -909,8 +926,8 @@ static void P_LoadVertices(UINT8 *data)
 	// Copy and convert vertex coordinates, internal representation as fixed.
 	for (i = 0; i < numvertexes; i++, v++, mv++)
 	{
-		v->x = SHORT(mv->x)<<FRACBITS;
-		v->y = SHORT(mv->y)<<FRACBITS;
+		v->x = LSBF_SHORT(mv->x)<<FRACBITS;
+		v->y = LSBF_SHORT(mv->y)<<FRACBITS;
 		v->floorzset = v->ceilingzset = false;
 		v->floorz = v->ceilingz = 0;
 	}
@@ -971,7 +988,7 @@ static void P_InitializeSector(sector_t *ss)
 	memset(&ss->botController, 0, sizeof(ss->botController));
 }
 
-static void P_LoadSectors(UINT8 *data)
+static void P_LoadSectors(uint8_t *data)
 {
 	mapsector_t *ms = (mapsector_t *)data;
 	sector_t *ss = sectors;
@@ -980,15 +997,15 @@ static void P_LoadSectors(UINT8 *data)
 	// For each counted sector, copy the sector raw data from our cache pointer ms, to the global table pointer ss.
 	for (i = 0; i < numsectors; i++, ss++, ms++)
 	{
-		ss->floorheight = SHORT(ms->floorheight)<<FRACBITS;
-		ss->ceilingheight = SHORT(ms->ceilingheight)<<FRACBITS;
+		ss->floorheight = LSBF_SHORT(ms->floorheight)<<FRACBITS;
+		ss->ceilingheight = LSBF_SHORT(ms->ceilingheight)<<FRACBITS;
 
 		ss->floorpic = P_AddLevelFlat(ms->floorpic, levelflats);
 		ss->ceilingpic = P_AddLevelFlat(ms->ceilingpic, levelflats);
 
-		ss->lightlevel = SHORT(ms->lightlevel);
-		ss->special = SHORT(ms->special);
-		Tag_FSet(&ss->tags, SHORT(ms->tag));
+		ss->lightlevel = LSBF_SHORT(ms->lightlevel);
+		ss->special = LSBF_SHORT(ms->special);
+		Tag_FSet(&ss->tags, LSBF_SHORT(ms->tag));
 
 		ss->floor_xoffs = ss->floor_yoffs = 0;
 		ss->ceiling_xoffs = ss->ceiling_yoffs = 0;
@@ -1023,7 +1040,7 @@ static void P_InitializeLinedef(line_t *ld)
 {
 	vertex_t *v1 = ld->v1;
 	vertex_t *v2 = ld->v2;
-	UINT8 j;
+	uint8_t j;
 
 	ld->dx = v2->x - v1->x;
 	ld->dy = v2->y - v1->y;
@@ -1058,7 +1075,7 @@ static void P_InitializeLinedef(line_t *ld)
 	// cph 2006/09/30 - fix sidedef errors right away.
 	// cph 2002/07/20 - these errors are fatal if not fixed, so apply them
 	for (j = 0; j < 2; j++)
-		if (ld->sidenum[j] != NO_INDEX && ld->sidenum[j] >= (UINT16)numsides)
+		if (ld->sidenum[j] != NO_INDEX && ld->sidenum[j] >= (uint16_t)numsides)
 		{
 			ld->sidenum[j] = NO_INDEX;
 			CONS_Debug(DBG_SETUP, "P_InitializeLinedef: Linedef %s has out-of-range sidedef number\n", sizeu1((size_t)(ld - lines)));
@@ -1091,7 +1108,7 @@ static void P_InitializeLinedef(line_t *ld)
 	}
 }
 
-static void P_SetLinedefV1(size_t i, UINT16 vertex_num)
+static void P_SetLinedefV1(size_t i, uint16_t vertex_num)
 {
 	if (vertex_num >= numvertexes)
 	{
@@ -1101,7 +1118,7 @@ static void P_SetLinedefV1(size_t i, UINT16 vertex_num)
 	lines[i].v1 = &vertexes[vertex_num];
 }
 
-static void P_SetLinedefV2(size_t i, UINT16 vertex_num)
+static void P_SetLinedefV2(size_t i, uint16_t vertex_num)
 {
 	if (vertex_num >= numvertexes)
 	{
@@ -1111,7 +1128,7 @@ static void P_SetLinedefV2(size_t i, UINT16 vertex_num)
 	lines[i].v2 = &vertexes[vertex_num];
 }
 
-static void P_LoadLinedefs(UINT8 *data)
+static void P_LoadLinedefs(uint8_t *data)
 {
 	maplinedef_t *mld = (maplinedef_t *)data;
 	line_t *ld = lines;
@@ -1119,25 +1136,25 @@ static void P_LoadLinedefs(UINT8 *data)
 
 	for (i = 0; i < numlines; i++, mld++, ld++)
 	{
-		ld->flags = (UINT32)(SHORT(mld->flags));
-		ld->special = SHORT(mld->special);
-		Tag_FSet(&ld->tags, SHORT(mld->tag));
+		ld->flags = (uint32_t)(LSBF_SHORT(mld->flags));
+		ld->special = LSBF_SHORT(mld->special);
+		Tag_FSet(&ld->tags, LSBF_SHORT(mld->tag));
 		memset(ld->args, 0, NUM_SCRIPT_ARGS*sizeof(*ld->args));
 		memset(ld->stringargs, 0x00, NUM_SCRIPT_STRINGARGS*sizeof(*ld->stringargs));
 		ld->alpha = FRACUNIT;
 		ld->executordelay = 0;
 		ld->activation = 0;
-		P_SetLinedefV1(i, SHORT(mld->v1));
-		P_SetLinedefV2(i, SHORT(mld->v2));
+		P_SetLinedefV1(i, LSBF_SHORT(mld->v1));
+		P_SetLinedefV2(i, LSBF_SHORT(mld->v2));
 
-		ld->sidenum[0] = SHORT(mld->sidenum[0]);
-		ld->sidenum[1] = SHORT(mld->sidenum[1]);
+		ld->sidenum[0] = LSBF_SHORT(mld->sidenum[0]);
+		ld->sidenum[1] = LSBF_SHORT(mld->sidenum[1]);
 
 		P_InitializeLinedef(ld);
 	}
 }
 
-static void P_SetSidedefSector(size_t i, UINT16 sector_num)
+static void P_SetSidedefSector(size_t i, uint16_t sector_num)
 {
 	// cph 2006/09/30 - catch out-of-range sector numbers; use sector 0 instead
 	if (sector_num >= numsectors)
@@ -1161,14 +1178,14 @@ static void P_InitializeSidedef(side_t *sd)
 	sd->colormap_data = NULL;
 }
 
-static void P_WriteConstant(INT32 constant, char **target, const char *desc, UINT32 id)
+static void P_WriteConstant(int32_t constant, char **target, const char *desc, uint32_t id)
 {
 	char buffer[12];
 	size_t len;
 	(void)desc;
 	(void)id;
 
-	sprintf(buffer, "%d", constant);
+	snprintf(buffer, sizeof(buffer), "%d", constant);
 	len = strlen(buffer) + 1;
 	*target = Z_Malloc(len, PU_LEVEL, NULL);
 	memcpy(*target, buffer, len);
@@ -1184,12 +1201,12 @@ static void P_WriteDuplicateText(const char *text, char **target)
 	memcpy(*target, text, len);
 }
 
-static void P_WriteSkincolor(INT32 constant, char **target)
+static void P_WriteSkincolor(int32_t constant, char **target)
 {
 	const char *color_name;
 
 	if (constant <= SKINCOLOR_NONE
-	|| constant >= (INT32)numskincolors)
+	|| constant >= (int32_t)numskincolors)
 		return;
 
 	color_name = DEH_SkincolorName(constant);
@@ -1201,10 +1218,10 @@ static void P_WriteSkincolor(INT32 constant, char **target)
 }
 
 
-static void P_WriteSfx(INT32 constant, char **target)
+static void P_WriteSfx(int32_t constant, char **target)
 {
 	if (constant <= sfx_None
-	|| constant >= (INT32)sfxfree)
+	|| constant >= (int32_t)sfxfree)
 		return;
 
 	P_WriteDuplicateText(
@@ -1213,7 +1230,7 @@ static void P_WriteSfx(INT32 constant, char **target)
 	);
 }
 
-static void P_LoadSidedefs(UINT8 *data)
+static void P_LoadSidedefs(uint8_t *data)
 {
 	mapsidedef_t *msd = (mapsidedef_t*)data;
 	side_t *sd = sides;
@@ -1221,8 +1238,8 @@ static void P_LoadSidedefs(UINT8 *data)
 
 	for (i = 0; i < numsides; i++, sd++, msd++)
 	{
-		INT16 textureoffset = SHORT(msd->textureoffset);
-		boolean isfrontside;
+		int16_t textureoffset = LSBF_SHORT(msd->textureoffset);
+		dboolean isfrontside;
 
 		P_InitializeSidedef(sd);
 
@@ -1232,20 +1249,20 @@ static void P_LoadSidedefs(UINT8 *data)
 		if (((sd->line->flags & (ML_TWOSIDED|ML_WRAPMIDTEX)) == (ML_TWOSIDED|ML_WRAPMIDTEX))
 			&& !(sd->special >= 300 && sd->special < 500)) // exempt linedef exec specials
 		{
-			sd->repeatcnt = (INT16)(((UINT16)textureoffset) >> 12);
-			sd->textureoffset = (((UINT16)textureoffset) & 2047) << FRACBITS;
+			sd->repeatcnt = (int16_t)(((uint16_t)textureoffset) >> 12);
+			sd->textureoffset = (((uint16_t)textureoffset) & 2047) << FRACBITS;
 		}
 		else
 		{
 			sd->repeatcnt = 0;
 			sd->textureoffset = textureoffset << FRACBITS;
 		}
-		sd->rowoffset = SHORT(msd->rowoffset)<<FRACBITS;
+		sd->rowoffset = LSBF_SHORT(msd->rowoffset)<<FRACBITS;
 
 		sd->offsetx_top = sd->offsetx_mid = sd->offsetx_bot = 0;
 		sd->offsety_top = sd->offsety_mid = sd->offsety_bot = 0;
 
-		P_SetSidedefSector(i, SHORT(msd->sector));
+		P_SetSidedefSector(i, LSBF_SHORT(msd->sector));
 
 		// Special info stored in texture fields!
 		switch (sd->special)
@@ -1335,7 +1352,6 @@ static void P_LoadSidedefs(UINT8 *data)
 			case 434: // Custom Power
 			case 442: // Calls P_SetMobjState on mobjs of a given type in the tagged sectors
 			case 443: // Calls a named Lua function
-			case 459: // Control text prompt (named tag)
 			case 461: // Spawns an object on the map based on texture offsets
 			case 463: // Colorizes an object
 			case 475: // ACS_Execute
@@ -1395,7 +1411,7 @@ static void P_LoadSidedefs(UINT8 *data)
 	}
 }
 
-static void P_LoadThings(UINT8 *data)
+static void P_LoadThings(uint8_t *data)
 {
 	mapthing_t *mt;
 	size_t i;
@@ -1408,7 +1424,7 @@ static void P_LoadThings(UINT8 *data)
 		mt->angle = READINT16(data);
 		mt->type = READUINT16(data);
 		mt->options = READUINT16(data);
-		mt->extrainfo = (UINT8)(mt->type >> 12);
+		mt->extrainfo = (uint8_t)(mt->type >> 12);
 		mt->tid = 0;
 		mt->scale = FRACUNIT;
 		mt->spritexscale = mt->spriteyscale = FRACUNIT;
@@ -1434,7 +1450,7 @@ static void P_LoadThings(UINT8 *data)
 // Stores positions for relevant map data spread through a TEXTMAP.
 typedef struct textmap_block_s
 {
-	UINT32 *pos;
+	uint32_t *pos;
 	size_t capacity;
 } textmap_block_t;
 
@@ -1469,12 +1485,12 @@ static void TextmapStorePos(textmap_block_t *blocks, size_t *count)
 }
 
 // Determine total amount of map data in TEXTMAP.
-static boolean TextmapCount(size_t size, boolean patch)
+static dboolean TextmapCount(size_t size, dboolean patch)
 {
 	TracyCZone(__zone, true);
 
 	const char *tkn = M_TokenizerRead(0);
-	UINT8 brackets = 0;
+	uint8_t brackets = 0;
 
 	// check namespace for patches
 	if (patch)
@@ -1530,7 +1546,7 @@ static boolean TextmapCount(size_t size, boolean patch)
 		}
 
 		tkn = M_TokenizerRead(0);
-		boolean foundhash = false;
+		dboolean foundhash = false;
 		const char *hashstr = tkn;
 		char *end;
 
@@ -1538,7 +1554,7 @@ static boolean TextmapCount(size_t size, boolean patch)
 		// e.g. "abc123|def456|ghi789"
 		do
 		{
-			UINT64 hash = strtoull(hashstr, &end, 16);
+			uint64_t hash = strtoull(hashstr, &end, 16);
 			if (hash == maphash)
 				foundhash = true;
 			if (end == hashstr || (*end && *end != '|'))
@@ -1575,7 +1591,7 @@ static boolean TextmapCount(size_t size, boolean patch)
 		// e.g. 300|2001|2004
 		do
 		{
-			UINT16 types = strtoull(typestr, &end, 10);
+			uint16_t types = strtoull(typestr, &end, 10);
 
 			if (types)
 			{
@@ -1655,10 +1671,10 @@ static void ParseUserProperty(mapUserProperties_t *user, const char *param, cons
 {
 	if (fastncmp(param, "user_", 5) && strlen(param) > 5)
 	{
-		const boolean valIsString = M_TokenizerJustReadString();
+		const dboolean valIsString = M_TokenizerJustReadString();
 		const char *key = param + 5;
 		const size_t valLen = strlen(val);
-		UINT8 numberType = PROP_NUM_TYPE_INT;
+		uint8_t numberType = PROP_NUM_TYPE_INT;
 		size_t i = 0;
 
 		if (valIsString == true)
@@ -1686,7 +1702,7 @@ static void ParseUserProperty(mapUserProperties_t *user, const char *param, cons
 			case PROP_NUM_TYPE_INT:
 			{
 				// Value is an integer.
-				INT32 vInt = atol(val);
+				int32_t vInt = atol(val);
 				K_UserPropertyPush(user, key, USER_PROP_INT, &vInt);
 				break;
 			}
@@ -1703,10 +1719,10 @@ static void ParseUserProperty(mapUserProperties_t *user, const char *param, cons
 				// Value is some other kind of type.
 				// Currently we just support bool.
 
-				boolean vBool = fastcmp("true", val);
+				dboolean vBool = fastcmp("true", val);
 				if (vBool == true || fastcmp("false", val))
 				{
-					// Value is a boolean.
+					// Value is a dboolean.
 					K_UserPropertyPush(user, key, USER_PROP_BOOL, &vBool);
 				}
 				else
@@ -1720,7 +1736,7 @@ static void ParseUserProperty(mapUserProperties_t *user, const char *param, cons
 	}
 }
 
-static void ParseTextmapVertexParameter(UINT32 i, const char *param, const char *val)
+static void ParseTextmapVertexParameter(uint32_t i, const char *param, const char *val)
 {
 	if (fastcmp(param, "x"))
 		vertexes[i].x = FLOAT_TO_FIXED(atof(val));
@@ -1739,14 +1755,14 @@ static void ParseTextmapVertexParameter(UINT32 i, const char *param, const char 
 }
 
 typedef struct textmap_colormap_s {
-	boolean used;
-	INT32 lightcolor;
-	UINT8 lightalpha;
-	INT32 fadecolor;
-	UINT8 fadealpha;
-	UINT8 fadestart;
-	UINT8 fadeend;
-	UINT8 flags;
+	dboolean used;
+	int32_t lightcolor;
+	uint8_t lightalpha;
+	int32_t fadecolor;
+	uint8_t fadealpha;
+	uint8_t fadestart;
+	uint8_t fadeend;
+	uint8_t flags;
 } textmap_colormap_t;
 
 textmap_colormap_t textmap_colormap = { false, 0, 25, 0, 25, 0, 31, 0 };
@@ -1760,14 +1776,14 @@ typedef enum
 } planedef_t;
 
 typedef struct textmap_plane_s {
-    UINT8 defined;
+    uint8_t defined;
     fixed_t a, b, c, d;
 } textmap_plane_t;
 
 textmap_plane_t textmap_planefloor = {0, 0, 0, 0, 0};
 textmap_plane_t textmap_planeceiling = {0, 0, 0, 0, 0};
 
-static void ParseTextmapSectorParameter(UINT32 i, const char *param, const char *val)
+static void ParseTextmapSectorParameter(uint32_t i, const char *param, const char *val)
 {
 	if (fastcmp(param, "heightfloor"))
 		sectors[i].floorheight = atol(val) << FRACBITS;
@@ -1959,6 +1975,10 @@ static void ParseTextmapSectorParameter(UINT32 i, const char *param, const char 
 		sectors[i].specialflags |= SSF_NOPHYSICSFLOOR;
 	else if (fastcmp(param, "nophysics_ceiling") && fastcmp("true", val))
 		sectors[i].specialflags |= SSF_NOPHYSICSCEILING;
+	else if (fastcmp(param, "noramp_floor") && fastcmp("true", val))
+		sectors[i].specialflags |= SSF_NORAMPFLOOR;
+	else if (fastcmp(param, "noramp_ceiling") && fastcmp("true", val))
+		sectors[i].specialflags |= SSF_NORAMPCEILING;
 	else if (fastcmp(param, "gravityoverride") && fastcmp("true", val))
 		sectors[i].specialflags |= SSF_GRAVITYOVERRIDE;
 	else if (fastcmp(param, "walltransfer") && fastcmp("true", val))
@@ -2044,7 +2064,7 @@ static void ParseTextmapSectorParameter(UINT32 i, const char *param, const char 
 		ParseUserProperty(&sectors[i].user, param, val);
 }
 
-static void ParseTextmapSidedefParameter(UINT32 i, const char *param, const char *val)
+static void ParseTextmapSidedefParameter(uint32_t i, const char *param, const char *val)
 {
 	if (fastcmp(param, "offsetx"))
 		sides[i].textureoffset = atol(val)<<FRACBITS;
@@ -2076,7 +2096,7 @@ static void ParseTextmapSidedefParameter(UINT32 i, const char *param, const char
 		ParseUserProperty(&sides[i].user, param, val);
 }
 
-static void ParseTextmapLinedefParameter(UINT32 i, const char *param, const char *val)
+static void ParseTextmapLinedefParameter(uint32_t i, const char *param, const char *val)
 {
 	if (fastcmp(param, "id"))
 		Tag_FSet(&lines[i].tags, atol(val));
@@ -2193,7 +2213,7 @@ static void ParseTextmapLinedefParameter(UINT32 i, const char *param, const char
 		ParseUserProperty(&lines[i].user, param, val);
 }
 
-static void ParseTextmapThingParameter(UINT32 i, const char *param, const char *val)
+static void ParseTextmapThingParameter(uint32_t i, const char *param, const char *val)
 {
 	if (fastcmp(param, "id"))
 		mapthings[i].tid = atol(val);
@@ -2310,7 +2330,7 @@ static void ParseTextmapThingParameter(UINT32 i, const char *param, const char *
   * \param Structure number (mapthings, sectors, ...).
   * \param Parser function pointer.
   */
-static void TextmapParse(UINT32 dataPos, size_t num, void (*parser)(UINT32, const char *, const char *))
+static void TextmapParse(uint32_t dataPos, size_t num, void (*parser)(uint32_t, const char *, const char *))
 {
 	const char *param, *val;
 
@@ -2380,19 +2400,19 @@ static void TextmapUnfixFlatOffsets(sector_t *sec)
 	}
 }
 
-static INT32 P_ColorToRGBA(INT32 color, UINT8 alpha)
+static int32_t P_ColorToRGBA(int32_t color, uint8_t alpha)
 {
-	UINT8 r = (color >> 16) & 0xFF;
-	UINT8 g = (color >> 8) & 0xFF;
-	UINT8 b = color & 0xFF;
+	uint8_t r = (color >> 16) & 0xFF;
+	uint8_t g = (color >> 8) & 0xFF;
+	uint8_t b = color & 0xFF;
 	return R_PutRgbaRGBA(r, g, b, alpha);
 }
 
-static INT32 P_RGBAToColor(INT32 rgba)
+static int32_t P_RGBAToColor(int32_t rgba)
 {
-	UINT8 r = R_GetRgbaR(rgba);
-	UINT8 g = R_GetRgbaG(rgba);
-	UINT8 b = R_GetRgbaB(rgba);
+	uint8_t r = R_GetRgbaR(rgba);
+	uint8_t g = R_GetRgbaG(rgba);
+	uint8_t b = R_GetRgbaB(rgba);
 	return (r << 16) | (g << 8) | b;
 }
 
@@ -2426,7 +2446,7 @@ typedef struct
 	mapthing_t *angleanchor;
 } sectorspecialthings_t;
 
-static boolean P_CanWriteTextmap(void)
+static dboolean P_CanWriteTextmap(void)
 {
 	return roundqueue.writetextmap == true && roundqueue.size > 0;
 }
@@ -2523,7 +2543,7 @@ static void P_WriteTextmap(void)
 	side_t *wsides;
 	mtag_t freetag;
 	sectorspecialthings_t *specialthings;
-	boolean *wusedvertexes;
+	dboolean *wusedvertexes;
 
 	f = P_OpenTextmap("w", "Couldn't save map file");
 	if (!f)
@@ -2537,7 +2557,7 @@ static void P_WriteTextmap(void)
 	wlines = Z_Calloc(numlines * sizeof(*lines), PU_LEVEL, NULL);
 	wsides = Z_Calloc(numsides * sizeof(*sides), PU_LEVEL, NULL);
 	specialthings = Z_Calloc(numsectors * sizeof(*sectors), PU_LEVEL, NULL);
-	wusedvertexes = Z_Calloc(num_orig_vertexes * sizeof(boolean), PU_LEVEL, NULL);
+	wusedvertexes = Z_Calloc(num_orig_vertexes * sizeof(dboolean), PU_LEVEL, NULL);
 
 	memcpy(wmapthings, mapthings, nummapthings * sizeof(*mapthings));
 	memcpy(wvertexes, vertexes, num_orig_vertexes * sizeof(*vertexes));
@@ -2614,7 +2634,7 @@ static void P_WriteTextmap(void)
 		for (i = 0; i < nummapthings; i++)
 		{
 			subsector_t *ss;
-			INT32 s;
+			int32_t s;
 
 			if (wmapthings[i].type != 751 && wmapthings[i].type != 752 && wmapthings[i].type != 758)
 				continue;
@@ -2647,7 +2667,7 @@ static void P_WriteTextmap(void)
 
 		for (i = 0; i < numlines; i++)
 		{
-			INT32 s;
+			int32_t s;
 
 			switch (wlines[i].special)
 			{
@@ -3105,10 +3125,10 @@ static void P_WriteTextmap(void)
 			fprintf(f, "rotationceiling = %f;\n", FIXED_TO_FLOAT(AngleFixed(wsectors[i].ceilingpic_angle)));
         if (wsectors[i].extra_colormap)
 		{
-			INT32 lightcolor = P_RGBAToColor(wsectors[i].extra_colormap->rgba);
-			UINT8 lightalpha = R_GetRgbaA(wsectors[i].extra_colormap->rgba);
-			INT32 fadecolor = P_RGBAToColor(wsectors[i].extra_colormap->fadergba);
-			UINT8 fadealpha = R_GetRgbaA(wsectors[i].extra_colormap->fadergba);
+			int32_t lightcolor = P_RGBAToColor(wsectors[i].extra_colormap->rgba);
+			uint8_t lightalpha = R_GetRgbaA(wsectors[i].extra_colormap->rgba);
+			int32_t fadecolor = P_RGBAToColor(wsectors[i].extra_colormap->fadergba);
+			uint8_t fadealpha = R_GetRgbaA(wsectors[i].extra_colormap->fadergba);
 
 			if (lightcolor != 0)
 				fprintf(f, "lightcolor = %d;\n", lightcolor);
@@ -3195,6 +3215,10 @@ static void P_WriteTextmap(void)
 			fprintf(f, "nophysics_floor = true;\n");
 		if (wsectors[i].specialflags & SSF_NOPHYSICSCEILING)
 			fprintf(f, "nophysics_ceiling = true;\n");
+		if (wsectors[i].specialflags & SSF_NORAMPFLOOR)
+			fprintf(f, "noramp_floor = true;\n");
+		if (wsectors[i].specialflags & SSF_NORAMPCEILING)
+			fprintf(f, "noramp_ceiling = true;\n");
 		if (wsectors[i].specialflags & SSF_GRAVITYOVERRIDE)
 			fprintf(f, "gravityoverride = true;\n");
 		if (wsectors[i].specialflags & SSF_WALLTRANSFER)
@@ -3373,11 +3397,11 @@ static void P_WriteTextmapWaypoints(void)
 
 /** Loads the textmap data, after obtaining the elements count and allocating their respective space.
   */
-static void P_LoadTextmap(boolean patch)
+static void P_LoadTextmap(dboolean patch)
 {
 	TracyCZone(__zone, true);
 
-	UINT32 i;
+	uint32_t i;
 
 	vertex_t   *vt;
 	sector_t   *sc;
@@ -3477,8 +3501,8 @@ static void P_LoadTextmap(boolean patch)
 		{
 			textmap_colormap.flags |= CMF_NEWFADE; // TODO: an actual option?
 			// Convert alpha values from old 0-25 (A-Z) range to 0-255 range
-			INT32 rgba = P_ColorToRGBA(textmap_colormap.lightcolor, textmap_colormap.lightalpha);
-			INT32 fadergba = P_ColorToRGBA(textmap_colormap.fadecolor, textmap_colormap.fadealpha);
+			int32_t rgba = P_ColorToRGBA(textmap_colormap.lightcolor, textmap_colormap.lightalpha);
+			int32_t fadergba = P_ColorToRGBA(textmap_colormap.fadecolor, textmap_colormap.fadealpha);
 			sc->extra_colormap = sc->spawn_extra_colormap = R_CreateColormap(rgba, fadergba, textmap_colormap.fadestart, textmap_colormap.fadeend, textmap_colormap.flags);
 		}
 
@@ -3489,6 +3513,9 @@ static void P_LoadTextmap(boolean patch)
 			if (sc->specialflags & SSF_NOPHYSICSFLOOR)
 				sc->f_slope->flags |= SL_NOPHYSICS;
 
+			if (sc->specialflags & SSF_NORAMPFLOOR)
+				sc->f_slope->flags |= SL_NORAMP;
+
         }
 
 		if (textmap_planeceiling.defined == (PD_A|PD_B|PD_C|PD_D))
@@ -3497,6 +3524,9 @@ static void P_LoadTextmap(boolean patch)
 			sc->hasslope = true;
 			if (sc->specialflags & SSF_NOPHYSICSCEILING)
 				sc->c_slope->flags |= SL_NOPHYSICS;
+
+			if (sc->specialflags & SSF_NORAMPCEILING)
+				sc->c_slope->flags |= SL_NORAMP;
 
         }
 
@@ -3603,17 +3633,17 @@ P_MirrorTextureOffset
 	return source_width - actual_width - offset;
 }
 
-static boolean P_CheckLineSideTripWire(line_t *ld, int p)
+static dboolean P_CheckLineSideTripWire(line_t *ld, int p)
 {
-	INT32 n;
+	int32_t n;
 
 	side_t *sda;
 	side_t *sdb;
 
 	terrain_t *terrain;
 
-	boolean tripwire;
-	boolean terraintripwire;
+	dboolean tripwire;
+	dboolean terraintripwire;
 
 	n = ld->sidenum[p];
 
@@ -3655,7 +3685,7 @@ static void P_ProcessLinedefsAfterSidedefs(void)
 {
 	size_t i = numlines;
 	register line_t *ld = lines;
-	const boolean subtractTripwire = ((mapheaderinfo[gamemap - 1]->levelflags & LF_SUBTRACTNUM) == LF_SUBTRACTNUM);
+	const dboolean subtractTripwire = ((mapheaderinfo[gamemap - 1]->levelflags & LF_SUBTRACTNUM) == LF_SUBTRACTNUM);
 
 	for (; i--; ld++)
 	{
@@ -3705,8 +3735,8 @@ static void P_ProcessLinedefsAfterSidedefs(void)
 			if (ld->flags & ML_DONTPEGBOTTOM) // alternate alpha (by texture offsets)
 			{
 				extracolormap_t *exc = R_CopyColormap(sides[ld->sidenum[0]].colormap_data, false);
-				INT16 alpha = max(min(sides[ld->sidenum[0]].textureoffset >> FRACBITS, 25), -25);
-				INT16 fadealpha = max(min(sides[ld->sidenum[0]].rowoffset >> FRACBITS, 25), -25);
+				int16_t alpha = max(min(sides[ld->sidenum[0]].textureoffset >> FRACBITS, 25), -25);
+				int16_t fadealpha = max(min(sides[ld->sidenum[0]].rowoffset >> FRACBITS, 25), -25);
 
 				// If alpha is negative, set "subtract alpha" flag and store absolute value
 				if (alpha < 0)
@@ -3737,7 +3767,7 @@ static void P_ProcessLinedefsAfterSidedefs(void)
 	}
 }
 
-static boolean P_LoadMapData(const virtres_t *virt)
+static dboolean P_LoadMapData(const virtres_t *virt)
 {
 	TracyCZone(__zone, true);
 
@@ -3779,7 +3809,7 @@ static boolean P_LoadMapData(const virtres_t *virt)
 		numsectors   = virtsectors->size  / sizeof (mapsector_t);
 		numsides     = virtsidedefs->size / sizeof (mapsidedef_t);
 		numlines     = virtlinedefs->size / sizeof (maplinedef_t);
-		nummapthings = virtthings->size   / (5 * sizeof (INT16));
+		nummapthings = virtthings->size   / (5 * sizeof (int16_t));
 	}
 
 	if (numvertexes <= 0)
@@ -3831,7 +3861,7 @@ static boolean P_LoadMapData(const virtres_t *virt)
 	return true;
 }
 
-static boolean P_LoadMapPatchData(const char *patchdata, size_t patchlen)
+static dboolean P_LoadMapPatchData(const char *patchdata, size_t patchlen)
 {
 	TracyCZone(__zone, true);
 
@@ -3871,7 +3901,7 @@ static void P_InitializeSubsector(subsector_t *ss)
 	ss->validcount = 0;
 }
 
-static inline void P_LoadSubsectors(UINT8 *data)
+static inline void P_LoadSubsectors(uint8_t *data)
 {
 	mapsubsector_t *ms = (mapsubsector_t*)data;
 	subsector_t *ss = subsectors;
@@ -3879,30 +3909,30 @@ static inline void P_LoadSubsectors(UINT8 *data)
 
 	for (i = 0; i < numsubsectors; i++, ss++, ms++)
 	{
-		ss->numlines = SHORT(ms->numsegs);
-		ss->firstline = (UINT16)SHORT(ms->firstseg);
+		ss->numlines = LSBF_SHORT(ms->numsegs);
+		ss->firstline = (uint16_t)LSBF_SHORT(ms->firstseg);
 		P_InitializeSubsector(ss);
 	}
 }
 
-static void P_LoadNodes(UINT8 *data)
+static void P_LoadNodes(uint8_t *data)
 {
-	UINT8 j, k;
+	uint8_t j, k;
 	mapnode_t *mn = (mapnode_t*)data;
 	node_t *no = nodes;
 	size_t i;
 
 	for (i = 0; i < numnodes; i++, no++, mn++)
 	{
-		no->x = SHORT(mn->x)<<FRACBITS;
-		no->y = SHORT(mn->y)<<FRACBITS;
-		no->dx = SHORT(mn->dx)<<FRACBITS;
-		no->dy = SHORT(mn->dy)<<FRACBITS;
+		no->x = LSBF_SHORT(mn->x)<<FRACBITS;
+		no->y = LSBF_SHORT(mn->y)<<FRACBITS;
+		no->dx = LSBF_SHORT(mn->dx)<<FRACBITS;
+		no->dy = LSBF_SHORT(mn->dy)<<FRACBITS;
 		for (j = 0; j < 2; j++)
 		{
-			no->children[j] = SHORT(mn->children[j]);
+			no->children[j] = LSBF_SHORT(mn->children[j]);
 			for (k = 0; k < 4; k++)
-				no->bbox[j][k] = SHORT(mn->bbox[j][k])<<FRACBITS;
+				no->bbox[j][k] = LSBF_SHORT(mn->bbox[j][k])<<FRACBITS;
 		}
 	}
 }
@@ -3914,8 +3944,8 @@ static void P_LoadNodes(UINT8 *data)
   */
 static fixed_t P_SegLength(seg_t *seg)
 {
-	INT64 dx = (seg->v2->x - seg->v1->x)>>1;
-	INT64 dy = (seg->v2->y - seg->v1->y)>>1;
+	int64_t dx = (seg->v2->x - seg->v1->x)>>1;
+	int64_t dy = (seg->v2->y - seg->v1->y)>>1;
 	return FixedHypot(dx, dy)<<1;
 }
 
@@ -3944,7 +3974,7 @@ static inline float P_SegLengthFloat(seg_t *seg)
   */
 void P_UpdateSegLightOffset(seg_t *li)
 {
-	const UINT8 contrast = maplighting.contrast;
+	const uint8_t contrast = maplighting.contrast;
 	const fixed_t contrastFixed = ((fixed_t)contrast) * FRACUNIT;
 	fixed_t light = FRACUNIT;
 	fixed_t extralight = 0;
@@ -3954,7 +3984,7 @@ void P_UpdateSegLightOffset(seg_t *li)
 		angle_t liAngle = R_PointToAngle2(0, 0, (li->v1->x - li->v2->x), (li->v1->y - li->v2->y)) - ANGLE_90;
 
 		light = FixedMul(FINECOSINE(liAngle >> ANGLETOFINESHIFT), FINECOSINE(maplighting.angle >> ANGLETOFINESHIFT))
-			+ FixedMul(FINESINE(liAngle >> ANGLETOFINESHIFT), FINESINE(maplighting.angle >> ANGLETOFINESHIFT));
+				+ FixedMul(FINESINE(liAngle >> ANGLETOFINESHIFT), FINESINE(maplighting.angle >> ANGLETOFINESHIFT));
 		light = (light + FRACUNIT) / 2;
 	}
 	else
@@ -3964,14 +3994,14 @@ void P_UpdateSegLightOffset(seg_t *li)
 
 	extralight = -contrastFixed + FixedMul(light, contrastFixed * 2);
 
-	// Between -2 and 2 for software, -16 and 16 for hardware
+	// Between -1 and 1 for software, -8 and 8 for hardware
 	li->lightOffset = FixedFloor((extralight / 8) + (FRACUNIT / 2)) / FRACUNIT;
 #ifdef HWRENDER
 	li->hwLightOffset = FixedFloor(extralight + (FRACUNIT / 2)) / FRACUNIT;
 #endif
 }
 
-boolean P_SectorUsesDirectionalLighting(const sector_t *sector)
+dboolean P_SectorUsesDirectionalLighting(const sector_t *sector)
 {
 	if (sector != NULL)
 	{
@@ -3999,7 +4029,7 @@ boolean P_SectorUsesDirectionalLighting(const sector_t *sector)
 	return false;
 }
 
-boolean P_ApplyLightOffset(UINT8 baselightnum, const sector_t *sector)
+dboolean P_ApplyLightOffset(uint8_t baselightnum, const sector_t *sector)
 {
 	mapheader_lighting_t *lighting = &mapheaderinfo[gamemap-1]->lighting;
 
@@ -4021,7 +4051,7 @@ boolean P_ApplyLightOffset(UINT8 baselightnum, const sector_t *sector)
 	return (baselightnum < LIGHTLEVELS-1 && baselightnum > 0);
 }
 
-boolean P_ApplyLightOffsetFine(UINT8 baselightlevel, const sector_t *sector)
+dboolean P_ApplyLightOffsetFine(uint8_t baselightlevel, const sector_t *sector)
 {
 	mapheader_lighting_t *lighting = &mapheaderinfo[gamemap-1]->lighting;
 
@@ -4031,7 +4061,7 @@ boolean P_ApplyLightOffsetFine(UINT8 baselightlevel, const sector_t *sector)
 	}
 
 	if (lighting->use_custom_light == false)
-		return (baselightlevel < LIGHTLEVELS-1 && baselightlevel > 0);
+		return (baselightlevel < 255 && baselightlevel > 0);
 
 	if (!P_SectorUsesDirectionalLighting(sector))
 	{
@@ -4047,7 +4077,7 @@ static void P_InitializeSeg(seg_t *seg)
 {
 	if (seg->linedef)
 	{
-		UINT16 side = seg->linedef->sidenum[seg->side];
+		uint16_t side = seg->linedef->sidenum[seg->side];
 
 		if (side == NO_INDEX)
 			I_Error("P_InitializeSeg: Seg %s refers to side %d of linedef %s, which doesn't exist!\n", sizeu1((size_t)(seg - segs)), seg->side, sizeu1((size_t)(seg->linedef - lines)));
@@ -4060,9 +4090,6 @@ static void P_InitializeSeg(seg_t *seg)
 
 #ifdef HWRENDER
 	seg->pv1 = seg->pv2 = NULL;
-
-	//Hurdler: 04/12/2000: for now, only used in hardware mode
-	seg->lightmaps = NULL; // list of static lightmap for this seg
 #endif
 
 	seg->numlights = 0;
@@ -4073,7 +4100,7 @@ static void P_InitializeSeg(seg_t *seg)
 	P_UpdateSegLightOffset(seg);
 }
 
-static void P_LoadSegs(UINT8 *data)
+static void P_LoadSegs(uint8_t *data)
 {
 	mapseg_t *ms = (mapseg_t*)data;
 	seg_t *seg = segs;
@@ -4081,16 +4108,16 @@ static void P_LoadSegs(UINT8 *data)
 
 	for (i = 0; i < numsegs; i++, seg++, ms++)
 	{
-		seg->v1 = &vertexes[SHORT(ms->v1)];
-		seg->v2 = &vertexes[SHORT(ms->v2)];
+		seg->v1 = &vertexes[LSBF_SHORT(ms->v1)];
+		seg->v2 = &vertexes[LSBF_SHORT(ms->v2)];
 
-		seg->side = SHORT(ms->side);
+		seg->side = LSBF_SHORT(ms->side);
 
-		seg->offset = (SHORT(ms->offset)) << FRACBITS;
+		seg->offset = (LSBF_SHORT(ms->offset)) << FRACBITS;
 
-		seg->angle = (SHORT(ms->angle)) << FRACBITS;
+		seg->angle = (LSBF_SHORT(ms->angle)) << FRACBITS;
 
-		seg->linedef = &lines[SHORT(ms->linedef)];
+		seg->linedef = &lines[LSBF_SHORT(ms->linedef)];
 
 		seg->length = P_SegLength(seg);
 #ifdef HWRENDER
@@ -4117,9 +4144,9 @@ typedef enum {
 } nodetype_t;
 
 // Find out the BSP format.
-static nodetype_t P_GetNodetype(const virtres_t *virt, UINT8 **nodedata, char signature[4 + 1])
+static nodetype_t P_GetNodetype(const virtres_t *virt, uint8_t **nodedata, char signature[4 + 1])
 {
-	boolean supported[NUMNODETYPES] = {0};
+	dboolean supported[NUMNODETYPES] = {0};
 	nodetype_t nodetype = NT_UNSUPPORTED;
 
 	*nodedata = NULL;
@@ -4216,10 +4243,10 @@ static nodetype_t P_GetNodetype(const virtres_t *virt, UINT8 **nodedata, char si
 }
 
 // Extended node formats feature additional vertices; useful for OpenGL, but totally useless in gamelogic.
-static boolean P_LoadExtraVertices(UINT8 **data)
+static dboolean P_LoadExtraVertices(uint8_t **data)
 {
-	UINT32 origvrtx = READUINT32((*data));
-	UINT32 xtrvrtx = READUINT32((*data));
+	uint32_t origvrtx = READUINT32((*data));
+	uint32_t xtrvrtx = READUINT32((*data));
 	line_t* ld = lines;
 	vertex_t *oldpos = vertexes;
 	size_t i;
@@ -4253,7 +4280,7 @@ static boolean P_LoadExtraVertices(UINT8 **data)
 	return true;
 }
 
-static boolean P_LoadExtendedSubsectorsAndSegs(UINT8 **data, nodetype_t nodetype)
+static dboolean P_LoadExtendedSubsectorsAndSegs(uint8_t **data, nodetype_t nodetype)
 {
 	size_t i, k;
 	size_t m;
@@ -4282,7 +4309,7 @@ static boolean P_LoadExtendedSubsectorsAndSegs(UINT8 **data, nodetype_t nodetype
 		case NT_XGL3:
 			for (m = 0; m < (size_t)subsectors[i].numlines; m++, k++)
 			{
-				UINT32 vertexnum = READUINT32((*data));
+				uint32_t vertexnum = READUINT32((*data));
 				if (vertexnum >= numvertexes)
 					I_Error("P_LoadExtendedSubsectorsAndSegs: Seg %s in subsector %s has invalid vertex %d!\n", sizeu1(k), sizeu2(m), vertexnum);
 
@@ -4292,7 +4319,7 @@ static boolean P_LoadExtendedSubsectorsAndSegs(UINT8 **data, nodetype_t nodetype
 
 				if (nodetype != NT_XGLN)
 				{
-					UINT32 linenum = READUINT32((*data));
+					uint32_t linenum = READUINT32((*data));
 					if (linenum != 0xFFFFFFFF && linenum >= numlines)
 						I_Error("P_LoadExtendedSubsectorsAndSegs: Seg %s in subsector %s has invalid linedef %d!\n", sizeu1(k), sizeu2(i), linenum);
 					segs[k].glseg = linenum == 0xFFFFFFFF;
@@ -4300,7 +4327,7 @@ static boolean P_LoadExtendedSubsectorsAndSegs(UINT8 **data, nodetype_t nodetype
 				}
 				else
 				{
-					UINT16 linenum = READUINT16((*data));
+					uint16_t linenum = READUINT16((*data));
 					if (linenum != NO_INDEX && linenum >= numlines)
 						I_Error("P_LoadExtendedSubsectorsAndSegs: Seg %s in subsector %s has invalid linedef %d!\n", sizeu1(k), sizeu2(i), linenum);
 					segs[k].glseg = linenum == NO_INDEX;
@@ -4329,9 +4356,9 @@ static boolean P_LoadExtendedSubsectorsAndSegs(UINT8 **data, nodetype_t nodetype
 		case NT_XNOD:
 			for (m = 0; m < (size_t)subsectors[i].numlines; m++, k++)
 			{
-				UINT32 v1num = READUINT32((*data));
-				UINT32 v2num = READUINT32((*data));
-				UINT16 linenum = READUINT16((*data));
+				uint32_t v1num = READUINT32((*data));
+				uint32_t v2num = READUINT32((*data));
+				uint16_t linenum = READUINT16((*data));
 
 				if (v1num >= numvertexes)
 					I_Error("P_LoadExtendedSubsectorsAndSegs: Seg %s in subsector %s has invalid v1 %d!\n", sizeu1(k), sizeu2(m), v1num);
@@ -4374,17 +4401,17 @@ static boolean P_LoadExtendedSubsectorsAndSegs(UINT8 **data, nodetype_t nodetype
 }
 
 // Auxiliary function: Shrink node ID from 32-bit to 16-bit.
-static UINT16 ShrinkNodeID(UINT32 x) {
-	UINT16 mask = (x >> 16) & 0xC000;
-	UINT16 result = x;
+static uint16_t ShrinkNodeID(uint32_t x) {
+	uint16_t mask = (x >> 16) & 0xC000;
+	uint16_t result = x;
 	return result | mask;
 }
 
-static void P_LoadExtendedNodes(UINT8 **data, nodetype_t nodetype)
+static void P_LoadExtendedNodes(uint8_t **data, nodetype_t nodetype)
 {
 	node_t *mn;
 	size_t i, j, k;
-	boolean xgl3 = (nodetype == NT_XGL3);
+	dboolean xgl3 = (nodetype == NT_XGL3);
 
 	numnodes = READINT32((*data));
 	nodes = Z_Calloc(numnodes*sizeof(*nodes), PU_LEVEL, NULL);
@@ -4403,7 +4430,7 @@ static void P_LoadExtendedNodes(UINT8 **data, nodetype_t nodetype)
 				mn->bbox[j][k] = READINT16((*data)) << FRACBITS;
 
 		//Children
-		mn->children[0] = ShrinkNodeID(READUINT32((*data))); /// \todo Use UINT32 for node children in a future, instead?
+		mn->children[0] = ShrinkNodeID(READUINT32((*data))); /// \todo Use uint32_t for node children in a future, instead?
 		mn->children[1] = ShrinkNodeID(READUINT32((*data)));
 	}
 }
@@ -4411,7 +4438,7 @@ static void P_LoadExtendedNodes(UINT8 **data, nodetype_t nodetype)
 static void P_LoadMapBSP(const virtres_t *virt)
 {
 	char signature[4 + 1];
-	UINT8 *nodedata = NULL;
+	uint8_t *nodedata = NULL;
 	nodetype_t nodetype = P_GetNodetype(virt, &nodedata, signature);
 
 	switch (nodetype)
@@ -4469,11 +4496,11 @@ static void P_LoadMapBSP(const virtres_t *virt)
 //
 // haleyjd 03/04/10: do verification on validity of blockmap.
 //
-static boolean P_VerifyBlockMap(INT32 count)
+static dboolean P_VerifyBlockMap(int32_t count)
 {
 	// FIXME: should any of this shit be unsinged?
-	INT32 x, y;
-	INT32 *maxoffs = blockmaplump + count;
+	int32_t x, y;
+	int32_t *maxoffs = blockmaplump + count;
 
 	//skipblstart = true;
 
@@ -4481,9 +4508,9 @@ static boolean P_VerifyBlockMap(INT32 count)
 	{
 		for (x = 0; x < bmapwidth; x++)
 		{
-			INT32 offset;
-			INT32 *list, *tmplist;
-			INT32 *blockoffset;
+			int32_t offset;
+			int32_t *list, *tmplist;
+			int32_t *blockoffset;
 
 			offset = y * bmapwidth + x;
 			blockoffset = blockmaplump + offset + 4;
@@ -4526,7 +4553,7 @@ static boolean P_VerifyBlockMap(INT32 count)
 			// scan the list for out-of-range linedef indicies in list
 			for (tmplist = list; *tmplist != -1; tmplist++)
 			{
-				if (*tmplist < 0 || *tmplist >= (INT32)numlines)
+				if (*tmplist < 0 || *tmplist >= (int32_t)numlines)
 				{
 					CONS_Alert(CONS_ERROR, "P_VerifyBlockMap: index >= numlines\n");
 					return false;
@@ -4540,7 +4567,7 @@ static boolean P_VerifyBlockMap(INT32 count)
 
 // Split from P_LoadBlockMap for convenience
 // -- Monster Iestyn 08/01/18
-static void P_ReadBlockMapLump(INT16 *wadblockmaplump, size_t count)
+static void P_ReadBlockMapLump(int16_t *wadblockmaplump, size_t count)
 {
 	size_t i;
 	blockmaplump = Z_Calloc(sizeof (*blockmaplump) * count, PU_LEVEL, NULL);
@@ -4550,15 +4577,15 @@ static void P_ReadBlockMapLump(INT16 *wadblockmaplump, size_t count)
 	// them. This potentially doubles the size of blockmaps allowed,
 	// because Doom originally considered the offsets as always signed.
 
-	blockmaplump[0] = SHORT(wadblockmaplump[0]);
-	blockmaplump[1] = SHORT(wadblockmaplump[1]);
-	blockmaplump[2] = (INT32)(SHORT(wadblockmaplump[2])) & 0xffff;
-	blockmaplump[3] = (INT32)(SHORT(wadblockmaplump[3])) & 0xffff;
+	blockmaplump[0] = LSBF_SHORT(wadblockmaplump[0]);
+	blockmaplump[1] = LSBF_SHORT(wadblockmaplump[1]);
+	blockmaplump[2] = (int32_t)(LSBF_SHORT(wadblockmaplump[2])) & 0xffff;
+	blockmaplump[3] = (int32_t)(LSBF_SHORT(wadblockmaplump[3])) & 0xffff;
 
 	for (i = 4; i < count; i++)
 	{
-		INT16 t = SHORT(wadblockmaplump[i]);          // killough 3/1/98
-		blockmaplump[i] = t == -1 ? (INT32)-1 : (INT32) t & 0xffff;
+		int16_t t = LSBF_SHORT(wadblockmaplump[i]);          // killough 3/1/98
+		blockmaplump[i] = t == -1 ? (int32_t)-1 : (int32_t) t & 0xffff;
 	}
 }
 
@@ -4566,7 +4593,7 @@ static void P_ReadBlockMapLump(INT16 *wadblockmaplump, size_t count)
 // because making both the WAD and PK3 loading code use
 // the same functions is trickier than it looks for blockmap
 // -- Monster Iestyn 09/01/18
-static boolean P_LoadBlockMap(UINT8 *data, size_t count)
+static dboolean P_LoadBlockMap(uint8_t *data, size_t count)
 {
 	if (!count || count >= 0x20000)
 		return false;
@@ -4575,7 +4602,7 @@ static boolean P_LoadBlockMap(UINT8 *data, size_t count)
 
 	// no need to malloc anything, assume the data is uncompressed for now
 	count /= 2;
-	P_ReadBlockMapLump((INT16 *)data, count);
+	P_ReadBlockMapLump((int16_t *)data, count);
 
 	bmaporgx = blockmaplump[0]<<FRACBITS;
 	bmaporgy = blockmaplump[1]<<FRACBITS;
@@ -4611,7 +4638,7 @@ static boolean P_LoadBlockMap(UINT8 *data, size_t count)
 }
 #endif
 
-static boolean LineInBlock(fixed_t cx1, fixed_t cy1, fixed_t cx2, fixed_t cy2, fixed_t bx1, fixed_t by1)
+static dboolean LineInBlock(fixed_t cx1, fixed_t cy1, fixed_t cx2, fixed_t cy2, fixed_t bx1, fixed_t by1)
 {
 	fixed_t bbox[4];
 	line_t testline;
@@ -4717,22 +4744,22 @@ static void P_CreateBlockMap(void)
 	{
 		typedef struct
 		{
-			INT32 n, nalloc;
-			INT32 *list;
+			int32_t n, nalloc;
+			int32_t *list;
 		} bmap_t; // blocklist structure
 
 		size_t tot = bmapwidth * bmapheight; // size of blockmap
 		bmap_t *bmap = calloc(tot, sizeof (*bmap)); // array of blocklists
-		boolean straight;
+		dboolean straight;
 
 		if (bmap == NULL) I_Error("%s: Out of memory making blockmap", "P_CreateBlockMap");
 
 		for (i = 0; i < numlines; i++)
 		{
 			// starting coordinates
-			INT32 x = (lines[i].v1->x>>FRACBITS) - minx;
-			INT32 y = (lines[i].v1->y>>FRACBITS) - miny;
-			INT32 bxstart, bxend, bystart, byend, v2x, v2y, curblockx, curblocky;
+			int32_t x = (lines[i].v1->x>>FRACBITS) - minx;
+			int32_t y = (lines[i].v1->y>>FRACBITS) - miny;
+			int32_t bxstart, bxend, bystart, byend, v2x, v2y, curblockx, curblocky;
 
 			v2x = lines[i].v2->x>>FRACBITS;
 			v2y = lines[i].v2->y>>FRACBITS;
@@ -4749,14 +4776,14 @@ static void P_CreateBlockMap(void)
 
 			if (bxend < bxstart)
 			{
-				INT32 temp = bxstart;
+				int32_t temp = bxstart;
 				bxstart = bxend;
 				bxend = temp;
 			}
 
 			if (byend < bystart)
 			{
-				INT32 temp = bystart;
+				int32_t temp = bystart;
 				bystart = byend;
 				byend = temp;
 			}
@@ -4807,7 +4834,7 @@ static void P_CreateBlockMap(void)
 				}
 
 				// Add linedef to end of list
-				bmap[b].list[bmap[b].n++] = (INT32)i;
+				bmap[b].list[bmap[b].n++] = (int32_t)i;
 			}
 		}
 
@@ -4839,7 +4866,7 @@ static void P_CreateBlockMap(void)
 			for (i = 4; i < tot; i++, bp++)
 				if (bp->n) // Non-empty blocklist
 				{
-					blockmaplump[blockmaplump[i] = (INT32)(ndx++)] = 0; // Store index & header
+					blockmaplump[blockmaplump[i] = (int32_t)(ndx++)] = 0; // Store index & header
 					do
 						blockmaplump[ndx++] = bp->list[--bp->n]; // Copy linedef list
 					while (bp->n);
@@ -4847,7 +4874,7 @@ static void P_CreateBlockMap(void)
 					Z_Free(bp->list); // Free linedef list
 				}
 				else // Empty blocklist: point to reserved empty blocklist
-					blockmaplump[i] = (INT32)tot;
+					blockmaplump[i] = (int32_t)tot;
 
 			free(bmap); // Free uncompressed blockmap
 		}
@@ -4869,7 +4896,7 @@ static void P_CreateBlockMap(void)
 
 // PK3 version
 // -- Monster Iestyn 09/01/18
-static void P_LoadReject(UINT8 *data, size_t rejectsize)
+static void P_LoadReject(uint8_t *data, size_t rejectsize)
 {
 	const size_t neededsize = (numsectors * numsectors + 7) >> 3;
 
@@ -4945,7 +4972,7 @@ static void P_LinkMapData(void)
 		if (!seg->sidedef)
 			CorruptMapError(va("P_LinkMapData: seg->sidedef is NULL "
 				"(subsector %s, firstline is %d)", sizeu1(i), ss->firstline));
-		if (seg->sidedef - sides < 0 || seg->sidedef - sides > (UINT16)numsides)
+		if (seg->sidedef - sides < 0 || seg->sidedef - sides > (uint16_t)numsides)
 			CorruptMapError(va("P_LinkMapData: seg->sidedef refers to sidedef %s of %s "
 				"(subsector %s, firstline is %d)", sizeu1(sidei), sizeu2(numsides),
 				sizeu3(i), ss->firstline));
@@ -5021,15 +5048,15 @@ static void P_AddBinaryMapTagsFromLine(sector_t *sector, line_t *line)
 	Tag_Add(&sector->tags, Tag_FGet(&line->tags));
 	if (line->flags & ML_EFFECT6) {
 		if (sides[line->sidenum[0]].textureoffset)
-			Tag_Add(&sector->tags, (INT32)sides[line->sidenum[0]].textureoffset / FRACUNIT);
+			Tag_Add(&sector->tags, (int32_t)sides[line->sidenum[0]].textureoffset / FRACUNIT);
 		if (sides[line->sidenum[0]].rowoffset)
-			Tag_Add(&sector->tags, (INT32)sides[line->sidenum[0]].rowoffset / FRACUNIT);
+			Tag_Add(&sector->tags, (int32_t)sides[line->sidenum[0]].rowoffset / FRACUNIT);
 	}
 	if (line->flags & ML_TFERLINE) {
 		if (sides[line->sidenum[1]].textureoffset)
-			Tag_Add(&sector->tags, (INT32)sides[line->sidenum[1]].textureoffset / FRACUNIT);
+			Tag_Add(&sector->tags, (int32_t)sides[line->sidenum[1]].textureoffset / FRACUNIT);
 		if (sides[line->sidenum[1]].rowoffset)
-			Tag_Add(&sector->tags, (INT32)sides[line->sidenum[1]].rowoffset / FRACUNIT);
+			Tag_Add(&sector->tags, (int32_t)sides[line->sidenum[1]].rowoffset / FRACUNIT);
 	}
 }
 
@@ -5062,16 +5089,16 @@ static void P_AddBinaryMapTags(void)
 		target_tag = Tag_FGet(&lines[i].tags);
 		memset(offset_tags, 0, sizeof(mtag_t)*4);
 		if (lines[i].flags & ML_EFFECT6) {
-			offset_tags[0] = (INT32)sides[lines[i].sidenum[0]].textureoffset / FRACUNIT;
-			offset_tags[1] = (INT32)sides[lines[i].sidenum[0]].rowoffset / FRACUNIT;
+			offset_tags[0] = (int32_t)sides[lines[i].sidenum[0]].textureoffset / FRACUNIT;
+			offset_tags[1] = (int32_t)sides[lines[i].sidenum[0]].rowoffset / FRACUNIT;
 		}
 		if (lines[i].flags & ML_TFERLINE) {
-			offset_tags[2] = (INT32)sides[lines[i].sidenum[1]].textureoffset / FRACUNIT;
-			offset_tags[3] = (INT32)sides[lines[i].sidenum[1]].rowoffset / FRACUNIT;
+			offset_tags[2] = (int32_t)sides[lines[i].sidenum[1]].textureoffset / FRACUNIT;
+			offset_tags[3] = (int32_t)sides[lines[i].sidenum[1]].rowoffset / FRACUNIT;
 		}
 
 		for (j = 0; j < numsectors; j++) {
-			boolean matches_target_tag = target_tag && Tag_Find(&sectors[j].tags, target_tag);
+			dboolean matches_target_tag = target_tag && Tag_Find(&sectors[j].tags, target_tag);
 			size_t k;
 			for (k = 0; k < 4; k++) {
 				if (lines[i].flags & ML_WRAPMIDTEX) {
@@ -5117,7 +5144,7 @@ static void P_AddBinaryMapTags(void)
 
 static line_t *P_FindPointPushLine(taglist_t *list)
 {
-	INT32 i, l;
+	int32_t i, l;
 
 	for (i = 0; i < list->count; i++)
 	{
@@ -5176,9 +5203,9 @@ static void P_SetBinaryFOFAlpha(line_t *line)
 	}
 }
 
-static INT32 P_GetFOFFlags(INT32 oldflags)
+static int32_t P_GetFOFFlags(int32_t oldflags)
 {
-	INT32 result = 0;
+	int32_t result = 0;
 	if (oldflags & FF_OLD_EXISTS)
 		result |= FOF_EXISTS;
 	if (oldflags & FF_OLD_BLOCKPLAYER)
@@ -5240,7 +5267,7 @@ static INT32 P_GetFOFFlags(INT32 oldflags)
 	return result;
 }
 
-static INT32 P_GetFOFBusttype(INT32 oldflags)
+static int32_t P_GetFOFBusttype(int32_t oldflags)
 {
 	if (oldflags & FF_OLD_SHATTER)
 		return TMFB_TOUCH;
@@ -5305,7 +5332,7 @@ static void P_ConvertBinaryLinedefTypes(void)
 					P_ApplyFlatAlignment(lines[i].frontsector, flatangle, xoffs, yoffs, lines[i].args[1] != TMP_CEILING, lines[i].args[1] != TMP_FLOOR);
 				else
 				{
-					INT32 s;
+					int32_t s;
 					TAG_ITER_SECTORS(lines[i].args[0], s)
 						P_ApplyFlatAlignment(sectors + s, flatangle, xoffs, yoffs, lines[i].args[1] != TMP_CEILING, lines[i].args[1] != TMP_FLOOR);
 				}
@@ -5314,7 +5341,7 @@ static void P_ConvertBinaryLinedefTypes(void)
 			break;
 		case 8: //Special sector properties
 		{
-			INT32 s;
+			int32_t s;
 
 			lines[i].args[0] = tag;
 			TAG_ITER_SECTORS(tag, s)
@@ -5361,7 +5388,7 @@ static void P_ConvertBinaryLinedefTypes(void)
 			break;
 		case 13: //Heat wave effect
 		{
-			INT32 s;
+			int32_t s;
 
 			TAG_ITER_SECTORS(tag, s)
 				sectors[s].flags |= MSF_HEATWAVE;
@@ -5376,8 +5403,8 @@ static void P_ConvertBinaryLinedefTypes(void)
 			break;
 		case 20: //PolyObject first line
 		{
-			INT32 check = -1;
-			INT32 paramline = -1;
+			int32_t check = -1;
+			int32_t paramline = -1;
 
 			TAG_ITER_LINES(tag, check)
 			{
@@ -6324,7 +6351,7 @@ static void P_ConvertBinaryLinedefTypes(void)
 		case 415: //Run script
 			if (strlen(G_BuildMapName(gamemap)) != 5)
 				break; // good enough check methinks
-			INT32 scrnum = sides[lines[i].sidenum[0]].textureoffset >> FRACBITS;
+			int32_t scrnum = sides[lines[i].sidenum[0]].textureoffset >> FRACBITS;
 			if (scrnum < 0 || scrnum > 999)
 				scrnum = 0;
 			P_WriteDuplicateText(va("SCR%s%03u", G_BuildMapName(gamemap) + 3, scrnum), &lines[i].stringargs[0]);
@@ -6458,6 +6485,7 @@ static void P_ConvertBinaryLinedefTypes(void)
 			break;
 		case 437: //Disable player control
 			lines[i].args[0] = sides[lines[i].sidenum[0]].textureoffset >> FRACBITS;
+			lines[i].args[2] = 1;
 			break;
 		case 438: //Change object size
 			lines[i].args[0] = P_AproxDistance(lines[i].dx, lines[i].dy) >> FRACBITS;
@@ -6584,7 +6612,7 @@ static void P_ConvertBinaryLinedefTypes(void)
 			break;
 		case 455: //Fade colormap
 		{
-			INT32 speed = (INT32)((((lines[i].flags & ML_DONTPEGBOTTOM) || !sides[lines[i].sidenum[0]].rowoffset) && lines[i].sidenum[1] != NO_INDEX) ?
+			int32_t speed = (int32_t)((((lines[i].flags & ML_DONTPEGBOTTOM) || !sides[lines[i].sidenum[0]].rowoffset) && lines[i].sidenum[1] != NO_INDEX) ?
 				abs(sides[lines[i].sidenum[1]].rowoffset >> FRACBITS)
 				: abs(sides[lines[i].sidenum[0]].rowoffset >> FRACBITS));
 
@@ -6617,26 +6645,7 @@ static void P_ConvertBinaryLinedefTypes(void)
 			lines[i].args[3] = (lines[i].sidenum[1] != NO_INDEX) ? sides[lines[i].sidenum[1]].textureoffset >> FRACBITS : 0;
 			lines[i].args[4] = !!(lines[i].flags & ML_NOSKEW);
 			break;
-		case 459: //Control text prompt
-			lines[i].args[0] = sides[lines[i].sidenum[0]].textureoffset >> FRACBITS;
-			lines[i].args[1] = sides[lines[i].sidenum[0]].rowoffset >> FRACBITS;
-			if (lines[i].flags & ML_BLOCKMONSTERS)
-				lines[i].args[2] |= TMP_CLOSE;
-			if (lines[i].flags & ML_SKEWTD)
-				lines[i].args[2] |= TMP_RUNPOSTEXEC;
-			if (lines[i].flags & ML_TFERLINE)
-				lines[i].args[2] |= TMP_CALLBYNAME;
-			if (lines[i].flags & ML_NOSKEW)
-				lines[i].args[2] |= TMP_KEEPCONTROLS;
-			if (lines[i].flags & ML_MIDPEG)
-				lines[i].args[2] |= TMP_KEEPREALTIME;
-			/*if (lines[i].flags & ML_NOCLIMB)
-				lines[i].args[2] |= TMP_ALLPLAYERS;
-			if (lines[i].flags & ML_MIDSOLID)
-				lines[i].args[3] |= TMP_FREEZETHINKERS;*/
-			lines[i].args[4] = (lines[i].sidenum[1] != NO_INDEX) ? sides[lines[i].sidenum[1]].textureoffset >> FRACBITS : tag;
-			P_WriteDuplicateText(sides[lines[i].sidenum[0]].text, &lines[i].stringargs[0]);
-			break;
+
 		case 460: //Award rings
 			lines[i].args[0] = sides[lines[i].sidenum[0]].textureoffset >> FRACBITS;
 			lines[i].args[1] = sides[lines[i].sidenum[0]].rowoffset >> FRACBITS;
@@ -6897,7 +6906,7 @@ static void P_ConvertBinaryLinedefTypes(void)
 			break;
 		case 540: //Floor friction
 		{
-			INT32 s;
+			int32_t s;
 			fixed_t strength; // friction value of sector
 			fixed_t friction; // friction value to be applied during movement
 
@@ -6961,10 +6970,10 @@ static void P_ConvertBinaryLinedefTypes(void)
 		case 712: //Slope back sector floor and ceiling
 		case 713: //Slope back sector floor and front sector ceiling
 		{
-			boolean frontfloor = (lines[i].special == 700 || lines[i].special == 702 || lines[i].special == 703);
-			boolean backfloor = (lines[i].special == 710 || lines[i].special == 712 || lines[i].special == 713);
-			boolean frontceil = (lines[i].special == 701 || lines[i].special == 702 || lines[i].special == 713);
-			boolean backceil = (lines[i].special == 711 || lines[i].special == 712 || lines[i].special == 703);
+			dboolean frontfloor = (lines[i].special == 700 || lines[i].special == 702 || lines[i].special == 703);
+			dboolean backfloor = (lines[i].special == 710 || lines[i].special == 712 || lines[i].special == 713);
+			dboolean frontceil = (lines[i].special == 701 || lines[i].special == 702 || lines[i].special == 713);
+			dboolean backceil = (lines[i].special == 711 || lines[i].special == 712 || lines[i].special == 703);
 
 			lines[i].args[0] = backfloor ? TMS_BACK : (frontfloor ? TMS_FRONT : TMS_NONE);
 			lines[i].args[1] = backceil ? TMS_BACK : (frontceil ? TMS_FRONT : TMS_NONE);
@@ -6997,7 +7006,7 @@ static void P_ConvertBinaryLinedefTypes(void)
 
 			if (lines[i].flags & ML_EFFECT6)
 			{
-				UINT8 side = lines[i].special >= 714;
+				uint8_t side = lines[i].special >= 714;
 
 				if (side == 1 && lines[i].sidenum[1] == NO_INDEX)
 					CONS_Debug(DBG_GAMELOGIC, "P_ConvertBinaryMap: Line special %d (line #%s) missing 2nd side!\n", lines[i].special, sizeu1(i));
@@ -7356,7 +7365,7 @@ static void P_ConvertBinaryThingTypes(void)
 		{
 			if (mobjinfo[mobjtype].flags & MF_BOSS)
 			{
-				INT32 paramoffset = mapthings[i].extrainfo*LE_PARAMWIDTH;
+				int32_t paramoffset = mapthings[i].extrainfo*LE_PARAMWIDTH;
 				mapthings[i].args[0] = mapthings[i].extrainfo;
 				mapthings[i].args[1] = !!(mapthings[i].options & MTF_OBJECTSPECIAL);
 				mapthings[i].args[2] = LE_BOSSDEAD + paramoffset;
@@ -7642,7 +7651,7 @@ static void P_ConvertBinaryThingTypes(void)
 			break;
 		case 757: //Fan particle generator
 		{
-			INT32 j = Tag_FindLineSpecial(15, mapthings[i].angle);
+			int32_t j = Tag_FindLineSpecial(15, mapthings[i].angle);
 
 			if (j == -1)
 			{
@@ -7660,8 +7669,8 @@ static void P_ConvertBinaryThingTypes(void)
 		}
 		case 762: //PolyObject spawn point (crush)
 		{
-			INT32 check = -1;
-			INT32 firstline = -1;
+			int32_t check = -1;
+			int32_t firstline = -1;
 
 			TAG_ITER_LINES(mapthings[i].tid, check)
 			{
@@ -7702,7 +7711,7 @@ static void P_ConvertBinaryThingTypes(void)
 		case 1110: //Custom mace spawnpoint
 		{
 			mtag_t tag = (mtag_t)mapthings[i].angle;
-			INT32 j = Tag_FindLineSpecial(9, tag);
+			int32_t j = Tag_FindLineSpecial(9, tag);
 
 			if (j == -1)
 			{
@@ -7747,6 +7756,7 @@ static void P_ConvertBinaryThingTypes(void)
 
 				mapthings[i].args[0] = abs(lines[j].dx >> FRACBITS);
 				mapthings[i].args[3] = min(maxspeed, abs(lines[j].dy >> (FRACBITS-4)));
+				mapthings[i].args[8] |= TMM_ALWAYSTHINK;
 				mapthings[i].angle = startangle + zspeed;
 				mapthings[i].pitch = startangle + xspeed;
 			}
@@ -7787,7 +7797,7 @@ static void P_ConvertBinaryThingTypes(void)
 		case 1202: //Rock spawner
 		{
 			mtag_t tag = (mtag_t)mapthings[i].angle;
-			INT32 j = Tag_FindLineSpecial(12, tag);
+			int32_t j = Tag_FindLineSpecial(12, tag);
 
 			if (j == -1)
 			{
@@ -7798,7 +7808,7 @@ static void P_ConvertBinaryThingTypes(void)
 			mapthings[i].args[0] = P_AproxDistance(lines[j].dx, lines[j].dy) >> FRACBITS;
 			mapthings[i].args[1] = sides[lines[j].sidenum[0]].textureoffset >> FRACBITS;
 			mapthings[i].args[2] = !!(lines[j].flags & ML_NOCLIMB);
-			INT32 id = (sides[lines[j].sidenum[0]].rowoffset >> FRACBITS);
+			int32_t id = (sides[lines[j].sidenum[0]].rowoffset >> FRACBITS);
 			// Rather than introduce deh_tables.h as a dependency for literally one
 			// conversion, we just... recreate the string expected to be produced.
 			if (id > 0 && id < 16)
@@ -7870,7 +7880,7 @@ static void P_ConvertBinaryThingTypes(void)
 		case 1705: //Hoop
 		case 1713: //Hoop (Customizable)
 		{
-			UINT16 oldangle = mapthings[i].angle;
+			uint16_t oldangle = mapthings[i].angle;
 			mapthings[i].angle = ((oldangle >> 8)*360)/256;
 			mapthings[i].pitch = ((oldangle & 255)*360)/256;
 			mapthings[i].args[0] = (mapthings[i].type == 1705) ? 96 : (mapthings[i].options & 0xF)*16 + 32;
@@ -7901,7 +7911,7 @@ static void P_ConvertBinaryThingTypes(void)
 			break;
 		case 2001: // MT_WAYPOINT
 		{
-			INT32 firstline = Tag_FindLineSpecial(2000, (INT16)mapthings[i].angle);
+			int32_t firstline = Tag_FindLineSpecial(2000, (int16_t)mapthings[i].angle);
 
 			mapthings[i].tid = mapthings[i].angle;
 
@@ -8049,7 +8059,7 @@ static void P_ConvertBinaryMap(void)
 	P_ConvertBinaryLinedefFlags();
 }
 
-static void P_MakeMapHash(virtres_t *virt, UINT64 *dest)
+static void P_MakeMapHash(virtres_t *virt, uint64_t *dest)
 {
 	if (udmf)
 	{
@@ -8073,7 +8083,7 @@ static void P_MakeMapHash(virtres_t *virt, UINT64 *dest)
 	}
 }
 
-static boolean P_SetMapNamespace(void)
+static dboolean P_SetMapNamespace(void)
 {
 	TracyCZone(__zone, true);
 
@@ -8138,7 +8148,7 @@ const char *P_MapNamespaceString(mapnamespace_t mns)
 	return names[mns];
 }
 
-static void P_RemapDoomedNum(boolean mappatch)
+static void P_RemapDoomedNum(dboolean mappatch)
 {
 	if (mapnamespace != MNS_RINGRACERS && mapnamespace != MNS_BLANKART && !mappatch)
 		return;
@@ -8165,6 +8175,21 @@ static void P_RemapDoomedNum(boolean mappatch)
 		continue; \
 	} \
 }
+
+
+#define TYPECONVERTSPRING(mobjtype, doomed, springtype) { \
+	if (mapthings && mapthings[i].type  == doomed) \
+	{ \
+		mapthings[i].args[3] = springtype; \
+		TYPECONVERT(mobjtype, doomed); \
+	} \
+} \
+
+#define GRAYRR 1
+#define YELLOWRR 2
+#define REDRR 3
+#define BLUERR 4
+
 	for (i = 0; i < nummapthings; i++)
 	{
 		// Now remap the types.
@@ -8173,14 +8198,18 @@ static void P_RemapDoomedNum(boolean mappatch)
 		{
 			// Ring Racers only.
 			TYPECONVERT(MT_BALLOON, 543)
-			TYPECONVERT(MT_GRAYDIAG, 557)
-			TYPECONVERT(MT_BLUEDIAG, 556)
-			TYPECONVERT(MT_REDDIAG, 555)
-			TYPECONVERT(MT_YELLOWDIAG, 554)
-			TYPECONVERT(MT_YELLOWHORIZ, 558)
-			TYPECONVERT(MT_REDHORIZ, 559)
-			TYPECONVERT(MT_BLUEHORIZ, 560)
-			TYPECONVERT(MT_GRAYHORIZ, 561)
+			TYPECONVERTSPRING(MT_NEOSPRING, 550, YELLOWRR)
+			TYPECONVERTSPRING(MT_NEOSPRING, 551, REDRR)
+			TYPECONVERTSPRING(MT_NEOSPRING, 552, BLUERR)
+			TYPECONVERTSPRING(MT_NEOSPRING, 553, GRAYRR)
+			TYPECONVERTSPRING(MT_NEODIAG, 554, YELLOWRR)
+			TYPECONVERTSPRING(MT_NEODIAG, 555, REDRR)
+			TYPECONVERTSPRING(MT_NEODIAG, 556, BLUERR)
+			TYPECONVERTSPRING(MT_NEODIAG, 557, GRAYRR)
+			TYPECONVERTSPRING(MT_NEOHORIZ, 558, YELLOWRR)
+			TYPECONVERTSPRING(MT_NEOHORIZ, 559, REDRR)
+			TYPECONVERTSPRING(MT_NEOHORIZ, 560, BLUERR)
+			TYPECONVERTSPRING(MT_NEOHORIZ, 561, GRAYRR)
 			TYPECONVERT(MT_SNEAKERPANEL, 510)
 			TYPECONVERT(MT_SNEAKERPANELSPAWNER, 511)
 			TYPECONVERT(MT_DASHRING, 3441)
@@ -8207,18 +8236,36 @@ static void P_SetCompatArgs(void)
 
 	for (i = 0; i < nummapthings; i++)
 	{
-		switch(mapthings[i].type)
+		int32_t mobjtype = P_GetMobjtype(mapthings[i].type);
+
+		switch(mobjtype)
 		{
-			case MT_YELLOWDIAG:
-			case MT_REDDIAG:
-			case MT_BLUEDIAG:
-			case MT_GRAYDIAG:
-			case MT_REDSPRING:
-			case MT_BLUESPRING:
-			case MT_GRAYSPRING:
-			case MT_YELLOWSPRING:
-			case MT_INVISSPRING:
-				mapthings[i].args[0] |= TMSPR_NOGRAVITY;
+			case MT_NEOSPRING:
+			case MT_NEODIAG:
+			case MT_NEOHORIZ:
+				if (!(mapthings[i].args[3] > 0))
+					continue;
+
+				switch (mapthings[i].args[3])
+				{
+					case GRAYRR:
+						mapthings[i].args[2] = 25;
+						break;
+					case YELLOWRR:
+						mapthings[i].args[2] = 40;
+						break;
+					case REDRR:
+						mapthings[i].args[2] = 64;
+						break;
+					case BLUERR:
+						mapthings[i].args[2] = 102;
+						break;
+					default:
+						break;
+				}
+
+				if (mobjtype != MT_NEOHORIZ)
+					mapthings[i].args[0] |= TMSPR_NOGRAVITY;
 				break;
 			default:
 				break;
@@ -8226,7 +8273,14 @@ static void P_SetCompatArgs(void)
 	}
 }
 
-static boolean P_LoadMapFromFile(void)
+#undef TYPECONVERT
+#undef TYPECONVERTSPRING
+#undef GRAYRR
+#undef YELLOWRR
+#undef REDRR
+#undef BLUERR
+
+static dboolean P_LoadMapFromFile(void)
 {
 	TracyCZone(__zone, true);
 
@@ -8275,7 +8329,7 @@ static boolean P_LoadMapFromFile(void)
 	size_t patchlen;
 	if (cv_debugmappatch.string[0])
 	{
-		patchlen = FIL_ReadFile(cv_debugmappatch.string, (UINT8 **)(&patchdata));
+		patchlen = FIL_ReadFile(cv_debugmappatch.string, (uint8_t **)(&patchdata));
 	}
 	else
 	{
@@ -8318,7 +8372,7 @@ static boolean P_LoadMapFromFile(void)
 /** Sets up a sky texture to use for the level.
   * The sky texture is used instead of F_SKY1.
   */
-void P_SetupLevelSky(const char *skytexname, boolean global)
+void P_SetupLevelSky(const char *skytexname, dboolean global)
 {
 	char tex[9];
 	if (!skytexname || !skytexname[0])
@@ -8350,10 +8404,10 @@ lumpnum_t lastloadedmaplumpnum = LUMPERROR; // for comparative savegame
 //
 // Some player initialization for map start.
 //
-static void P_InitLevelSettings(boolean reloadinggamestate)
+static void P_InitLevelSettings(dboolean reloadinggamestate)
 {
-	INT32 i;
-	UINT8 p = 0;
+	int32_t i;
+	//uint8_t p = 0;
 
 	leveltime = 0;
 	modulothing = 0;
@@ -8385,6 +8439,10 @@ static void P_InitLevelSettings(boolean reloadinggamestate)
 	itempushing = false;
 	itemlistactive = false;
 	trailslow_active = false;
+	rankingactive = false;
+	ranking_hitbonusactive = false;
+	ranking_driftbonusactive = false;
+	ranking_penaltyactive = false;
 	bumpsparkactive = 0;
 	antibumptime = 0;
 	playerbumpactive = PBUMP_STANDARD;
@@ -8413,7 +8471,7 @@ static void P_InitLevelSettings(boolean reloadinggamestate)
 	if (cv_kartdrafting.value)
 		draftingactive = true;
 
-	airdropactive = (UINT8)cv_kartairdrop.value;
+	airdropactive = (uint8_t)cv_kartairdrop.value;
 
 	airthrustactive = cv_kartairthrust.value;
 
@@ -8434,16 +8492,37 @@ static void P_InitLevelSettings(boolean reloadinggamestate)
 
 	if (cv_itemlist.value)
 		itemlistactive = true;
+	
+	if ((cv_kartraceranks.value || grandprixinfo.gp) && (!modeattacking))
+	{
+		rankingactive = true;
+
+		if (cv_kartrank_driftbonus.value)
+		{
+			ranking_driftbonusactive = true;
+		}
+
+		if (cv_kartrank_hitbonus.value)
+		{
+			ranking_hitbonusactive = true;
+		}
+
+		if (cv_kartrankpenalties.value || grandprixinfo.gp)
+			ranking_penaltyactive = true;
+	}
 
 	if (cv_trailslow.value)
 		trailslow_active = true;
 
-	bumpsparkactive = (UINT8)cv_kartbumpspark.value;
+	cannotrank = false;
+
+	bumpsparkactive = (uint8_t)cv_kartbumpspark.value;
 	playerbumpactive = (playerbumptype_t)cv_playerbump.value;
 
 	antibumptime = (tic_t)cv_kartantibump.value * TICRATE;
 
 	K_ClearItemRollLists();
+	K_InitRankScoreTrackers();
 
 	// emerald hunt
 	hunt1 = hunt2 = hunt3 = NULL;
@@ -8451,9 +8530,17 @@ static void P_InitLevelSettings(boolean reloadinggamestate)
 	// circuit, race and competition stuff
 	circuitmap = false;
 	numstarposts = 0;
+	higheststarpost = 0;
 	numbosswaypoints = 0;
 	if (!reloadinggamestate)
 		timeinmap = 0;
+
+	if (legacygradelap)
+	{
+		Z_Free(legacygradelap);
+		legacygradelap = NULL;
+		legacygradelap_size = 0;
+	}
 
 	// special stage
 	stagefailed = true; // assume failed unless proven otherwise - P_GiveEmerald or emerald touchspecial
@@ -8469,8 +8556,8 @@ static void P_InitLevelSettings(boolean reloadinggamestate)
 
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
-		if (playeringame[i] && !players[i].spectator)
-			p++;
+		//if (playeringame[i] && !players[i].spectator)
+			//p++;
 
 		if (grandprixinfo.gp == false && bossinfo.boss == false)
 			players[i].lives = 3;
@@ -8521,19 +8608,19 @@ static void P_InitLevelSettings(boolean reloadinggamestate)
 		if (gametypes[gametype]->rules & GTR_BATTLESPEED)
 		{
 			if (cv_kartbattlespeed.value == KARTSPEED_AUTO)
-				gamespeed = ((speedscramble == -1) ? KARTSPEED_EASY : (UINT8)speedscramble);
+				gamespeed = ((speedscramble == -1) ? KARTSPEED_EASY : (uint8_t)speedscramble);
 			else
-				gamespeed = (UINT8)cv_kartbattlespeed.value;
+				gamespeed = (uint8_t)cv_kartbattlespeed.value;
 		}
 		else
 		{
 			if (cv_kartspeed.value == KARTSPEED_AUTO)
-				gamespeed = ((speedscramble == -1) ? KARTSPEED_DEFAULT : (UINT8)speedscramble);
+				gamespeed = ((speedscramble == -1) ? KARTSPEED_DEFAULT : (uint8_t)speedscramble);
 			else
-				gamespeed = (UINT8)cv_kartspeed.value;
+				gamespeed = (uint8_t)cv_kartspeed.value;
 		}
-		franticitems = (boolean)cv_kartfrantic.value;
-		comeback = (boolean)cv_kartcomeback.value;
+		franticitems = (dboolean)cv_kartfrantic.value;
+		comeback = (dboolean)cv_kartcomeback.value;
 	}
 
 	memset(battlewanted, -1, sizeof (battlewanted));
@@ -8549,7 +8636,7 @@ void P_RespawnThings(void)
 {
 	// Search through all the thinkers.
 	thinker_t *think;
-	INT32 i, viewid = -1, centerid = -1; // for skyboxes
+	int32_t i, viewid = -1, centerid = -1; // for skyboxes
 
 	// check if these are any of the normal viewpoint/centerpoint mobjs in the level or not
 	if (skyboxmo[0] || skyboxmo[1])
@@ -8599,7 +8686,7 @@ static void P_RunLevelScript(const char *scriptname)
 			return;
 		}
 
-		COM_BufInsertText(W_CacheLumpNum(lumpnum, PU_CACHE));
+		COM_BufInsertTextEx(W_CacheLumpNum(lumpnum, PU_CACHE), W_LumpLength(lumpnum), 0);
 	}
 	else
 	{
@@ -8610,7 +8697,7 @@ static void P_RunLevelScript(const char *scriptname)
 
 static void P_ResetSpawnpoints(void)
 {
-	UINT8 i;
+	uint8_t i;
 
 	numdmstarts = numredctfstarts = numbluectfstarts = 0;
 
@@ -8628,9 +8715,9 @@ static void P_ResetSpawnpoints(void)
 		skyboxviewpnts[i] = skyboxcenterpnts[i] = NULL;
 }
 
-static void P_TryAddGhosts(const char *gpath, boolean all, recordreplay_e which)
+static void P_TryAddGhosts(const char *gpath, dboolean all, recordreplay_e which)
 {
-	for (INT32 i = 0; i < numskins; i++)
+	for (int32_t i = 0; i < numskins; i++)
 	{
 		if (!all && players[consoleplayer].skin != i)
 			continue;
@@ -8666,7 +8753,7 @@ static void P_LoadRecordGhosts(void)
 	if (cv_ghost_staff.value)
 	{
 		lumpnum_t l;
-		UINT8 j = 1;
+		uint8_t j = 1;
 		// TODO: Use map header to determine lump name
 		while (j <= 99 && (l = W_CheckNumForLongName(va("%sS%02u",G_BuildMapName(gamemap),j))) != LUMPERROR)
 		{
@@ -8676,7 +8763,7 @@ static void P_LoadRecordGhosts(void)
 	}
 }
 
-static void P_SetupCamera(UINT8 pnum, camera_t *cam)
+static void P_SetupCamera(uint8_t pnum, camera_t *cam)
 {
 	if (players[pnum].mo && (server || addedtogame))
 	{
@@ -8712,7 +8799,7 @@ static void P_InitCamera(void)
 {
 	if (!dedicated)
 	{
-		UINT8 i;
+		uint8_t i;
 
 		for (i = 0; i <= r_splitscreen; i++)
 		{
@@ -8724,7 +8811,7 @@ static void P_InitCamera(void)
 
 static void P_InitPlayers(void)
 {
-	UINT8 i;
+	uint8_t i;
 
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
@@ -8753,8 +8840,46 @@ static void P_InitPlayers(void)
 			G_SetupDemoPlayer(i);
 	}
 	K_UpdateClusterPoints();
+	K_GetPlayerNumber();
 	K_UpdateAllPlayerPositions();
+	K_UpdatePositionFactorAndPlayerRanks();
 }
+
+
+#define DIST_TO_SECONDS (60.3904821429)
+
+static tic_t P_GenerateAutoParTime(void)
+{
+	if (waypointcap == NULL)
+	{
+		// No length or waypoints, don't do anything
+		I_OutputMsg("map is not waypointed\n");
+		return 0;
+	}
+
+	double lap_mul = (double)(numlaps);
+
+	if ((mapheaderinfo[gamemap-1]->levelflags & LF_SECTIONRACE) == LF_SECTIONRACE)
+	{
+		// The course length IS how long the sectioned course is, AKA: DON'T multiply the damn distances!
+		lap_mul = 1.0;
+	}
+
+	const uint32_t course_length = K_GetCircuitLength();
+	double course_length_f = ((double)(course_length) / FIXED_TO_FLOAT(mapobjectscale)) * lap_mul;
+	double divisor = DIST_TO_SECONDS / max(1.0, FIXED_TO_FLOAT(K_GetKartGameSpeedScalar(gamespeed)));
+	tic_t result = 0;
+
+	// Resulting par time is the course length divided by the divisor, rounded up and given extra seconds
+	result = (tic_t)(max(0.0, round(course_length_f / divisor))) + PARTIMEMERCY;
+
+	if (cv_kartrank_partimehelper.value)
+		CONS_Alert(CONS_NOTICE, "P_GenerateAutoParTime generated a par time of %u\n", result);
+
+	return result;
+}
+
+#undef DIST_TO_SECONDS
 
 static void P_InitGametype(void)
 {
@@ -8767,6 +8892,12 @@ static void P_InitGametype(void)
 		P_LoadRecordGhosts();
 
 	numlaps = K_RaceLapCount(gamemap - 1);
+
+	// Set autopartime here
+	autopartime = P_GenerateAutoParTime();
+
+	leaderfinishtime = 0;
+	comebackscorecap = 0;
 
 	wantedcalcdelay = wantedfrequency*2;
 
@@ -8782,7 +8913,7 @@ static void P_InitGametype(void)
 
 	startedInFreePlay = false;
 	{
-		UINT8 nump = 0;
+		uint8_t nump = 0;
 		for (i = 0; i < MAXPLAYERS; i++)
 		{
 			if (!playeringame[i] || players[i].spectator)
@@ -8813,7 +8944,7 @@ static void P_InitGametype(void)
 		int parts;
 
 #ifdef DEVELOP
-		sprintf(ver, "%s-%s", compbranch, comprevision);
+		snprintf(ver, sizeof(ver), "%s-%s", compbranch, comprevision);
 #else
 		strcpy(ver, VERSIONSTRING);
 #endif
@@ -8935,6 +9066,8 @@ void P_FreeLevelState(void)
 		// Close text prompt before freeing the old level
 		F_EndTextPrompt(false, true);
 
+		K_UnsetDialogue();
+
 		ACS_InvalidateMapScope();
 
 		LUA_InvalidateLevel();
@@ -8952,19 +9085,31 @@ void P_FreeLevelState(void)
 		numsectors = 0;
 	}
 
+	P_ClearBlockNodes();
+
 	// Clear pointers that would be left dangling by the purge
-	R_FlushTranslationColormapCache();
+	// Pointers are now PU_STATIC so they won't be freed :)
+	//R_FlushTranslationColormapCache();
 
 #ifdef HWRENDER
-	// Free GPU textures before freeing patches.
-	if (rendermode == render_opengl && (vid.glstate == VID_GL_LIBRARY_LOADED))
-		HWR_ClearAllTextures();
+	if (vid.glstate == VID_GL_LIBRARY_LOADED)
+	{
+		// Free GPU textures before freeing patches.
+		if (rendermode == render_opengl)
+			HWR_ClearAllTextures();
+
+		// Delete light table textures
+		HWR_ClearLightTables();
+	}
 #endif
 
+	G_FreeGhosts(); // ghosts are allocated with PU_LEVEL
 	Patch_FreeTag(PU_PATCH_LOWPRIORITY);
 	Patch_FreeTag(PU_PATCH_ROTATED);
 	Z_FreeTags(PU_LEVEL, PU_PURGELEVEL - 1);
 
+	R_InitMobjInterpolators();
+	R_InitializeLevelInterpolators();
 }
 
 /** Loads a level from a lump or external wad.
@@ -8972,14 +9117,14 @@ void P_FreeLevelState(void)
   * \param fromnetsave If true, skip some stuff because we're loading a netgame snapshot.
   * \todo Clean up, refactor, split up; get rid of the bloat.
   */
-boolean P_LoadLevel(boolean fromnetsave, boolean reloadinggamestate)
+dboolean P_LoadLevel(dboolean fromnetsave, dboolean reloadinggamestate)
 {
 	TracyCZone(__zone, true);
 
 	// use gamemap to get map number.
 	// 99% of the things already did, so.
 	// Map header should always be in place at this point
-	INT32 i, ranspecialwipe = 0;
+	int32_t i, ranspecialwipe = 0;
 	virtlump_t *encoreLump = NULL;
 	lumpnum_t oldEncore = LUMPERROR;
 
@@ -9058,22 +9203,11 @@ boolean P_LoadLevel(boolean fromnetsave, boolean reloadinggamestate)
 
 	// Special stage & record attack retry fade to white
 	// This is handled BEFORE sounds are stopped.
-	if (G_GetModeAttackRetryFlag())
+	if (G_IsModeAttackRetrying() && !demo.playback)
 	{
-		if (modeattacking && !demo.playback)
-		{
-			ranspecialwipe = 2;
-			//wipestyleflags |= (WSF_FADEOUT|WSF_TOWHITE);
-		}
-		G_ClearModeAttackRetryFlag();
+		ranspecialwipe = 2;
+		//wipestyleflags |= (WSF_FADEOUT|WSF_TOWHITE);
 	}
-	/*
-	else if (rendermode != render_none && G_IsSpecialStage(gamemap))
-	{
-		P_RunSpecialStageWipe();
-		ranspecialwipe = 1;
-	}
-	*/
 
 	// Make sure all sounds are stopped before Z_FreeTags.
 	S_StopSounds();
@@ -9093,6 +9227,7 @@ boolean P_LoadLevel(boolean fromnetsave, boolean reloadinggamestate)
 			if (ranspecialwipe == 2)
 			{
 				pausedelay = -3; // preticker plus one
+				retrytime = 0;
 				S_StartSound(NULL, sfx_s3k73);
 			}
 
@@ -9108,7 +9243,7 @@ boolean P_LoadLevel(boolean fromnetsave, boolean reloadinggamestate)
 	// But only if we didn't do the encore startup wipe
 	if (!ranspecialwipe && !demo.rewinding && !reloadinggamestate)
 	{
-		UINT16 wipe = encoremode ? wipe_level_final : wipe_level_toblack;
+		uint16_t wipe = encoremode ? wipe_level_final : wipe_level_toblack;
 
 		// for titlemap: run a specific wipe if specified
 		// needed for exiting time attack
@@ -9135,15 +9270,16 @@ boolean P_LoadLevel(boolean fromnetsave, boolean reloadinggamestate)
 	}
 
 	P_FreeLevelState();
-	R_InitializeLevelInterpolators();
 
 	P_InitThinkers();
 	P_InitTIDHash();
-	R_InitMobjInterpolators();
 	P_InitCachedActions();
+
+	K_ClearPersistentMessages();
 
 	// This ticker isn't EVER supposed to run for dedis, but just in case...
 	RR_resetRidersFinishTicker();
+	RR_ClearHudFeed();
 
 	if (!fromnetsave && savedata.lives > 0)
 	{
@@ -9195,6 +9331,9 @@ boolean P_LoadLevel(boolean fromnetsave, boolean reloadinggamestate)
 	// SRB2 determines the sky texture to be used depending on the map header.
 	P_SetupLevelSky(mapheaderinfo[gamemap-1]->skytexture, true);
 
+	// Set this boolean after we set up the sky
+	noencoresky = mapheaderinfo[gamemap-1]->disable_encore_sky;
+
 	P_ResetSpawnpoints();
 
 	P_ResetTubeWaypoints();
@@ -9233,6 +9372,22 @@ boolean P_LoadLevel(boolean fromnetsave, boolean reloadinggamestate)
 	// ...NOW we can spawn patched mapthings
 	P_SpawnMapThings(!fromnetsave, true);
 
+	if (legacygradelap)
+	{
+		I_Error("legacygradelap is dirty!\n");
+		return false;
+	}
+
+	if ((waypointcap == NULL) && (numstarposts))
+	{
+		legacygradelap_size = (higheststarpost + 1) * MAXPLAYERS;
+
+		const size_t arraysize = sizeof(int16_t) * legacygradelap_size;
+		legacygradelap = Z_Malloc(arraysize, PU_STATIC, NULL);
+
+		memset(legacygradelap, 0, arraysize);
+	}
+
 	skyboxmo[0] = skyboxviewpnts[0];
 	skyboxmo[1] = skyboxcenterpnts[0];
 
@@ -9259,8 +9414,11 @@ boolean P_LoadLevel(boolean fromnetsave, boolean reloadinggamestate)
 	// The waypoint data that's in PU_LEVEL needs to be reset back to 0/NULL now since PU_LEVEL was cleared
 	K_ClearWaypoints();
 
+	//dboolean needsautopar = false;
+	autopartime = 0;
+
 	// Load the ccheckpoints and waypoints please!
-	if (gametypes[gametype]->rules & GTR_CIRCUIT && gamestate != GS_TITLESCREEN)
+	if ((gametypes[gametype]->rules & GTR_CIRCUIT && gamestate != GS_TITLESCREEN) || (gametype == GT_FREEROAM))
 	{
 		if ((K_SetupWaypointList() == false))
 		{
@@ -9269,13 +9427,17 @@ boolean P_LoadLevel(boolean fromnetsave, boolean reloadinggamestate)
 				CONS_Alert(CONS_ERROR, "Waypoints were not able to be setup and legacy checkpoints do not exist! Player positions will not work correctly.\n");
 			}
 		}
+		else
+		{
+			;//needsautopar = true;
+		}
 	}
 
 #ifdef HWRENDER // not win32 only 19990829 by Kin
 	gl_maploaded = false;
 
-	// Lactozilla: Free poly_subsectors regardless of renderer.
-	HWR_FreePolyPool();
+	// Lactozilla: Free extrasubsectors regardless of renderer.
+	HWR_FreeExtraSubsectors();
 
 	// Create plane polygons.
 	if (rendermode == render_opengl)
@@ -9338,9 +9500,9 @@ boolean P_LoadLevel(boolean fromnetsave, boolean reloadinggamestate)
 		if (!lastmaploaded) // Start a new game?
 		{
 			// I'd love to do this in the menu code instead of here, but everything's a mess and I can't guarantee saving proper player struct info before the first act's started. You could probably refactor it, but it'd be a lot of effort. Easier to just work off known good code. ~toast 22/06/2020
-			if (!(ultimatemode || netgame || multiplayer || demo.playback || demo.recording || metalrecording || modeattacking || marathonmode)
+			if (!(netgame || multiplayer || demo.playback || demo.recording || metalrecording || modeattacking || marathonmode)
 			&& (!modifiedgame || savemoddata) && cursaveslot > 0)
-				G_SaveGame((UINT32)cursaveslot, gamemap);
+				G_SaveGame((uint32_t)cursaveslot, gamemap);
 			// If you're looking for saving sp file progression (distinct from G_SaveGameOver), check G_DoCompleted.
 		}
 		lastmaploaded = gamemap; // HAS to be set after saving!!
@@ -9365,7 +9527,7 @@ boolean P_LoadLevel(boolean fromnetsave, boolean reloadinggamestate)
 
 	if (!fromnetsave)
 	{
-		INT32 buf = gametic % BACKUPTICS;
+		int32_t buf = gametic % BACKUPTICS;
 
 		for (i = 0; i < MAXPLAYERS; i++)
 		{
@@ -9470,7 +9632,7 @@ void P_PostLoadLevel(void)
 	ACS_RunLevelStartScripts();
 	LUA_HookGamemap(HOOK(MapLoad));
 
-	UINT8 i;
+	uint8_t i;
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
 		if (!playeringame[i])
@@ -9500,7 +9662,7 @@ void P_UnloadLevel(void)
 //
 // Runs a SOC file or a lump, depending on if ".SOC" exists in the filename
 //
-boolean P_RunSOC(const char *socfilename)
+dboolean P_RunSOC(const char *socfilename)
 {
 	lumpnum_t lump;
 
@@ -9519,7 +9681,7 @@ boolean P_RunSOC(const char *socfilename)
 
 // Auxiliary function for PK3 loading - looks for sound replacements.
 // NOTE: it does not really add any new sound entry or anything.
-void P_LoadSoundsRange(UINT16 wadnum, UINT16 first, UINT16 num)
+void P_LoadSoundsRange(uint16_t wadnum, uint16_t first, uint16_t num)
 {
 	size_t j;
 	lumpinfo_t *lumpinfo = wadfiles[wadnum]->lumpinfo + first;
@@ -9534,6 +9696,7 @@ void P_LoadSoundsRange(UINT16 wadnum, UINT16 first, UINT16 num)
 				// since sfx->data will be NULL
 				CONS_Debug(DBG_SETUP, "Sound %.8s replaced\n", lumpinfo->name);
 
+				S_StopSounds();
 				I_FreeSfx(&S_sfx[j]);
 				break; // there shouldn't be two sounds with the same name, so stop looking
 			}
@@ -9543,7 +9706,7 @@ void P_LoadSoundsRange(UINT16 wadnum, UINT16 first, UINT16 num)
 
 // Auxiliary function for PK3 loading - looks for music and music replacements.
 // NOTE: does nothing but print debug messages. The code is handled somewhere else.
-void P_LoadMusicsRange(UINT16 wadnum, UINT16 first, UINT16 num)
+void P_LoadMusicsRange(uint16_t wadnum, uint16_t first, uint16_t num)
 {
 	lumpinfo_t *lumpinfo = wadfiles[wadnum]->lumpinfo + first;
 	char *name;
@@ -9563,9 +9726,9 @@ void P_LoadMusicsRange(UINT16 wadnum, UINT16 first, UINT16 num)
 }
 
 // Auxiliary function - input a folder name and gives us the resource markers positions.
-static lumpinfo_t* FindFolder(const char *folName, UINT16 *start, UINT16 *end, lumpinfo_t *lumpinfo, UINT16 *pnumlumps, size_t *pi)
+static lumpinfo_t* FindFolder(const char *folName, uint16_t *start, uint16_t *end, lumpinfo_t *lumpinfo, uint16_t *pnumlumps, size_t *pi)
 {
-	UINT16 numlumps = *pnumlumps;
+	uint16_t numlumps = *pnumlumps;
 	size_t i = *pi;
 	if (fasticmp(lumpinfo->fullname, folName))
 	{
@@ -9587,10 +9750,10 @@ lumpnum_t wadnamelump = LUMPERROR;
 mapnum_t wadnamemap = 0; // gamemap based
 
 // Initialising map data...
-UINT8 P_InitMapData(boolean existingmapheaders)
+uint8_t P_InitMapData(dboolean existingmapheaders)
 {
-	UINT8 ret = 0;
-	INT32 i, j;
+	uint8_t ret = 0;
+	int32_t i, j;
 	lumpnum_t maplump;
 	virtres_t *virtmap;
 	virtlump_t *minimap, *thumbnailPic;
@@ -9726,9 +9889,9 @@ UINT8 P_InitMapData(boolean existingmapheaders)
 // Add a wadfile to the active wad files,
 // replace sounds, musics, patches, textures, sprites and maps
 //
-boolean P_AddWadFile(const char *wadfilename, wadcompat_t compat, boolean local)
+dboolean P_AddWadFile(const char *wadfilename, wadcompat_t compat, dboolean local)
 {
-	UINT16 wadnum;
+	uint16_t wadnum;
 
 	if ((wadnum = P_PartialAddWadFile(wadfilename, compat, local)) == UINT16_MAX)
 		return false;
@@ -9743,7 +9906,7 @@ static size_t sreplaces = 0, mreplaces = 0, digmreplaces = 0;
 //
 // search for sound replacements
 //
-static boolean P_CheckSoundReplacements(char *name, size_t i)
+static dboolean P_CheckSoundReplacements(char *name, size_t i)
 {
 	if (name[0] == 'D')
 	{
@@ -9757,6 +9920,7 @@ static boolean P_CheckSoundReplacements(char *name, size_t i)
 					// since sfx->data will be NULL
 					CONS_Debug(DBG_SETUP, "Sound %.8s replaced\n", name);
 
+					S_StopSounds();
 					I_FreeSfx(&S_sfx[i]);
 
 					// Re-cache it
@@ -9787,7 +9951,7 @@ static boolean P_CheckSoundReplacements(char *name, size_t i)
 //
 // check for non Lua votescreen replacements
 //
-static boolean P_CheckVoteReplacements(char *name)
+static dboolean P_CheckVoteReplacements(char *name)
 {
 	// widescreen patch Race
 	if (!VoteScreen.replaced.widerace && !memcmp(name, "INTERSCW", 8))
@@ -9828,12 +9992,12 @@ static boolean P_CheckVoteReplacements(char *name)
 // Add a WAD file and do the per-WAD setup stages.
 // Call P_MultiSetupWadFiles as soon as possible after any number of these.
 //
-UINT16 P_PartialAddWadFile(const char *wadfilename, wadcompat_t compat, boolean local)
+uint16_t P_PartialAddWadFile(const char *wadfilename, wadcompat_t compat, dboolean local)
 {
 	size_t i;
-	UINT16 numlumps, wadnum;
+	uint16_t numlumps, wadnum;
 	char *name;
-	static boolean allvotereplaced = false;
+	static dboolean allvotereplaced = false;
 	lumpinfo_t *lumpinfo;
 
 	sreplaces = mreplaces = digmreplaces = 0;
@@ -9841,15 +10005,15 @@ UINT16 P_PartialAddWadFile(const char *wadfilename, wadcompat_t compat, boolean 
 	// Vars to help us with the position start and amount of each resource type.
 	// Useful for PK3s since they use folders.
 	// WADs use markers for some resources, but others such as sounds are checked lump-by-lump anyway.
-//	UINT16 luaPos, luaNum = 0;
-//	UINT16 socPos, socNum = 0;
-	UINT16 sfxPos = 0, sfxNum = 0;
-	UINT16 musPos = 0, musNum = 0;
-//	UINT16 sprPos, sprNum = 0;
-	UINT16 texPos = 0, texNum = 0;
-//	UINT16 patPos, patNum = 0;
-//	UINT16 flaPos, flaNum = 0;
-//	UINT16 mapPos, mapNum = 0;
+//	uint16_t luaPos, luaNum = 0;
+//	uint16_t socPos, socNum = 0;
+	uint16_t sfxPos = 0, sfxNum = 0;
+	uint16_t musPos = 0, musNum = 0;
+//	uint16_t sprPos, sprNum = 0;
+	uint16_t texPos = 0, texNum = 0;
+//	uint16_t patPos, patNum = 0;
+//	uint16_t flaPos, flaNum = 0;
+//	uint16_t mapPos, mapNum = 0;
 
 	// Init file.
 	if ((numlumps = W_InitFile(wadfilename, false, false, local, compat)) == INT16_MAX)
@@ -9857,7 +10021,7 @@ UINT16 P_PartialAddWadFile(const char *wadfilename, wadcompat_t compat, boolean 
 		refreshdirmenu |= REFRESHDIR_NOTLOADED;
 		return UINT16_MAX;
 	}
-	wadnum = (UINT16)(numwadfiles-1);
+	wadnum = (uint16_t)(numwadfiles-1);
 
 	// Init partadd.
 	if (wadfiles[wadnum]->important)
@@ -9988,7 +10152,7 @@ UINT16 P_PartialAddWadFile(const char *wadfilename, wadcompat_t compat, boolean 
 
 // Only exists to make sure there's no way to overwrite partadd_stage externally
 // unless you really push yourself.
-SINT8 P_PartialAddGetStage(void)
+int8_t P_PartialAddGetStage(void)
 {
 	return partadd_stage;
 }
@@ -9998,7 +10162,7 @@ SINT8 P_PartialAddGetStage(void)
 // Setup functions that iterate over every loaded WAD go here.
 // If fullsetup false, only do one stage per call.
 //
-boolean P_MultiSetupWadFiles(boolean fullsetup)
+dboolean P_MultiSetupWadFiles(dboolean fullsetup)
 {
 	if (partadd_stage < 0)
 		I_Error(M_GetText("P_MultiSetupWadFiles: Post-load addon setup attempted without loading any addons first"));
@@ -10048,7 +10212,7 @@ boolean P_MultiSetupWadFiles(boolean fullsetup)
 
 	if (partadd_stage == 2)
 	{
-		UINT8 mapsadded = P_InitMapData(true);
+		uint8_t mapsadded = P_InitMapData(true);
 
 		if (!mapsadded)
 			CONS_Printf(M_GetText("No maps added\n"));

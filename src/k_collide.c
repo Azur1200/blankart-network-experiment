@@ -14,6 +14,7 @@
 #include "hu_stuff.h" // Sink snipe print
 #include "doomdef.h" // Sink snipe print
 #include "g_game.h" // Sink snipe print
+#include "k_hud_message.h"
 
 angle_t K_GetCollideAngle(mobj_t *t1, mobj_t *t2)
 {
@@ -40,7 +41,7 @@ angle_t K_GetCollideAngle(mobj_t *t1, mobj_t *t2)
 }
 
 // This/Other Item Damage
-void K_ItemDamage(mobj_t *t1, mobj_t *t2, boolean clash)
+void K_ItemDamage(mobj_t *t1, mobj_t *t2, dboolean clash)
 {
 	if (t1->eflags & MFE_VERTICALFLIP)
 		t1->z -= t1->height;
@@ -65,17 +66,17 @@ static void K_SetHitThing(mobj_t *t1, mobj_t *t2)
 
 #define NOMOREWIPEOUTS (10) // This is when wipeout damage becomes egregious
 
-UINT8 K_GetOrbiJawzDamage(void)
+uint8_t K_GetOrbiJawzDamage(void)
 {
 	if (cv_kartorbijawzdmg.value)
-		return (UINT8)(cv_kartorbijawzdmg.value); // Just return the raw damage value, since it's part of the cvar
+		return (uint8_t)(cv_kartorbijawzdmg.value); // Just return the raw damage value, since it's part of the cvar
 
 	// Otherwise, we're likely doing automatic damage balancing
 
 	// FIXME: Do I need to say it?
 
-	INT32 i = 0;
-	INT32 numplaying = 0;
+	int32_t i = 0;
+	int32_t numplaying = 0;
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
 		if (!playeringame[i])
@@ -96,14 +97,23 @@ UINT8 K_GetOrbiJawzDamage(void)
 	return DMG_WIPEOUT;
 }
 
+uint8_t K_GetOrbiJawzSoftDamage(void)
+{
+	if (cv_kartorbijawzsoftdmg.value)
+		return (uint8_t)(cv_kartorbijawzsoftdmg.value); // Just return the raw damage value, since it's part of the cvar
+
+	return DMG_CRASH;
+}
+
 #undef NOMOREWIPEOUTS
 
-boolean K_OrbinautJawzCollide(mobj_t *t1, mobj_t *t2)
+dboolean K_OrbinautJawzCollide(mobj_t *t1, mobj_t *t2)
 {
-	boolean damageitem = false;
-	boolean sprung = false;
+	dboolean damageitem = false;
+	dboolean sprung = false;
 
-	UINT8 orbidamage = K_GetOrbiJawzDamage();
+	uint8_t orbidamage = K_GetOrbiJawzDamage();
+	uint8_t orbisoftdamage = K_GetOrbiJawzSoftDamage();
 
 	if (itempushing && t2->type == MT_RANDOMITEM
 	 && (t1->type == MT_JAWZ_DUD || (t1->type == MT_ORBINAUT && t1->flags2 & MF2_AMBUSH)))
@@ -131,6 +141,13 @@ boolean K_OrbinautJawzCollide(mobj_t *t1, mobj_t *t2)
 		if (t2->player->hyudorotimer)
 			return true; // no interaction
 
+		if (t2->player->smonitortimer)
+		{
+			// t2's player has an S-Monitor, let them plow through us
+			K_ItemDamage(t1, t2, false);
+			return true; // Don't interact past this
+		}
+
 		if (t2->player->flamestore && (K_GetShieldFromPlayer(t2->player) == KSHIELD_FLAME))
 		{
 			// Melt item
@@ -143,6 +160,22 @@ boolean K_OrbinautJawzCollide(mobj_t *t1, mobj_t *t2)
 		}
 		else
 		{
+			if (t1->bubbleplow && (!P_MobjWasRemoved(t1->bubbleplow)) && (t1->bubbleplow->player))
+			{
+				const uint32_t bubbleplow_pid = (uint32_t)(t1->bubbleplow->player - players);
+				const uint32_t victim_pid = (uint32_t)(t2->player - players);
+
+				if (victim_pid == bubbleplow_pid)
+				{
+					// If we're plowing into a Bubble Shield holder, at least tone down the damage a bit...
+					orbidamage = orbisoftdamage;
+
+					// Clean up after ourselves!
+					P_SetTarget(&t1->bubbleplow, NULL);
+					t1->bubbleplowforget = 0;
+				}
+			}
+
 			if ((!P_IsObjectOnGround(t1)) && (!P_IsObjectOnGround(t2)) && ((orbidamage & DMG_TYPEMASK) == DMG_CRASH))
 			{
 				// If *both* the Orbinaut and the player are in the air, activate bumping
@@ -198,9 +231,9 @@ boolean K_OrbinautJawzCollide(mobj_t *t1, mobj_t *t2)
 	return true;
 }
 
-boolean K_BananaBallhogCollide(mobj_t *t1, mobj_t *t2)
+dboolean K_BananaBallhogCollide(mobj_t *t1, mobj_t *t2)
 {
-	boolean damageitem = false;
+	dboolean damageitem = false;
 
 	if (itempushing && t2->type == MT_RANDOMITEM && t1->type == MT_BANANA)
 	{
@@ -230,7 +263,7 @@ boolean K_BananaBallhogCollide(mobj_t *t1, mobj_t *t2)
 		if (t1->type == MT_BANANA && t1->health > 1)
 			S_StartSound(t2, sfx_bsnipe);
 
-		damageitem = true;
+		damageitem = !K_AltShrinkArrowBulletCondition(t2->player);
 
 		if (t2->player->flamestore && (K_GetShieldFromPlayer(t2->player) == KSHIELD_FLAME))
 		{
@@ -277,7 +310,7 @@ boolean K_BananaBallhogCollide(mobj_t *t1, mobj_t *t2)
 	return true;
 }
 
-boolean K_EggItemCollide(mobj_t *t1, mobj_t *t2)
+dboolean K_EggItemCollide(mobj_t *t1, mobj_t *t2)
 {
 	// Push fakes out of other item boxes
 	if (t2->type == MT_RANDOMITEM || t2->type == MT_EGGMANITEM)
@@ -293,6 +326,12 @@ boolean K_EggItemCollide(mobj_t *t1, mobj_t *t2)
 
 		if (t1->health <= 0 || t2->health <= 0)
 			return true;
+
+		if (t2->player->smonitortimer)
+		{
+			// t2's player has an S-Monitor, don't do squat
+			return true;
+		}
 
 		if (!P_CanPickupItem(t2->player, PICKUPITEM_EGGMAN))
 			return true;
@@ -384,10 +423,10 @@ void K_EggMineBounce(mobj_t *t1, mobj_t *t2)
 	}
 }
 
-boolean K_EggMineCollide(mobj_t *t1, mobj_t *t2)
+dboolean K_EggMineCollide(mobj_t *t1, mobj_t *t2)
 {
-	boolean damageitem = false;
-	boolean sprung = false;
+	dboolean damageitem = false;
+	dboolean sprung = false;
 
 	if (t1->health <= 0 || t2->health <= 0)
 		return true;
@@ -474,7 +513,7 @@ boolean K_EggMineCollide(mobj_t *t1, mobj_t *t2)
 	return true;
 }
 
-boolean K_EggMineShieldCollide(mobj_t *t1, mobj_t *t2)
+dboolean K_EggMineShieldCollide(mobj_t *t1, mobj_t *t2)
 {
 	if (t1->health <= 0 || t2->health <= 0)
 		return true;
@@ -496,7 +535,7 @@ boolean K_EggMineShieldCollide(mobj_t *t1, mobj_t *t2)
 	return true;
 }
 
-boolean K_MineCollide(mobj_t *t1, mobj_t *t2)
+dboolean K_MineCollide(mobj_t *t1, mobj_t *t2)
 {
 	if (((t1->target == t2) || (!(t2->flags & (MF_ENEMY|MF_BOSS)) && (t1->target == t2->target))) && (t1->threshold > 0 || (t2->type != MT_PLAYER && t2->threshold > 0)))
 		return true;
@@ -546,7 +585,7 @@ boolean K_MineCollide(mobj_t *t1, mobj_t *t2)
 	return true;
 }
 
-boolean K_MineExplosionCollide(mobj_t *t1, mobj_t *t2)
+dboolean K_MineExplosionCollide(mobj_t *t1, mobj_t *t2)
 {
 	if (t2->player)
 	{
@@ -572,7 +611,7 @@ boolean K_MineExplosionCollide(mobj_t *t1, mobj_t *t2)
 	return true;
 }
 
-boolean K_LandMineCollide(mobj_t *t1, mobj_t *t2)
+dboolean K_LandMineCollide(mobj_t *t1, mobj_t *t2)
 {
 	if (((t1->target == t2) || (!(t2->flags & (MF_ENEMY|MF_BOSS)) && (t1->target == t2->target))) && (t1->threshold > 0 || (t2->type != MT_PLAYER && t2->threshold > 0)))
 		return true;
@@ -642,7 +681,7 @@ boolean K_LandMineCollide(mobj_t *t1, mobj_t *t2)
 
 static mobj_t *lightningSource;
 static fixed_t lightningDist;
-static boolean attractionhipower;
+static dboolean attractionhipower;
 static fixed_t attractionPowerRate;
 
 static inline BlockItReturn_t PIT_ThunderShieldAttack(mobj_t *thing)
@@ -712,7 +751,7 @@ static inline BlockItReturn_t PIT_ThunderShieldAttack(mobj_t *thing)
 
 void K_ThunderShieldAttack(mobj_t *actor, fixed_t size)
 {
-	INT32 bx, by, xl, xh, yl, yh;
+	int32_t xl, xh, yl, yh;
 
 	lightningDist = FixedMul(size, actor->scale);
 	lightningSource = actor;
@@ -725,9 +764,7 @@ void K_ThunderShieldAttack(mobj_t *actor, fixed_t size)
 
 	BMBOUNDFIX (xl, xh, yl, yh);
 
-	for (by = yl; by <= yh; by++)
-		for (bx = xl; bx <= xh; bx++)
-			P_BlockThingsIterator(bx, by, PIT_ThunderShieldAttack);
+	P_DoBlockThingsIterate(xl, yl, xh, yh, PIT_ThunderShieldAttack);
 }
 
 static inline BlockItReturn_t PIT_AttractionShieldAttack(mobj_t *thing)
@@ -802,7 +839,7 @@ static inline BlockItReturn_t PIT_AttractionShieldAttack(mobj_t *thing)
 		if (ATTRACTIONAOEEMP && attractionhipower && thing != lightningSource)
 		{
 			//todo: filter out teammates
-			K_SetPlayerItemCooldown(thing->player, TICRATE * ATTRACTIONAOEEMP, false);
+			K_SetPlayerItemCooldown(thing->player, ATTRACTIONAOEEMP, false);
 		}
 		if (ATTRACTIONAOESHOVE)
 		{
@@ -816,9 +853,9 @@ static inline BlockItReturn_t PIT_AttractionShieldAttack(mobj_t *thing)
 	return BMIT_CONTINUE;
 }
 
-void K_AttractionShieldAttack(mobj_t *actor, fixed_t size, fixed_t powerrate, boolean hipower)
+void K_AttractionShieldAttack(mobj_t *actor, fixed_t size, fixed_t powerrate, dboolean hipower)
 {
-	INT32 bx, by, xl, xh, yl, yh;
+	int32_t xl, xh, yl, yh;
 
 	lightningDist = FixedMul(size, actor->scale);
 	lightningSource = actor;
@@ -833,12 +870,10 @@ void K_AttractionShieldAttack(mobj_t *actor, fixed_t size, fixed_t powerrate, bo
 
 	BMBOUNDFIX (xl, xh, yl, yh);
 
-	for (by = yl; by <= yh; by++)
-		for (bx = xl; bx <= xh; bx++)
-			P_BlockThingsIterator(bx, by, PIT_AttractionShieldAttack);
+	P_DoBlockThingsIterate(xl, yl, xh, yh, PIT_AttractionShieldAttack);
 }
 
-static void K_BubbleShieldCollideDrain(player_t *player, mobj_t *bubble, INT16 dmg)
+static void K_BubbleShieldCollideDrain(player_t *player, mobj_t *bubble, int16_t dmg, dboolean plowing)
 {
 	if (!player)
 	{
@@ -853,7 +888,7 @@ static void K_BubbleShieldCollideDrain(player_t *player, mobj_t *bubble, INT16 d
 	}
 
 	// Damage the shield after an item hit.
-	K_RemoveBubbleHealth(player, dmg);
+	K_RemoveBubbleHealth(player, dmg, plowing);
 
 	if (K_GetShieldFromPlayer(player) == KSHIELD_BUBBLE)
 	{
@@ -869,7 +904,7 @@ static void K_BubbleShieldCollideDrain(player_t *player, mobj_t *bubble, INT16 d
 		player->bubbleblowup /= 2;
 }
 
-boolean K_BubbleShieldReflectSpecialCase(const mobj_t *t)
+dboolean K_BubbleShieldReflectSpecialCase(const mobj_t *t)
 {
 	if ((!t) || (P_MobjWasRemoved(t)))
 		return false; // Object doesn't even exist
@@ -877,7 +912,7 @@ boolean K_BubbleShieldReflectSpecialCase(const mobj_t *t)
 	return t->type == MT_FALLINGROCK; // TODO: Maybe an object flag (MF_BUBBLEREFLECT)?
 }
 
-static boolean K_BubbleReflectingTrapItem(const mobj_t *t)
+static dboolean K_BubbleReflectingTrapItem(const mobj_t *t)
 {
 	// slow orbis are traps
 	if ((t->type == MT_ORBINAUT) && (FixedHypot(t->momx, t->momy) < 24*mapobjectscale))
@@ -888,13 +923,13 @@ static boolean K_BubbleReflectingTrapItem(const mobj_t *t)
 		   t->type == MT_EGGMINE || K_BubbleShieldReflectSpecialCase(t);
 }
 
-static boolean K_StrongPlayerBump(const player_t *player)
+static dboolean K_StrongPlayerBump(const player_t *player)
 {
 	return ((player->invincibilitytimer)
 	    || (player->growshrinktimer > 0));
 }
 
-boolean K_BubbleShieldReflect(mobj_t *t1, mobj_t *t2)
+dboolean K_BubbleShieldReflect(mobj_t *t1, mobj_t *t2)
 {
 	if (t2->threshold && !t2->player)
 		return false;
@@ -911,15 +946,25 @@ boolean K_BubbleShieldReflect(mobj_t *t1, mobj_t *t2)
 		return false;
 	}
 
-	if (t2->player && !K_StrongPlayerBump(t2->player))
+	if (t2->player)
 	{
-		P_Thrust(t2, angle, momentum/2);
-	}
-	else
-	{
-		P_InstaThrust(t2, angle, momentum);
-		if (!t2->player)
-			t2->angle = angle;
+		if (!K_StrongPlayerBump(t2->player))
+		{
+			P_Thrust(t2, angle, momentum/2);
+		}
+		else
+		{
+			P_InstaThrust(t2, angle, momentum);
+			if (!t2->player)
+				t2->angle = angle;
+		}
+
+		if (owner->player)
+		{
+			// Set to 1 to allow bumping pitblame
+			t2->player->incontrol = 1;
+			t2->player->pitblame = owner->player - players;
+		}
 	}
 
 	if (K_BubbleReflectingTrapItem(t2) && (t2->momz * P_MobjFlip(t2) <= 8*t2->scale))
@@ -950,7 +995,7 @@ boolean K_BubbleShieldReflect(mobj_t *t1, mobj_t *t2)
 	return true;
 }
 
-boolean K_BubbleShieldCanReflect(mobj_t *t)
+dboolean K_BubbleShieldCanReflect(mobj_t *t)
 {
 	return (t->type == MT_ORBINAUT || t->type == MT_JAWZ || t->type == MT_JAWZ_DUD
 		|| t->type == MT_BANANA || t->type == MT_EGGMANITEM || t->type == MT_BALLHOG
@@ -959,14 +1004,14 @@ boolean K_BubbleShieldCanReflect(mobj_t *t)
 		|| t->type == MT_PLAYER);
 }
 
-static INT16 K_GetBubbleDamage(mobj_t* itm)
+static int16_t K_GetBubbleDamage(mobj_t* itm)
 {
 	if ((!itm) || (P_MobjWasRemoved(itm)))
 	{
 		return 0;
 	}
 
-	INT16 dmg = BUBBLEITMDAMAGE;
+	int16_t dmg = BUBBLEITMDAMAGE;
 	fixed_t momentum_epsilon = 32*mapobjectscale;
 
 	switch (itm->type)
@@ -1009,7 +1054,53 @@ static INT16 K_GetBubbleDamage(mobj_t* itm)
 	return dmg;
 }
 
-boolean K_BubbleShieldCollide(mobj_t *t1, mobj_t *t2)
+static dboolean K_BubbleShieldKillOnReflect(mobj_t *itm)
+{
+	dboolean killonreflect = false;
+
+	switch (itm->type)
+	{
+	case MT_SINK:
+	case MT_JAWZ:
+	case MT_BANANA:
+	case MT_ORBINAUT:
+	{
+		// Kill certain items on reflect
+		killonreflect = true;
+		break;
+	}
+	default:
+		break;
+	}
+
+	return killonreflect;
+}
+
+static dboolean K_BubbleShieldGetsPlowedBy(mobj_t *itm)
+{
+	if (itm->threshold && !itm->player)
+		return false;
+
+	dboolean plowsbubble = false;
+
+	switch (itm->type)
+	{
+	case MT_ORBINAUT:
+	{
+		// If this is an Orbi snipe, this plows
+		if (K_GetBubbleDamage(itm) >= MAXBUBBLEHEALTH)
+			plowsbubble = true;
+
+		break;
+	}
+	default:
+		break;
+	}
+
+	return plowsbubble;
+}
+
+dboolean K_BubbleShieldCollide(mobj_t *t1, mobj_t *t2)
 {
 	// don't bump yourself
 	if (t1->target == t2)
@@ -1017,25 +1108,41 @@ boolean K_BubbleShieldCollide(mobj_t *t1, mobj_t *t2)
 
 	if (K_BubbleShieldCanReflect(t2))
 	{
-		boolean reflected = K_BubbleShieldReflect(t1, t2);
+		dboolean plowme = (cv_kartbubble_pierceshield.value) ? K_BubbleShieldGetsPlowedBy(t2) : false;
 
-		if (reflected)
+		dboolean reflected = (plowme) ? false : K_BubbleShieldReflect(t1, t2);
+		dboolean killonreflect = (plowme) ? false : ((cv_kartbubble_killonreflect.value) ? K_BubbleShieldKillOnReflect(t2) : false);
+
+		if (reflected || plowme)
 		{
 			// Drain my stuff please.
 			if ((!P_MobjWasRemoved(t1)) && (t1->target) && (t1->target->player))
 			{
+				if (plowme)
+				{
+					P_SetTarget(&t2->bubbleplow, t1->target);
+					t2->bubbleplowforget = (3 * TICRATE) / 2;
+				}
+
+				const dboolean confirmplow = (plowme && K_CheckBubblePlow(t2, t1->target) && K_IsBubbleDefending(t1->target->player));
+
 				K_BubbleShieldCollideDrain(t1->target->player,
 							   t1,
-							   K_GetBubbleDamage(t2));
+							   K_GetBubbleDamage(t2), confirmplow);
+
+				if ((!P_MobjWasRemoved(t2)) && killonreflect)
+				{
+					K_ItemDamage(t2, t1, true);
+				}
 			}
 		}
 
-		return reflected;
+		return (reflected || plowme);
 	}
 
 	if (t2->flags & MF_SHOOTABLE)
 	{
-		boolean shootable = P_DamageMobj(t2, t1, t1->target, 1, DMG_NORMAL);
+		dboolean shootable = P_DamageMobj(t2, t1, t1->target, 1, DMG_NORMAL);
 
 		if (shootable)
 		{
@@ -1046,7 +1153,7 @@ boolean K_BubbleShieldCollide(mobj_t *t1, mobj_t *t2)
 			{
 				K_BubbleShieldCollideDrain(t1->target->player,
 							   t1,
-							   K_GetBubbleDamage(t2));
+							   K_GetBubbleDamage(t2), false);
 			}
 		}
 
@@ -1057,7 +1164,7 @@ boolean K_BubbleShieldCollide(mobj_t *t1, mobj_t *t2)
 	return true;
 }
 
-boolean K_KitchenSinkCollide(mobj_t *t1, mobj_t *t2)
+dboolean K_KitchenSinkCollide(mobj_t *t1, mobj_t *t2)
 {
 	if (((t1->target == t2) || (!(t2->flags & (MF_ENEMY|MF_BOSS)) && (t1->target == t2->target))) && (t1->threshold > 0 || (t2->type != MT_PLAYER && t2->threshold > 0)))
 		return true;
@@ -1072,9 +1179,10 @@ boolean K_KitchenSinkCollide(mobj_t *t1, mobj_t *t2)
 		S_StartSound(NULL, sfx_bsnipe); //let all players hear it.
 		S_StartSound(NULL, sfx_cgot); //let all players hear it.
 
-		HU_SetCEchoFlags(0);
-		HU_SetCEchoDuration(5);
-		HU_DoCEcho(va("%s\\was hit by a kitchen sink.\\\\\\\\", player_names[t2->player-players]));
+		//HU_SetCEchoFlags(0);
+		//HU_SetCEchoDuration(5);
+		//HU_DoCEcho(va("%s\\was hit by a kitchen sink.\\\\\\\\", player_names[t2->player-players]));
+		K_AddMessage(va("%s was hit by a kitchen sink.", player_names[t2->player-players]), true, false, false);
 		I_OutputMsg("%s was hit by a kitchen sink.\n", player_names[t2->player-players]);
 
 		P_PlayerRingBurst(t2->player, t2->player->rings);
@@ -1092,7 +1200,7 @@ boolean K_KitchenSinkCollide(mobj_t *t1, mobj_t *t2)
 	return true;
 }
 
-boolean K_FallingRockCollide(mobj_t *t1, mobj_t *t2)
+dboolean K_FallingRockCollide(mobj_t *t1, mobj_t *t2)
 {
 	if ((t2->player && (G_CompatLevel(0x0008) || !t2->player->hyudorotimer)) || t2->type == MT_FALLINGROCK)
 	{
@@ -1100,19 +1208,18 @@ boolean K_FallingRockCollide(mobj_t *t1, mobj_t *t2)
 		{
 			K_SetHitThing(t1, t2);
 		}
-		else if (!t2->player->justbumped)
+		else if (!t2->player->justshoved)
 		{
 			// masakit feels like rocks
 			K_ShoveObject(t2, t1, 16*t2->scale);
 			K_SpawnBumpEffect(t2);
-			t2->player->justbumped = 6;
 		}
 	}
 
 	return true;
 }
 
-boolean K_SMKIceBlockCollide(mobj_t *t1, mobj_t *t2)
+dboolean K_SMKIceBlockCollide(mobj_t *t1, mobj_t *t2)
 {
 	if (!(t2->flags & MF_SOLID || t2->flags & MF_SHOOTABLE || t2->flags & MF_BOUNCE))
 		return true;
@@ -1140,21 +1247,21 @@ boolean K_SMKIceBlockCollide(mobj_t *t1, mobj_t *t2)
 	return false;
 }
 
-boolean K_PvPTouchDamage(mobj_t *t1, mobj_t *t2)
+dboolean K_PvPTouchDamage(mobj_t *t1, mobj_t *t2)
 {
 	// What the fuck is calling this with stale refs? Whatever, validation's cheap.
 	if (P_MobjWasRemoved(t1) || P_MobjWasRemoved(t2) || !t1->player || !t2->player)
 		return false;
 
-	const boolean flameT1 = ((t1->player->flamestore >= FLAMESTOREMAX-1) && (t1->player->flametimer > 0));
-	const boolean flameT2 = ((t2->player->flamestore >= FLAMESTOREMAX-1) && (t2->player->flametimer > 0));
-	const boolean hyudoroT1 = (t1->player->hyudorotimer > 0);
-	const boolean hyudoroT2 = (t2->player->hyudorotimer > 0);
+	const dboolean flameT1 = ((t1->player->flamestore >= FLAMESTOREMAX-1) && (t1->player->flametimer > 0));
+	const dboolean flameT2 = ((t2->player->flamestore >= FLAMESTOREMAX-1) && (t2->player->flametimer > 0));
+	const dboolean hyudoroT1 = (t1->player->hyudorotimer > 0);
+	const dboolean hyudoroT2 = (t2->player->hyudorotimer > 0);
 
-	boolean t1Condition = false;
-	boolean t2Condition = false;
+	dboolean t1Condition = false;
+	dboolean t2Condition = false;
 
-	UINT8 invindamage = INVINDAMAGE;
+	uint8_t invindamage = INVINDAMAGE;
 
 	if (invindamage)
 	{
@@ -1345,7 +1452,7 @@ boolean K_PvPTouchDamage(mobj_t *t1, mobj_t *t2)
 	t2Condition = (t2->player->attractionattack && t2->player->attractionattack_hipower && (K_GetShieldFromPlayer(t1->player) != KSHIELD_BUBBLE));
 	if (t1Condition == true && t2Condition == false)
 	{
-		UINT8 damage = DMG_FLIPOVER;
+		uint8_t damage = DMG_FLIPOVER;
 
 		if (gametypes[gametype]->rules & GTR_BUMPERS)
 			damage |= DMG_STEAL;
@@ -1354,7 +1461,7 @@ boolean K_PvPTouchDamage(mobj_t *t1, mobj_t *t2)
 	}
 	else if (t1Condition == false && t2Condition == true)
 	{
-		UINT8 damage = DMG_FLIPOVER;
+		uint8_t damage = DMG_FLIPOVER;
 
 		if (gametypes[gametype]->rules & GTR_BUMPERS)
 			damage |= DMG_STEAL;

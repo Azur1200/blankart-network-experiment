@@ -43,102 +43,110 @@
 #include "lua_hud.h"
 #include "lua_hook.h"
 
+#include "m_animkeyframe.h"
+
 // Stage of animation:
 // 0 = text, 1 = art screen
-INT32 finalecount;
-INT32 titlescrollxspeed = 16;
-INT32 titlescrollyspeed = 0;
-boolean titlemapinaction = false;
+int32_t finalecount;
+int32_t titlescrollxspeed = 16;
+int32_t titlescrollyspeed = 0;
+dboolean titlemapinaction = false;
 
-static INT32 timetonext; // Delay between screen changes
+static int32_t timetonext; // Delay between screen changes
 
 static tic_t animtimer; // Used for some animation timings
 static tic_t credbgtimer; // Credits background
-static INT16 skullAnimCounter; // Prompts: Chevron animation
+static int16_t skullAnimCounter; // Prompts: Chevron animation
 
 static tic_t stoptimer;
 
-static boolean keypressed = false;
+static dboolean keypressed = false;
 
-INT32 menuanimtimer; // Title screen: background animation timing
+int32_t menuanimtimer; // Title screen: background animation timing
 mobj_t *titlemapcameraref = NULL;
 
 // menu presentation state
 char curbgname[9];
-SINT8 curfadevalue;
-INT32 curbgcolor;
-INT32 curbgxspeed;
-INT32 curbgyspeed;
-boolean curbghide;
-boolean hidetitlemap;		// WARNING: set to false by M_SetupNextMenu and M_ClearMenus
+int8_t curfadevalue;
+int32_t curbgcolor;
+int32_t curbgxspeed;
+int32_t curbgyspeed;
+dboolean curbghide;
+dboolean hidetitlemap;		// WARNING: set to false by M_SetupNextMenu and M_ClearMenus
+dboolean sawfullcredits = false;
 
 #if 0
-static UINT8  laststaff = 0;
+static uint8_t  laststaff = 0;
 #endif
-//static UINT8  curDemo = 0;
-static UINT32 demoDelayLeft;
-static UINT32 demoIdleLeft;
+//static uint8_t  curDemo = 0;
+static uint32_t demoDelayLeft;
+static uint32_t demoIdleLeft;
 
 // customizable title screen graphics
 
-ttmode_enum ttmode = TTMODE_KART;
-UINT8 ttscale = 1; // FRACUNIT / ttscale
+ttmode_enum ttmode = TTMODE_BLAN;
+uint8_t ttscale = 1; // FRACUNIT / ttscale
 // ttmode user vars
 char ttname[9];
-INT16 ttx = 0;
-INT16 tty = 0;
-INT16 ttloop = -1;
-UINT16 tttics = 1;
+int16_t ttx = 0;
+int16_t tty = 0;
+int16_t ttloop = -1;
+uint16_t tttics = 1;
 
-boolean curhidepics;
+dboolean curhidepics;
 ttmode_enum curttmode;
-UINT8 curttscale;
+uint8_t curttscale;
 // ttmode user vars
 char curttname[9];
-INT16 curttx;
-INT16 curtty;
-INT16 curttloop;
-UINT16 curtttics;
+int16_t curttx;
+int16_t curtty;
+int16_t curttloop;
+uint16_t curtttics;
 
 // ttmode kart
 static patch_t *ttbanner; // SONIC ROBO BLAST 2
 static patch_t *ttkart; // *vroom* KART
+
 static patch_t *ttcheckers; // *vroom* KART
 static patch_t *ttkflash; // flash screen
+
+// ttmode blan
+static patch_t *ttblanoverlay;
+static patch_t *ttblanchara[3];
 
 #define NOWAY
 
 #ifdef NOWAY
 static patch_t *driver[2]; // Driving character on the waiting screen
-static UINT8 *waitcolormap; // colormap for the spinning character
+static uint8_t *waitcolormap; // colormap for the spinning character
 #endif
 
 // ttmode user
 static patch_t *ttuser[TTMAX_USER];
-static INT32 ttuser_count = 0;
+static int32_t ttuser_count = 0;
 
 //
 // PROMPT STATE
 //
-boolean promptactive = false;
+dboolean promptactive = false;
 static mobj_t *promptmo;
-static INT16 promptpostexectag;
-static boolean promptblockcontrols;
+static int16_t promptpostexectag;
+static dboolean promptblockcontrols;
 static char *promptpagetext = NULL;
-static INT32 callpromptnum = INT32_MAX;
-static INT32 callpagenum = INT32_MAX;
-static INT32 callplayer = INT32_MAX;
+static int32_t callpromptnum = INT32_MAX;
+static int32_t callpagenum = INT32_MAX;
+static int32_t callplayer = INT32_MAX;
 
 //
 // CUTSCENE TEXT WRITING
 //
 static const char *cutscene_basetext = NULL;
 static char cutscene_disptext[1024];
-static INT32 cutscene_baseptr = 0;
-static INT32 cutscene_writeptr = 0;
-static INT32 cutscene_textcount = 0;
-static INT32 cutscene_textspeed = 0;
-static UINT8 cutscene_boostspeed = 0;
+static int32_t cutscene_baseptr = 0;
+static int32_t cutscene_writeptr = 0;
+static int32_t cutscene_textcount = 0;
+static int32_t cutscene_textspeed = 0;
+static uint8_t cutscene_boostspeed = 0;
 static tic_t cutscene_lasttextwrite = 0;
 
 // STJR Intro
@@ -151,9 +159,9 @@ static huddrawlist_h luahuddrawlist_title;
 // Use the typical string drawing functions to display it.
 // Returns 0 if \0 is reached (end of input)
 //
-static UINT8 F_WriteText(void)
+static uint8_t F_WriteText(void)
 {
-	INT32 numtowrite = 1;
+	int32_t numtowrite = 1;
 	const char *c;
 	tic_t ltw = I_GetTime();
 
@@ -183,15 +191,15 @@ static UINT8 F_WriteText(void)
 			return 0;
 
 		// \xA0 - \xAF = change text speed
-		if ((UINT8)*c >= 0xA0 && (UINT8)*c <= 0xAF)
+		if ((uint8_t)*c >= 0xA0 && (uint8_t)*c <= 0xAF)
 		{
-			cutscene_textspeed = (INT32)((UINT8)*c - 0xA0);
+			cutscene_textspeed = (int32_t)((uint8_t)*c - 0xA0);
 			continue;
 		}
 		// \xB0 - \xD2 = delay character for up to one second (35 tics)
-		else if ((UINT8)*c >= 0xB0 && (UINT8)*c <= (0xB0+TICRATE-1))
+		else if ((uint8_t)*c >= 0xB0 && (uint8_t)*c <= (0xB0+TICRATE-1))
 		{
-			cutscene_textcount = (INT32)((UINT8)*c - 0xAF);
+			cutscene_textcount = (int32_t)((uint8_t)*c - 0xAF);
 			numtowrite = 0;
 			continue;
 		}
@@ -199,7 +207,7 @@ static UINT8 F_WriteText(void)
 		cutscene_disptext[cutscene_writeptr++] = *c;
 
 		// Ignore other control codes (color)
-		if ((UINT8)*c < 0x80)
+		if ((uint8_t)*c < 0x80)
 			--numtowrite;
 	}
 	// Reset textcount for next tic based on speed
@@ -226,11 +234,11 @@ static void F_NewCutscene(const char *basetext)
 // F_TitleBGScroll
 //
 
-void F_TitleBGScroll(INT32 scrollspeed, INT32 ticker)
+void F_TitleBGScroll(int32_t scrollspeed, int32_t ticker)
 {
-	INT32 x, y, w;
+	int32_t x, y, w;
 	patch_t *pat, *pat2;
-	INT32 anim2 = 0;
+	int32_t anim2 = 0;
 
 	pat = W_CachePatchName("TITLEBG1", PU_CACHE);
 	pat2 = W_CachePatchName("TITLEBG2", PU_CACHE);
@@ -238,8 +246,8 @@ void F_TitleBGScroll(INT32 scrollspeed, INT32 ticker)
 	w = (vid.scaledwidth << FRACBITS);
 
 	// The scroll offset MUST be clamped before shifting by FRACBITS, or else it'll overflow in about 3 minutes
-	animtimer = ((((ticker * scrollspeed) % (SHORT(pat->width)*16))<<FRACBITS) + (R_GetTimeFrac(RTF_MENU) * scrollspeed))/16;
-	anim2 = (SHORT(pat2->width)<<FRACBITS) - ((((ticker * scrollspeed) % (SHORT(pat2->width)*16))<<FRACBITS) + (R_GetTimeFrac(RTF_MENU) * scrollspeed))/16;
+	animtimer = ((((ticker * scrollspeed) % (LSBF_SHORT(pat->width)*16))<<FRACBITS) + (R_GetTimeFrac(RTF_MENU) * scrollspeed))/16;
+	anim2 = (LSBF_SHORT(pat2->width)<<FRACBITS) - ((((ticker * scrollspeed) % (LSBF_SHORT(pat2->width)*16))<<FRACBITS) + (R_GetTimeFrac(RTF_MENU) * scrollspeed))/16;
 
 	// SRB2Kart: F_DrawPatchCol is over-engineered; recoded to be less shitty and error-prone
 	if (rendermode != render_none)
@@ -251,15 +259,15 @@ void F_TitleBGScroll(INT32 scrollspeed, INT32 ticker)
 		while (x < w)
 		{
 			V_DrawFixedPatch(x, y, FRACUNIT, V_SNAPTOTOP|V_SNAPTOLEFT, pat, NULL);
-			x += SHORT(pat->width)<<FRACBITS;
+			x += LSBF_SHORT(pat->width)<<FRACBITS;
 		}
 
 		x = -anim2;
-		y = (BASEVIDHEIGHT - SHORT(pat2->height))<<FRACBITS;
+		y = (BASEVIDHEIGHT - LSBF_SHORT(pat2->height))<<FRACBITS;
 		while (x < w)
 		{
 			V_DrawFixedPatch(x, y, FRACUNIT, V_SNAPTOBOTTOM|V_SNAPTOLEFT, pat2, NULL);
-			x += SHORT(pat2->width)<<FRACBITS;
+			x += LSBF_SHORT(pat2->width)<<FRACBITS;
 		}
 	}
 
@@ -267,13 +275,28 @@ void F_TitleBGScroll(INT32 scrollspeed, INT32 ticker)
 	W_UnlockCachedPatch(pat2);
 }
 
+void F_BlanTitleBG(int32_t ticker)
+{
+	patch_t *ttblanback;
+	ttblanback = W_CachePatchName("BKBACK00", PU_CACHE);
+
+	int32_t w = (vid.scaledwidth << FRACBITS);
+	int32_t h = (vid.scaledheight << FRACBITS);
+	fixed_t horzscale = FixedDiv(w, LSBF_SHORT(ttblanback->width)<<FRACBITS);
+	fixed_t vertscale = FixedDiv(h, LSBF_SHORT(ttblanback->height)<<FRACBITS);
+	
+	V_DrawFixedPatch(0, 0, max(horzscale, vertscale), V_SNAPTOTOP|V_SNAPTOLEFT, ttblanback, 
+		R_GetTranslationColormap(TC_RAINBOW, SKINCOLOR_NAVY, GTC_MENUCACHE));
+	
+	W_UnlockCachedPatch(ttblanback);
+}
 
 // =============
 //  INTRO SCENE
 // =============
 #define NUMINTROSCENES 2
-INT32 intro_scenenum = 0;
-INT32 intro_curtime = 0;
+int32_t intro_scenenum = 0;
+int32_t intro_curtime = 0;
 
 const char *introtext[NUMINTROSCENES];
 
@@ -284,7 +307,7 @@ static tic_t introscenetime[NUMINTROSCENES] =
 };
 
 // custom intros
-void F_StartCustomCutscene(INT32 cutscenenum, boolean precutscene, boolean resetplayer);
+void F_StartCustomCutscene(int32_t cutscenenum, dboolean precutscene, dboolean resetplayer);
 
 void F_StartIntro(void)
 {
@@ -327,10 +350,10 @@ void F_StartIntro(void)
 //
 static void F_IntroDrawScene(void)
 {
-	boolean highres = true;
-	INT32 cx = 8, cy = 128;
+	dboolean highres = true;
+	int32_t cx = 8, cy = 128;
 	patch_t *background = NULL;
-	INT32 bgxoffs = 0;
+	int32_t bgxoffs = 0;
 
 	// DRAW A FULL PIC INSTEAD OF FLAT!
 	if (intro_scenenum == 0)
@@ -411,10 +434,10 @@ void F_IntroTicker(void)
 		else if (finalecount == 47)
 		{
 			// Need to use M_Random otherwise it always uses the same sound
-			INT32 rskin = M_RandomKey(numskins);
-			UINT8 rtaunt = M_RandomKey(2);
+			int32_t rskin = M_RandomKey(numskins);
+			uint8_t rtaunt = M_RandomKey(2);
 
-			sfxenum_t rsound = skins[rskin].voices[0].boost[rtaunt];
+			sfxenum_t rsound = skins[rskin]->voices[0].boost[rtaunt];
 			S_StartSound(NULL, rsound);
 		}
 	}
@@ -446,10 +469,10 @@ void F_IntroTicker(void)
 			// Sakura: Yama
 			// Doomguy: Minenice
 			char chars[6][10] = {"tails", "chao", "aiai", "sakura", "doom"};
-			SINT8 random = M_RandomRange(0, 4);
-			const INT32 rskin = R_SkinAvailable(chars[random]);
+			int8_t random = M_RandomRange(0, 4);
+			const int32_t rskin = R_SkinAvailable(chars[random]);
 			
-			sfxenum_t rsound = skins[rskin].voices[0].win;
+			sfxenum_t rsound = skins[rskin]->voices[0].win;
 			S_StartSound(NULL, sfx_flgcap);
 			S_StartSound(NULL, rsound);
 		}
@@ -470,9 +493,9 @@ void F_IntroTicker(void)
 //
 // F_IntroResponder
 //
-boolean F_IntroResponder(event_t *event)
+dboolean F_IntroResponder(event_t *event)
 {
-	INT32 key = event->data1;
+	int32_t key = event->data1;
 
 	// remap virtual keys (mouse & joystick buttons)
 	switch (key)
@@ -523,7 +546,7 @@ boolean F_IntroResponder(event_t *event)
 // =========
 //  CREDITS
 // =========
-static const char *credits[] = {
+const char *credits[] = {
 	"\1SRB2Kart",
 	"\1Credits",
 	"",
@@ -658,7 +681,7 @@ static const char *credits[] = {
 	"Kart Krew",
 	"",
 	"\1In Memory of",
-	"\"Tyler52\"",
+	"\2\"Tyler52\"",
 	"",
 	"",
 	"\1Thank you",
@@ -670,9 +693,9 @@ static const char *credits[] = {
 #define CREDITS_RIGHT ((BASEVIDWIDTH) - 8)
 
 static struct {
-	UINT32 x, y;
+	uint32_t x, y;
 	const char *patch;
-	UINT8 colorize;
+	uint8_t colorize;
 } credits_pics[] = {
 	// We don't have time to be fancy, let's just colorize some item sprites :V
 	{224, 80+(216* 1), "K_ITJAWZ", SKINCOLOR_CREAMSICLE},
@@ -729,7 +752,7 @@ void F_StartCredits(void)
 
 void F_CreditDrawer(void)
 {
-	UINT16 i;
+	uint16_t i;
 	fixed_t y = (80<<FRACBITS) - 5*(animtimer<<FRACBITS)/8;
 
 	V_DrawFill(0, 0, BASEVIDWIDTH, BASEVIDHEIGHT, 31);
@@ -743,7 +766,7 @@ void F_CreditDrawer(void)
 	// Draw pictures
 	for (i = 0; credits_pics[i].patch; i++)
 	{
-		UINT8 *colormap = NULL;
+		uint8_t *colormap = NULL;
 		fixed_t sc = FRACUNIT>>1;
 
 		if (credits_pics[i].colorize != SKINCOLOR_NONE)
@@ -771,6 +794,12 @@ void F_CreditDrawer(void)
 				V_DrawCreditString((160 - (V_CreditStringWidth(&credits[i][1])>>1))<<FRACBITS, y, 0, &credits[i][1]);
 			y += 30<<FRACBITS;
 			break;
+		case 2:
+			// This calls the Tyler memorial in the full credits, but that's hardcoded here
+			// This'd otherwise cause an unneeded stringdance, which was funny, but...
+			if (y>>FRACBITS > -10)
+				V_DrawStringAtFixed(32<<FRACBITS, y, V_ALLOWLOWERCASE,  &credits[i][1]);
+			break;
 		default:
 			if (y>>FRACBITS > -10)
 				V_DrawStringAtFixed(32<<FRACBITS, y, V_ALLOWLOWERCASE, credits[i]);
@@ -785,7 +814,7 @@ void F_CreditDrawer(void)
 void F_CreditTicker(void)
 {
 	// "Simulate" the drawing of the credits so that dedicated mode doesn't get stuck
-	UINT16 i;
+	uint16_t i;
 	fixed_t y = (80<<FRACBITS) - 5*(animtimer<<FRACBITS)/8;
 
 	// Draw credits text on top
@@ -819,9 +848,9 @@ void F_CreditTicker(void)
 		F_StartGameEvaluation();
 }
 
-boolean F_CreditResponder(event_t *event)
+dboolean F_CreditResponder(event_t *event)
 {
-	INT32 key = event->data1;
+	int32_t key = event->data1;
 
 	// remap virtual keys (mouse & joystick buttons)
 	switch (key)
@@ -883,6 +912,7 @@ boolean F_CreditResponder(event_t *event)
 //  BLANCREDITS
 // ============
 
+// Without the "Thanks for playing!" text, due to the full credits
 const char *blancredits[] = {
 	"\1BlanKart",
 	"\1Credits",
@@ -894,10 +924,16 @@ const char *blancredits[] = {
 	"\"Indev\"",
 	"\"yama\"",
 	"\"minenice\"",
+	"\"Zeke\"", // Mouse support
 	"",
 	"\1Support Programming",
 	"\"hayaunderscore\" aka \"DeltaKanyx\"",
 	"\"WumboSpasm\"",
+	"",
+	"\1\"Vehicles\" System",
+	"\"GenericHeroGuy\"",
+	"\"minenice\"",
+	"\"yama\"",
 	"",
 	"\1Item Programming",
 	"\"NepDisk\"",
@@ -921,7 +957,7 @@ const char *blancredits[] = {
 	"Kart Krew Dev",
 	"Ronald \"Eidolon\" Kinard", // Interp, Virtual keyboard, So many other things
 	"\"Lat'\"", // Followers, Virutal Keyboard
-	"\"JugadorXEI\"",
+	"\"JugadorXEI\"", // A whole lot :holdingbugtears:
 	"\"Kimberly\"",
 	"\"Chearii\"",
 	"\"hayaunderscore\" aka \"DeltaKanyx\"",
@@ -930,12 +966,12 @@ const char *blancredits[] = {
 	"AJ \"Tyron\" Martinez", // Horncode, PT_SAY, RRID, Virtual Keyboard
 	"\"Superstarxalien\"", // Horncode
 	"\"Freaky Mutant Man\"", // Color profiles menu
-	"\"blondedradio\"", // Screen-tracking item roulette, Sonic Riders Race ticker
+	"\"blondedradio\"", // Screen-tracking item roulette, Sonic Riders Race ticker, HUD Feed
 	"\"Antoine De Grandpré\"", // Zero Deadzone fix
 	"\"Skirlez\"", // PT_SAY packet fixes
 	"Sally \"TehRealSalt\" Cochenour", // Map Buffer rewrite, Voting rewrites
 	"\"Jartha\"", // Various bugfixes, RRID, Virtual Keyboard
-	"\"Lat'\"", // Virtual Keyboard
+	"\"Jisk\"", // K_AddMessage Lua exposure
 	"",
 	"\1Item Design",
 	"\"NepDisk\"",
@@ -946,7 +982,6 @@ const char *blancredits[] = {
 	"",
 	"\1Design Support",
 	"\"Rim Jobless\"",
-	"\"JonUD\"",
 	"\"luna\"",
 	"\"White Mage (guy who picked up controller)\"",
 	"\"minenice\"",
@@ -954,15 +989,74 @@ const char *blancredits[] = {
 	"\"merritt\"",
 	"\"Sunflower\" aka \"AnimeSonic\"",
 	"",
-	"\1New Item Art",
+	"\1Logo Design",
+	"\"ArtoMeister\"",
+	"\"merritt\"",
 	"\"Spee\"",
-	"\"Jin\"",
+	"\"yama\"",
+	"",
+	"\1Title Illustration",
+	"\"zichow4evr\"",
+	"",
+	"\1Menu Background Artwork",
+	"Lillie aka \"triangularity\"",
+	"",
+	"\1Vehicle Design", // ...the indev talks in question. Surprise!
+	"\"StarrydustNova\"", // Blan Kart M
+	"\"joshyflip\"", // Blan Kart M
+	"\"Spee\"", // Blan Kart M
+	"\"ArtoMeister\"", // Hang-on Bike
+	"\"PX8916\"", // Blan Kart S
+	"",
+	"\1Character Artwork",
+	"\"StarrydustNova\"", // Sonic
+	"\"joshyflip\"", // Sonic
+	"\"yama\"", // Sonic
+	"\"ArtoMeister\"", // Sakura
+	"\"minenice\"", // Arisa
+	"",
+	"\1Map Design",
+	"\"SGNRyan\"",
+	"\"AracadeStriker\"",
+	"Lillie aka \"triangularity\"",
+	"\"Mayo\"",
+	"\"StarrydustNova\"",
+	"\"Phoenix\"",
+	"\"yama\"",
+	"",
+	"\1Map Textures",
+	"\"SGNRyan\"",
+	"\"StarrydustNova\"",
+	"\"yama\"",
+	"\"ArtoMeister\"",
+	"",
+	"\1Map Object Artwork",
+	"\"yama\"",
+	"\"Miguelius256\"",
+	"",
+  	"\1Map Quality Assurance",
+	"\"merritt\"",
+	"\"SGNRyan\"",
+	"\"luna\"",
+	"\"Mayo\"",
+	"\"MotoBugger\"",
+	"\"Rim Jobless\"",
+	"\"White Mage (guy who picked up controller)\"",
+	"\"rigged\"",
+	"\"StarrydustNova\"",
+	"\"yama\"",
+	"\"Gemini0\"",
+	"",
+	"\1New Item Art",
+	"\"Spee\"", // Double jawz, the various bananas, the icons from HitList, new landmine sprite
+	"\"Jin\"", // Double Sneakers
 	"\"NepDisk\"",
 	"\"Mayo\"",
 	"\"yama\"",
 	"\"minenice\"",
 	"\"Mompi\"",
 	"\"Chuckles troll\"", // Attraction Shield, S-Monitor
+	"\"TetraCT\" aka \"CoolThok\"", // Egg Mine HUD graphics
 	"",
 	"\1New HUD Art",
 	"\"Spee\"",
@@ -977,12 +1071,11 @@ const char *blancredits[] = {
 	"\"RetroStation\"",
 	"\"StarrydustNova\"",
 	"\"joshyflip\"",
-	"\"Chuckles troll\"", // Timer icons for: Attraction Shield, S-Monitor
+	"\"Chuckles troll\"", // Timer icon for: S-Monitor
+	"\"yama\"", // Rank graphics
 	"",
 	"\1New Misc Art",
 	"\"scizor300\"",
-	"\"StarrydustNova\"", // Per some indev talks. Can't reveal the secrets yet!
-	"\"joshyflip\"", // Per some indev talks. Can't reveal the secrets yet!
 	"\"ArtoMeister\"", // "Bad waypoint" graphic
 	"",
 	"\1Additional Assets",
@@ -1001,7 +1094,7 @@ const char *blancredits[] = {
 	"\"luna\"",
 	"\"Super Chris\"",
 	"\"Sunflower\" aka \"AnimeSonic\"",
-	"\"CoolThok\"",
+	"\"TetraCT\" aka \"CoolThok\"",
 	"\"Phoenix\"",
 	"",
 	// Anyone who's been directly involved with getting rid of SIGSEGV
@@ -1026,7 +1119,6 @@ const char *blancredits[] = {
 	"\"Indev\"",
 	"\"GenericHeroGuy\"",
 	"\"Sunflower\" aka \"AnimeSonic\"",
-	"\"JonUD\"",
 	"\"MotoBugger\"",
 	"\"Toad The Fungus\"",
 	"\"yama\"",
@@ -1065,13 +1157,17 @@ const char *blancredits[] = {
 	"Sunflower's Garden",
 	"The Moe Mansion and Birdhouse Team",
 	"SRB2Kart Saturn Contributors",
+	NULL
+};
+
+static const char *thankstext[] = {
 	"",
 	"",
 	"\1Thank you",
-	"\1for playing!",
-
-	NULL,
+	"\1for playing!"
 };
+
+static const char** realblancredits;
 
 void F_BlanStartCredits(void)
 {
@@ -1079,6 +1175,53 @@ void F_BlanStartCredits(void)
 
 	// Just in case they're open ... somehow
 	M_ClearMenus(true);
+
+	// Allocate the credits string
+
+	const size_t blancreds_size = sizeof(blancredits) + sizeof(thankstext) - sizeof(const char*);
+	const size_t blancreds_fullsize = blancreds_size + sizeof(const char*);
+
+	if (!realblancredits)
+	{
+		realblancredits = malloc(blancreds_fullsize);
+	}
+	else
+	{
+		realblancredits = realloc(realblancredits, blancreds_fullsize);
+	}
+
+	memset(realblancredits, 0, blancreds_fullsize);
+
+	size_t ptr_pos = 0;
+	size_t copylen = (sizeof(blancredits) / sizeof(blancredits[1])) - 1;
+	size_t i = 0;
+	const size_t capacity = (blancreds_size / sizeof(const char*));
+
+	// Copy the credits string the shitty bruteforce way...
+	for (i = 0; i < copylen; i++)
+	{
+		if (capacity <= ptr_pos)
+		{
+			I_Error("F_BlanStartCredits: pointer position exceeds capacity of %lu", capacity);
+		}
+
+		realblancredits[ptr_pos] = blancredits[i];
+
+		if (i < (copylen - 1))
+			ptr_pos++;
+	}
+
+	copylen = (sizeof(thankstext) / sizeof(thankstext[1]));
+	for (i = 0; i < copylen; i++)
+	{
+		if (capacity <= ptr_pos)
+		{
+			I_Error("F_BlanStartCredits: pointer position exceeds capacity of %lu", capacity);
+		}
+
+		realblancredits[ptr_pos] = thankstext[i];
+		ptr_pos++;
+	}
 
 	if (creditscutscene)
 	{
@@ -1129,7 +1272,7 @@ void F_StartSecretCredits(void)
 
 static void F_DrawDiagCubes(void)
 {
-	INT32 j;
+	int32_t j;
 	for (j = -4; j < 5; j++)
 	{
 		//Up Cubes
@@ -1147,7 +1290,7 @@ static void F_DrawDiagCubes(void)
 
 void F_BlanCreditDrawer(void)
 {
-	UINT8 i;
+	uint8_t i;
 	fixed_t y = (80<<FRACBITS) - 5*(animtimer<<FRACBITS)/8;
 	fixed_t yscroll = FixedMul(32<<FRACBITS, FixedDiv(credbgtimer%TICRATE, TICRATE));
 
@@ -1155,22 +1298,25 @@ void F_BlanCreditDrawer(void)
 	V_DrawSciencePatch(0, 0 - yscroll, V_SNAPTOTOP, W_CachePatchName("CREDTILE", PU_CACHE), FRACUNIT);
 	V_DrawFillConsoleMap(-100,-100,vid.width, vid.height,0);
 
+	if (!realblancredits)
+		return;
+
 	// Draw credits text on top
-	for (i = 0; blancredits[i]; i++)
+	for (i = 0; realblancredits[i]; i++)
 	{
-		switch(blancredits[i][0])
+		switch(realblancredits[i][0])
 		{
 		case 0:
 			y += 80<<FRACBITS;
 			break;
 		case 1:
 			if (y>>FRACBITS > -20)
-				V_DrawCenteredStringAtFixed(160<<FRACBITS, y, 0, &blancredits[i][1]);
+				V_DrawCenteredStringAtFixed(160<<FRACBITS, y, 0, &realblancredits[i][1]);
 			y += 20<<FRACBITS;
 			break;
 		default:
 			if (y>>FRACBITS > -10)
-				V_DrawCenteredStringAtFixed(160<<FRACBITS, y, V_ALLOWLOWERCASE, blancredits[i]);
+				V_DrawCenteredStringAtFixed(160<<FRACBITS, y, V_ALLOWLOWERCASE, realblancredits[i]);
 			y += 12<<FRACBITS;
 			break;
 		}
@@ -1184,13 +1330,16 @@ void F_BlanCreditDrawer(void)
 void F_BlanCreditTicker(void)
 {
 	// "Simulate" the drawing of the credits so that dedicated mode doesn't get stuck
-	UINT16 i;
+	uint16_t i;
 	fixed_t y = (80<<FRACBITS) - 5*(animtimer<<FRACBITS)/8;
 
+	if (!realblancredits)
+		return;
+
 	// Draw credits text on top
-	for (i = 0; blancredits[i]; i++)
+	for (i = 0; realblancredits[i]; i++)
 	{
-		switch(blancredits[i][0])
+		switch(realblancredits[i][0])
 		{
 			case 0: y += 80<<FRACBITS; break;
 			case 1: y += 20<<FRACBITS; break;
@@ -1201,7 +1350,7 @@ void F_BlanCreditTicker(void)
 	}
 
 	// Do this here rather than in the drawer you doofus! (this is why dedicated mode broke at credits)
-	if (!blancredits[i] && y <= 120<<FRACBITS && !finalecount)
+	if (!realblancredits[i] && y <= 120<<FRACBITS && !finalecount)
 	{
 		timetonext = 5*TICRATE+1;
 		finalecount = 5*TICRATE;
@@ -1278,7 +1427,7 @@ void F_GameEvaluationTicker(void)
 //  TITLE SCREEN
 // ==============
 
-void F_InitMenuPresValues(boolean title)
+void F_InitMenuPresValues(dboolean title)
 {
 	if (title)
 	{
@@ -1313,15 +1462,15 @@ void F_InitMenuPresValues(boolean title)
 //
 // F_SkyScroll
 //
-void F_SkyScroll(INT32 scrollxspeed, INT32 scrollyspeed, const char *patchname)
+void F_SkyScroll(int32_t scrollxspeed, int32_t scrollyspeed, const char *patchname)
 {
-	INT32 xscrolled, x, xneg = (scrollxspeed > 0) - (scrollxspeed < 0), tilex;
-	INT32 yscrolled, y, yneg = (scrollyspeed > 0) - (scrollyspeed < 0), tiley;
-	boolean xispos = (scrollxspeed >= 0), yispos = (scrollyspeed >= 0);
-	INT16 patwidth, patheight;
-	INT32 pw, ph; // scaled by vid.dup
+	int32_t xscrolled, x, xneg = (scrollxspeed > 0) - (scrollxspeed < 0), tilex;
+	int32_t yscrolled, y, yneg = (scrollyspeed > 0) - (scrollyspeed < 0), tiley;
+	dboolean xispos = (scrollxspeed >= 0), yispos = (scrollyspeed >= 0);
+	int16_t patwidth, patheight;
+	int32_t pw, ph; // scaled by vid.dup
 	patch_t *pat;
-	INT32 i, j;
+	int32_t i, j;
 	fixed_t fracmenuanimtimer, xscrolltimer, yscrolltimer;
 
 	if (rendermode == render_none)
@@ -1387,7 +1536,7 @@ else if (strlen(name) <= 6) \
 	strncpy(lumpname, name, 7); \
 	for (i = 0; i < maxf-1; i++) \
 	{ \
-		sprintf(&lumpname[cnt], "%.2hu", (UINT16)(i+1)); \
+		snprintf(&lumpname[cnt], 3, "%.2hu", (uint16_t)(i+1)); \
 		lumpname[8] = 0; \
 		lumpnum = W_CheckNumForName(lumpname); \
 		if (lumpnum != LUMPERROR) \
@@ -1402,7 +1551,7 @@ else \
 
 void F_CacheTitleScreen(void)
 {
-	UINT16 i;
+	uint16_t i;
 
 	switch(curttmode)
 	{
@@ -1414,6 +1563,29 @@ void F_CacheTitleScreen(void)
 			ttkart = W_CachePatchName("TTKART", PU_PATCH_LOWPRIORITY);
 			ttcheckers = W_CachePatchName("TTCHECK", PU_PATCH_LOWPRIORITY);
 			ttkflash = W_CachePatchName("TTKFLASH", PU_PATCH_LOWPRIORITY);
+			break;
+		
+		case TTMODE_BLAN:
+			ttblanoverlay = W_CachePatchName("BKLOGOOV", PU_PATCH_LOWPRIORITY);
+
+			const char* charaPatchNames[] = {
+				"BKCHAR00",
+				"BKCHAR01",
+				"BKCHAR02"
+			};
+
+			for (size_t m = 0; m < sizeof(charaPatchNames) / sizeof(charaPatchNames[0]); ++m)
+			{
+				ttblanchara[m] = W_CachePatchName(charaPatchNames[m], PU_PATCH_LOWPRIORITY);
+			}
+
+			ttblanchara[2]->pivot.x =
+				(108) + ttblanchara[2]->leftoffset;
+			ttblanchara[2]->pivot.y =
+				(47) + ttblanchara[2]->topoffset;
+			ttblanchara[2]->alignflags |=
+				(PATCHALIGN_AUTOCENTER | PATCHALIGN_USEPIVOTS);
+			
 			break;
 
 		case TTMODE_USER:
@@ -1429,7 +1601,7 @@ void F_CacheTitleScreen(void)
 
 void F_StartTitleScreen(void)
 {
-	INT32 titleMapNum;
+	int32_t titleMapNum;
 
 	encoremode = false;
 
@@ -1497,7 +1669,7 @@ void F_StartTitleScreen(void)
 	{
 		G_SetGamestate(GS_TITLESCREEN);
 		titlemapinaction = false;
-		gamemap = 1; // g_game.c
+		gamemap = 2; // g_game.c
 		g_reloadingMap = false;
 		CON_ClearHUD();
 	}
@@ -1512,10 +1684,232 @@ void F_StartTitleScreen(void)
 	F_CacheTitleScreen();
 }
 
+// B
+static animkeyframe_t logokeyframes_0_x[] = {
+	{380<<FRACBITS, 0, EASE_OUTBACK},
+	{32<<FRACBITS, 10, EASE_OUTBACK},
+};
+static animkeyframe_t logokeyframes_0_y[] = {
+	{(70 - 18)<<FRACBITS, 0, EASE_OUTQUAD},
+	{(110 - 18)<<FRACBITS, 5, EASE_OUTQUAD},
+	{(46 - 18)<<FRACBITS, 10, EASE_OUTQUAD},
+};
+static animkeyframe_t logokeyframes_0_scale[] = {
+	{2 * FRACUNIT, 0, EASE_INOUTBACK},
+	{FRACUNIT, 10, EASE_INOUTBACK},
+};
+// L
+static animkeyframe_t logokeyframes_1_x[] = {
+	{380<<FRACBITS, 2, EASE_OUTBACK},
+	{84<<FRACBITS, 12, EASE_OUTBACK}
+};
+static animkeyframe_t logokeyframes_1_y[] = {
+	{(71 - 18)<<FRACBITS, 2, EASE_OUTQUAD},
+	{(111 - 18)<<FRACBITS, 7, EASE_OUTQUAD},
+	{(47 - 18)<<FRACBITS, 12, EASE_OUTQUAD},
+};
+static animkeyframe_t logokeyframes_1_scale[] = {
+	{2 * FRACUNIT, 2, EASE_INOUTBACK},
+	{FRACUNIT, 12, EASE_INOUTBACK},
+};
+// A
+static animkeyframe_t logokeyframes_2_x[] = {
+	{380<<FRACBITS, 10, EASE_OUTBACK},
+	{100<<FRACBITS, 20, EASE_OUTBACK}
+};
+static animkeyframe_t logokeyframes_2_y[] = {
+	{(77 - 18)<<FRACBITS, 10, EASE_OUTQUAD},
+	{(117 - 18)<<FRACBITS, 15, EASE_OUTQUAD},
+	{(53 - 18)<<FRACBITS, 20, EASE_OUTQUAD},
+};
+static animkeyframe_t logokeyframes_2_scale[] = {
+	{2 * FRACUNIT, 10, EASE_INOUTBACK},
+	{FRACUNIT, 20, EASE_INOUTBACK},
+};
+//N
+static animkeyframe_t logokeyframes_3_x[] = {
+	{380<<FRACBITS, 12, EASE_OUTBACK},
+	{132<<FRACBITS, 22, EASE_OUTBACK}
+};
+static animkeyframe_t logokeyframes_3_y[] = {
+	{(77 - 18)<<FRACBITS, 12, EASE_OUTQUAD},
+	{(117 - 18)<<FRACBITS, 17, EASE_OUTQUAD},
+	{(53 - 18)<<FRACBITS, 22, EASE_OUTQUAD},
+};
+static animkeyframe_t logokeyframes_3_scale[] = {
+	{2 * FRACUNIT, 12, EASE_INOUTBACK},
+	{FRACUNIT, 22, EASE_INOUTBACK},
+};
+
+//K
+static animkeyframe_t logokeyframes_4_x[] = {
+	{-80<<FRACBITS, 0, EASE_OUTBACK},
+	{163<<FRACBITS, 10, EASE_OUTBACK},
+};
+static animkeyframe_t logokeyframes_4_y[] = {
+	{(52 - 18)<<FRACBITS, 0, EASE_OUTQUAD},
+	{(24 - 18)<<FRACBITS, 5, EASE_OUTQUAD},
+	{(46 - 18)<<FRACBITS, 10, EASE_OUTQUAD},
+};
+static animkeyframe_t logokeyframes_4_scale[] = {
+	{FRACUNIT/2, 0, EASE_INOUTBACK},
+	{FRACUNIT, 10, EASE_INOUTBACK},
+};
+//A
+static animkeyframe_t logokeyframes_5_x[] = {
+	{-80<<FRACBITS, 2, EASE_OUTBACK},
+	{195<<FRACBITS, 12, EASE_OUTBACK},
+};
+static animkeyframe_t logokeyframes_5_y[] = {
+	{(57 - 18)<<FRACBITS, 2, EASE_OUTQUAD},
+	{(21 - 18)<<FRACBITS, 7, EASE_OUTQUAD},
+	{(53 - 18)<<FRACBITS, 12, EASE_OUTQUAD},
+};
+static animkeyframe_t logokeyframes_5_scale[] = {
+	{FRACUNIT/2, 2, EASE_INOUTBACK},
+	{FRACUNIT, 12, EASE_INOUTBACK},
+};
+//R
+static animkeyframe_t logokeyframes_6_x[] = {
+	{-80<<FRACBITS, 10, EASE_OUTBACK},
+	{227<<FRACBITS, 20, EASE_OUTBACK},
+};
+static animkeyframe_t logokeyframes_6_y[] = {
+	{(57 - 18)<<FRACBITS, 10, EASE_OUTQUAD},
+	{(29 - 18)<<FRACBITS, 15, EASE_OUTQUAD},
+	{(53 - 18)<<FRACBITS, 20, EASE_OUTQUAD},
+};
+static animkeyframe_t logokeyframes_6_scale[] = {
+	{FRACUNIT/2, 10, EASE_INOUTBACK},
+	{FRACUNIT, 20, EASE_INOUTBACK},
+};
+//T
+static animkeyframe_t logokeyframes_7_x[] = {
+	{-80<<FRACBITS, 12, EASE_OUTBACK},
+	{253<<FRACBITS, 22, EASE_OUTBACK},
+};
+static animkeyframe_t logokeyframes_7_y[] = {
+	{(52 - 18)<<FRACBITS, 12, EASE_OUTQUAD},
+	{(24 - 18)<<FRACBITS, 17, EASE_OUTQUAD},
+	{(46 - 18)<<FRACBITS, 22, EASE_OUTQUAD},
+};
+static animkeyframe_t logokeyframes_7_scale[] = {
+	{FRACUNIT/2, 12, EASE_INOUTBACK},
+	{FRACUNIT, 22, EASE_INOUTBACK},
+};
+
+static animkeyframe_t charakeyframes_0_x[] = {
+	{380<<FRACBITS, 40, EASE_OUTQUAD},
+	{-57<<FRACBITS, 60, EASE_OUTQUAD},
+};
+
+static animkeyframe_t charakeyframes_1_x[] = {
+	{430<<FRACBITS, 40, EASE_OUTQUAD},
+	{-3<<FRACBITS, 60, EASE_OUTQUAD},
+};
+
+static animkeyframe_t charakeyframes_1_rot[] = {
+	{60<<FRACBITS, 50, EASE_LINEAR},
+	{-5<<FRACBITS, 62, EASE_OUTQUAD},
+	{0, 68, EASE_OUTQUAD},
+};
+
+void F_DrawCompositeGameLogo(tic_t time, int32_t yoffset)
+{
+	const char* ttblanLogoPatchNames[] = {
+		"BKLOGO00",
+		"BKLOGO01",
+		"BKLOGO02",
+		"BKLOGO03",
+		"BKLOGO04",
+		"BKLOGO05",
+		"BKLOGO06",
+		"BKLOGO07"
+	};
+	patch_t *ttblanpieces[8];
+	
+	fixed_t fractime = ((time)<<FRACBITS) + R_GetTimeFrac(RTF_MENU);
+	fixed_t x, y, scale;
+
+	for (size_t m = 0; m < 8; ++m)
+	{
+		ttblanpieces[m] = W_CachePatchName(ttblanLogoPatchNames[m], PU_CACHE);
+	}
+
+	if (fractime > 2<<FRACBITS)
+	{
+		x = M_GetAnimatedKeyFrameValue(logokeyframes_5_x, 2, fractime);
+		y = M_GetAnimatedKeyFrameValue(logokeyframes_5_y, 3, fractime);
+		scale = M_GetAnimatedKeyFrameValue(logokeyframes_5_scale, 2, fractime);
+		V_DrawFixedPatch(x, y + (yoffset<<FRACBITS), scale, V_SNAPTOTOP, ttblanpieces[5], NULL);
+	}
+
+	if (fractime > 0)
+	{
+		x = M_GetAnimatedKeyFrameValue(logokeyframes_4_x, 2, fractime);
+		y = M_GetAnimatedKeyFrameValue(logokeyframes_4_y, 3, fractime);
+		scale = M_GetAnimatedKeyFrameValue(logokeyframes_4_scale, 2, fractime);
+		V_DrawFixedPatch(x, y + (yoffset<<FRACBITS), scale, V_SNAPTOTOP, ttblanpieces[4], NULL);
+	}
+
+	if (fractime > 12<<FRACBITS)
+	{
+		x = M_GetAnimatedKeyFrameValue(logokeyframes_7_x, 2, fractime);
+		y = M_GetAnimatedKeyFrameValue(logokeyframes_7_y, 3, fractime);
+		scale = M_GetAnimatedKeyFrameValue(logokeyframes_7_scale, 2, fractime);
+		V_DrawFixedPatch(x, y + (yoffset<<FRACBITS), scale, V_SNAPTOTOP, ttblanpieces[7], NULL);
+	}
+
+	if (fractime > 10<<FRACBITS)
+	{
+		x = M_GetAnimatedKeyFrameValue(logokeyframes_6_x, 2, fractime);
+		y = M_GetAnimatedKeyFrameValue(logokeyframes_6_y, 3, fractime);
+		scale = M_GetAnimatedKeyFrameValue(logokeyframes_6_scale, 2, fractime);
+		V_DrawFixedPatch(x, y + (yoffset<<FRACBITS), scale, V_SNAPTOTOP, ttblanpieces[6], NULL);
+	}
+
+	if (fractime > 0)
+	{
+		x = M_GetAnimatedKeyFrameValue(logokeyframes_0_x, 2, fractime);
+		y = M_GetAnimatedKeyFrameValue(logokeyframes_0_y, 3, fractime);
+		scale = M_GetAnimatedKeyFrameValue(logokeyframes_0_scale, 2, fractime);
+		V_DrawFixedPatch(x, y + (yoffset<<FRACBITS), scale, V_SNAPTOTOP, ttblanpieces[0], NULL);
+	}
+
+	if (fractime > 2<<FRACBITS)
+	{
+		x = M_GetAnimatedKeyFrameValue(logokeyframes_1_x, 2, fractime);
+		y = M_GetAnimatedKeyFrameValue(logokeyframes_1_y, 3, fractime);
+		scale = M_GetAnimatedKeyFrameValue(logokeyframes_1_scale, 2, fractime);
+		V_DrawFixedPatch(x, y + (yoffset<<FRACBITS), scale, V_SNAPTOTOP, ttblanpieces[1], NULL);
+	}
+
+	if (fractime > 10<<FRACBITS)
+	{
+		x = M_GetAnimatedKeyFrameValue(logokeyframes_2_x, 2, fractime);
+		y = M_GetAnimatedKeyFrameValue(logokeyframes_2_y, 3, fractime);
+		scale = M_GetAnimatedKeyFrameValue(logokeyframes_2_scale, 2, fractime);
+		V_DrawFixedPatch(x, y + (yoffset<<FRACBITS), scale, V_SNAPTOTOP, ttblanpieces[2], NULL);
+	}
+	
+	if (fractime > 12<<FRACBITS)
+	{
+		x = M_GetAnimatedKeyFrameValue(logokeyframes_3_x, 2, fractime);
+		y = M_GetAnimatedKeyFrameValue(logokeyframes_3_y, 3, fractime);
+		scale = M_GetAnimatedKeyFrameValue(logokeyframes_3_scale, 2, fractime);
+		V_DrawFixedPatch(x, y + (yoffset<<FRACBITS), scale, V_SNAPTOTOP, ttblanpieces[3], NULL);
+	}
+
+	for (size_t n = 0; n < 8; ++n)
+	{
+		W_UnlockCachedPatch(ttblanpieces[n]);
+	}
+}
+
 // (no longer) De-Demo'd Title Screen
 void F_TitleScreenDrawer(void)
 {
-	boolean hidepics = false;
+	dboolean hidepics = false;
 
 #if 0
 	if (modeattacking)
@@ -1564,7 +1958,7 @@ void F_TitleScreenDrawer(void)
 			}
 			else
 			{
-				INT32 transval = 0;
+				int32_t transval = 0;
 
 				if (finalecount <= (50+(9<<1)))
 					transval = (finalecount - 50)>>1;
@@ -1588,6 +1982,44 @@ void F_TitleScreenDrawer(void)
 				V_DrawSmallScaledPatch(84, 36, transval<<V_ALPHASHIFT, ttkflash);
 			}
 
+			break;
+		}
+
+		case TTMODE_BLAN:
+		{
+			fixed_t fractime = ((finalecount)<<FRACBITS) + R_GetTimeFrac(RTF_MENU);
+			int32_t transval = CLAMP((finalecount - 40)>>1, 0, 10);
+			int32_t alphaflags = (transval<<V_ALPHASHIFT);
+			if (finalecount < 40)
+			{
+				V_DrawFill(0, 0, BASEVIDWIDTH, BASEVIDHEIGHT, 31);
+			}
+			else
+			{
+				fixed_t chxA, chxB, chrot;
+				fixed_t chsuby = 2 * FSIN(FixedAngle(FixedMul((fractime / TICRATE) % (M_TAU_FIXED), M_RADTODEG_FIXED)));
+
+				if (titlemapinaction == false)
+					F_BlanTitleBG(finalecount);
+				
+				if (alphaflags)
+				{
+					V_DrawFadeScreen(0, 10 - transval);
+				}
+
+				chxA = M_GetAnimatedKeyFrameValue(charakeyframes_0_x, 2, fractime);
+				chxB = M_GetAnimatedKeyFrameValue(charakeyframes_1_x, 2, fractime);
+				chrot = M_GetAnimatedKeyFrameValue(charakeyframes_1_rot, 3, fractime);
+				V_DrawFixedPatch(chxA, (44<<FRACBITS) - chsuby, FRACUNIT/3, V_SNAPTOBOTTOM, ttblanchara[0], NULL);
+				V_DrawRotatedFixedPatch(chxB, (73<<FRACBITS) - chsuby, FixedAngle(chrot), FRACUNIT/3, V_SNAPTOBOTTOM, ttblanchara[2], NULL);
+				V_DrawFixedPatch(chxA, (44<<FRACBITS) - chsuby, FRACUNIT/3, V_SNAPTOBOTTOM, ttblanchara[1], NULL);
+			}
+
+			F_DrawCompositeGameLogo(finalecount - 15, 0);
+			if (alphaflags)
+			{
+				V_DrawFixedPatch(30<<FRACBITS, 16<<FRACBITS, FRACUNIT, V_SNAPTOTOP|V_ADD|alphaflags, ttblanoverlay, NULL);
+			}
 			break;
 		}
 
@@ -1629,14 +2061,14 @@ luahook:
 
 // separate animation timer for backgrounds, since we also count
 // during GS_MENU
-void F_MenuPresTicker(boolean run)
+void F_MenuPresTicker(dboolean run)
 {
 	if (run)
 		menuanimtimer++;
 }
 
 // (no longer) De-Demo'd Title Screen
-void F_TitleScreenTicker(boolean run)
+void F_TitleScreenTicker(dboolean run)
 {
 	if (run)
 	{
@@ -1645,16 +2077,40 @@ void F_TitleScreenTicker(boolean run)
 
 		finalecount++;
 
-		if (finalecount == 10)
+		switch (curttmode)
 		{
-			S_StartSound(NULL, sfx_s23e);
-		}
-		else if (finalecount == 50)
-		{
-			// Now start the music
-			S_ChangeMusicInternal("titles", true);
-			S_ShowMusicCredit(0, 5*TICRATE, 0);
-			S_StartSound(NULL, sfx_s23c);
+			case TTMODE_KART:
+			{
+				if (finalecount == 10)
+				{
+					S_StartSound(NULL, sfx_s23e);
+				}
+				else if (finalecount == 50)
+				{
+					// Now start the music
+					S_ChangeMusicInternal("titles", true);
+					S_ShowMusicCredit(0, 5*TICRATE, 0);
+					S_StartSound(NULL, sfx_s23c);
+				}
+
+				break;
+			}
+			case TTMODE_BLAN:
+			{
+				if (finalecount == 5)
+				{
+					const char* titlemus = (sawfullcredits) ? "exttl" : "titlea";
+					S_ChangeMusicInternal(titlemus, true);
+				}
+				else if (finalecount == 80)
+				{
+					S_ShowMusicCredit(-25*FRACUNIT, 5*TICRATE, V_SNAPTOTOP);
+				}
+
+				break;
+			}
+			default:
+				break;
 		}
 	}
 
@@ -1730,10 +2186,10 @@ void F_TitleScreenTicker(boolean run)
 	// is it time?
 	if (!(--demoIdleLeft))
 	{
-		char dname[MAXMAPLUMPNAME+1+8+1];
-		UINT16 mapnum;
-		UINT8 numstaff;
-		static boolean use_netreplay = false;
+		char dname[MAXMAPLUMPNAME+1+8+1] = {0};
+		mapnum_t mapnum = 0;
+		uint8_t numstaff = 0;
+		static dboolean use_netreplay = false;
 
 		if ((use_netreplay = !use_netreplay))
 		{
@@ -1765,11 +2221,11 @@ void F_TitleScreenTicker(boolean run)
 		}
 		else
 		{
-			numstaff++;;
+			numstaff++;
 		}
 
 		// Setup demo name
-		sprintf(dname, "%s/GHOST_%u", mapheaderinfo[mapnum]->lumpname, numstaff);
+		snprintf(dname, sizeof(dname), "%s/GHOST_%u", mapheaderinfo[mapnum]->lumpname, numstaff);
 
 		{
 			// vres GHOST_%u
@@ -1783,7 +2239,7 @@ void F_TitleScreenTicker(boolean run)
 			{
 
 				if (((W_CheckNumForName(va("%sS%02u", mapheaderinfo[mapnum]->lumpname, numstaff)))) != LUMPERROR)
-					sprintf(dname, "%sS%02u", mapheaderinfo[mapnum]->lumpname, numstaff);
+					snprintf(dname, sizeof(dname), "%sS%02u", mapheaderinfo[mapnum]->lumpname, numstaff);
 				else
 				{
 					vres_Free(vRes);
@@ -1813,8 +2269,8 @@ void F_TitleDemoTicker(void)
 void F_StartWaitingPlayers(void)
 {
 #ifdef NOWAY
-	INT32 i;
-	INT32 randskin;
+	int32_t i;
+	int32_t randskin;
 	spritedef_t *sprdef;
 	spriteframe_t *sprframe;
 #endif
@@ -1826,9 +2282,9 @@ void F_StartWaitingPlayers(void)
 	randskin = M_RandomKey(numskins);
 
 	Z_Free(waitcolormap);
-	waitcolormap = R_GetTranslationColormap(randskin, skins[randskin].prefcolor, 0);
+	waitcolormap = R_GetTranslationColormap(randskin, skins[randskin]->prefcolor, 0);
 
-	sprdef = &skins[randskin].sprites[P_GetSkinSprite2(&skins[randskin], SPR2_FSTN, NULL)];
+	sprdef = &skins[randskin]->sprites[P_GetSkinSprite2(skins[randskin], SPR2_FSTN, NULL)];
 
 	for (i = 0; i < 2; i++)
 	{
@@ -1856,7 +2312,7 @@ void F_WaitingPlayersTicker(void)
 void F_WaitingPlayersDrawer(void)
 {
 #ifdef NOWAY
-	UINT32 frame = (finalecount % 8) / 4; // The game only tics every other frame while waitingplayers
+	uint32_t frame = (finalecount % 8) / 4; // The game only tics every other frame while waitingplayers
 #endif
 	const char *waittext1 = "You will join";
 	const char *waittext2 = "the next race...";
@@ -1871,11 +2327,11 @@ void F_WaitingPlayersDrawer(void)
 // ==================
 //  CUSTOM CUTSCENES
 // ==================
-static INT32 scenenum, cutnum;
-static INT32 picxpos, picypos, picnum, pictime, picmode, numpics, pictoloop;
-static INT32 textxpos, textypos;
-static boolean dofadenow = false, cutsceneover = false;
-static boolean runningprecutscene = false, precutresetplayer = false;
+static int32_t scenenum, cutnum;
+static int32_t picxpos, picypos, picnum, pictime, picmode, numpics, pictoloop;
+static int32_t textxpos, textypos;
+static dboolean dofadenow = false, cutsceneover = false;
+static dboolean runningprecutscene = false, precutresetplayer = false;
 
 
 static void F_AdvanceToNextScene(void)
@@ -1934,7 +2390,7 @@ void F_EndCutScene(void)
 	}
 }
 
-void F_StartCustomCutscene(INT32 cutscenenum, boolean precutscene, boolean resetplayer)
+void F_StartCustomCutscene(int32_t cutscenenum, dboolean precutscene, dboolean resetplayer)
 {
 	if (!cutscenes[cutscenenum])
 		return;
@@ -2022,7 +2478,7 @@ void F_CutsceneDrawer(void)
 
 void F_CutsceneTicker(void)
 {
-	INT32 i;
+	int32_t i;
 
 	// Online clients tend not to instantly get the map change, so just wait
 	// and don't send 30 of them.
@@ -2074,7 +2530,7 @@ void F_CutsceneTicker(void)
 		timetonext = 5*TICRATE + 1;
 }
 
-boolean F_CutsceneResponder(event_t *event)
+dboolean F_CutsceneResponder(event_t *event)
 {
 	if (cutnum == introtoplay-1)
 		return F_IntroResponder(event);
@@ -2086,7 +2542,7 @@ boolean F_CutsceneResponder(event_t *event)
 //  TEXT PROMPTS
 // ==================
 
-static void F_GetPageTextGeometry(UINT8 *pagelines, boolean *rightside, INT32 *boxh, INT32 *texth, INT32 *texty, INT32 *namey, INT32 *chevrony, INT32 *textx, INT32 *textr)
+static void F_GetPageTextGeometry(uint8_t *pagelines, dboolean *rightside, int32_t *boxh, int32_t *texth, int32_t *texty, int32_t *namey, int32_t *chevrony, int32_t *textx, int32_t *textr)
 {
 	// reuse:
 	// cutnum -> promptnum
@@ -2112,10 +2568,10 @@ static void F_GetPageTextGeometry(UINT8 *pagelines, boolean *rightside, INT32 *b
 
 static fixed_t F_GetPromptHideHudBound(void)
 {
-	UINT8 pagelines;
-	boolean rightside;
-	INT32 boxh, texth, texty, namey, chevrony;
-	INT32 textx, textr;
+	uint8_t pagelines;
+	dboolean rightside;
+	int32_t boxh, texth, texty, namey, chevrony;
+	int32_t textx, textr;
 
 	if (cutnum == INT32_MAX || scenenum == INT32_MAX || !textprompts[cutnum] || scenenum >= textprompts[cutnum]->numpages ||
 		!textprompts[cutnum]->page[scenenum].hidehud ||
@@ -2136,7 +2592,7 @@ static fixed_t F_GetPromptHideHudBound(void)
 	return 0 - boxh; // \todo: if prompt at top of screen (someday), make this return positive
 }
 
-boolean F_GetPromptHideHudAll(void)
+dboolean F_GetPromptHideHudAll(void)
 {
 	if (cutnum == INT32_MAX || scenenum == INT32_MAX || !textprompts[cutnum] || scenenum >= textprompts[cutnum]->numpages ||
 		!textprompts[cutnum]->page[scenenum].hidehud ||
@@ -2148,10 +2604,10 @@ boolean F_GetPromptHideHudAll(void)
 		return false;
 }
 
-boolean F_GetPromptHideHud(fixed_t y)
+dboolean F_GetPromptHideHud(fixed_t y)
 {
-	INT32 ybound;
-	boolean fromtop;
+	int32_t ybound;
+	dboolean fromtop;
 	fixed_t ytest;
 
 	if (!promptactive)
@@ -2166,10 +2622,10 @@ boolean F_GetPromptHideHud(fixed_t y)
 
 static void F_PreparePageText(char *pagetext)
 {
-	UINT8 pagelines;
-	boolean rightside;
-	INT32 boxh, texth, texty, namey, chevrony;
-	INT32 textx, textr;
+	uint8_t pagelines;
+	dboolean rightside;
+	int32_t boxh, texth, texty, namey, chevrony;
+	int32_t textx, textr;
 
 	F_GetPageTextGeometry(&pagelines, &rightside, &boxh, &texth, &texty, &namey, &chevrony, &textx, &textr);
 
@@ -2188,7 +2644,7 @@ static void F_PreparePageText(char *pagetext)
 
 static void F_AdvanceToNextPage(void)
 {
-	INT32 nextprompt = textprompts[cutnum]->page[scenenum].nextprompt ? textprompts[cutnum]->page[scenenum].nextprompt - 1 : INT32_MAX,
+	int32_t nextprompt = textprompts[cutnum]->page[scenenum].nextprompt ? textprompts[cutnum]->page[scenenum].nextprompt - 1 : INT32_MAX,
 		nextpage = textprompts[cutnum]->page[scenenum].nextpage ? textprompts[cutnum]->page[scenenum].nextpage - 1 : INT32_MAX,
 		oldcutnum = cutnum;
 
@@ -2251,9 +2707,9 @@ static void F_AdvanceToNextPage(void)
 	}
 }
 
-void F_EndTextPrompt(boolean forceexec, boolean noexec)
+void F_EndTextPrompt(dboolean forceexec, dboolean noexec)
 {
-	boolean promptwasactive = promptactive;
+	dboolean promptwasactive = promptactive;
 	promptactive = false;
 	callpromptnum = callpagenum = callplayer = INT32_MAX;
 
@@ -2278,9 +2734,9 @@ void F_EndTextPrompt(boolean forceexec, boolean noexec)
 	}
 }
 
-void F_StartTextPrompt(INT32 promptnum, INT32 pagenum, mobj_t *mo, UINT16 postexectag, boolean blockcontrols, boolean freezerealtime)
+void F_StartTextPrompt(int32_t promptnum, int32_t pagenum, mobj_t *mo, uint16_t postexectag, dboolean blockcontrols, dboolean freezerealtime)
 {
-	INT32 i;
+	int32_t i;
 
 	// if splitscreen and we already have a prompt active, ignore.
 	// \todo Proper per-player splitscreen support (individual prompts)
@@ -2354,10 +2810,10 @@ void F_StartTextPrompt(INT32 promptnum, INT32 pagenum, mobj_t *mo, UINT16 postex
 		F_EndTextPrompt(true, false); // run the post-effects immediately
 }
 
-static boolean F_GetTextPromptTutorialTag(char *tag, INT32 length)
+static dboolean F_GetTextPromptTutorialTag(char *tag, int32_t length)
 {
-	INT32 gcs = 0;
-	boolean suffixed = true;
+	int32_t gcs = 0;
+	dboolean suffixed = true;
 
 	if (!tag || !tag[0] || !tutorialmode)
 		return false;
@@ -2387,11 +2843,11 @@ static boolean F_GetTextPromptTutorialTag(char *tag, INT32 length)
 	return suffixed;
 }
 
-void F_GetPromptPageByNamedTag(const char *tag, INT32 *promptnum, INT32 *pagenum)
+void F_GetPromptPageByNamedTag(const char *tag, int32_t *promptnum, int32_t *pagenum)
 {
-	INT32 nosuffixpromptnum = INT32_MAX, nosuffixpagenum = INT32_MAX;
-	INT32 tutorialpromptnum = (tutorialmode) ? TUTORIAL_PROMPT-1 : 0;
-	boolean suffixed = false, found = false;
+	int32_t nosuffixpromptnum = INT32_MAX, nosuffixpagenum = INT32_MAX;
+	int32_t tutorialpromptnum = (tutorialmode) ? TUTORIAL_PROMPT-1 : 0;
+	dboolean suffixed = false, found = false;
 	char suffixedtag[33];
 
 	*promptnum = *pagenum = INT32_MAX;
@@ -2455,10 +2911,10 @@ void F_TextPromptDrawer(void)
 	// cutnum -> promptnum
 	// scenenum -> pagenum
 	lumpnum_t iconlump;
-	UINT8 pagelines;
-	boolean rightside;
-	INT32 boxh, texth, texty, namey, chevrony;
-	INT32 textx, textr;
+	uint8_t pagelines;
+	dboolean rightside;
+	int32_t boxh, texth, texty, namey, chevrony;
+	int32_t textx, textr;
 
 	// Data
 	patch_t *patch;
@@ -2486,7 +2942,7 @@ void F_TextPromptDrawer(void)
 	// Draw narrator icon
 	if (iconlump != LUMPERROR)
 	{
-		INT32 iconx, icony, scale, scaledsize;
+		int32_t iconx, icony, scale, scaledsize;
 		patch = W_CachePatchName(textprompts[cutnum]->page[scenenum].iconname, PU_PATCH_LOWPRIORITY);
 
 		// scale and center
@@ -2543,7 +2999,7 @@ void F_TextPromptDrawer(void)
 
 void F_TextPromptTicker(void)
 {
-	INT32 i;
+	int32_t i;
 
 	if (!promptactive || paused || P_AutoPause())
 		return;
@@ -2567,7 +3023,7 @@ void F_TextPromptTicker(void)
 					continue;
 				else
 				{
-					UINT8 j;
+					uint8_t j;
 
 					// Both players' controls are locked,
 					// But only consoleplayer can advance the prompt.
@@ -2602,7 +3058,7 @@ void F_TextPromptTicker(void)
 					continue;
 				else
 				{
-					UINT8 j;
+					uint8_t j;
 
 					players[i].nocontrol = 1;
 
@@ -2664,7 +3120,7 @@ void F_TextPromptTicker(void)
 	{
 		if (animtimer <= 0)
 		{
-			boolean persistanimtimer = false;
+			dboolean persistanimtimer = false;
 
 			if (picnum < numpics-1 && textprompts[cutnum]->page[scenenum].picname[picnum+1][0] != '\0')
 				picnum++;

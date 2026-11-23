@@ -16,6 +16,7 @@
 #include "doomstat.h"
 #include "hu_stuff.h"
 #include "k_items.h"
+#include "g_input.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,6 +51,9 @@ IMPL_HUD_OFFSET(stcd); // Starting countdown
 IMPL_HUD_OFFSET_Y(chek); // Check gfx
 IMPL_HUD_OFFSET(mini); // Minimap
 IMPL_HUD_OFFSET(want); // Wanted
+IMPL_HUD_OFFSET(rank); // Rank score
+IMPL_HUD_OFFSET(dialrank); // Rank score (Dial speedometer)
+IMPL_HUD_OFFSET(bigrank); // Rank score (Big speedometer)
 //IMPL_HUD_OFFSET(stat); // Stats
 
 #undef IMPL_HUD_OFFSET
@@ -62,7 +66,7 @@ extern consvar_t cv_seeownname;
 
 extern consvar_t cv_newspeedometer;
 
-extern consvar_t cv_showinput;
+extern consvar_t cv_showinput, cv_showaccelprompt;
 
 extern consvar_t cv_colorizedhud;
 extern consvar_t cv_colorizeditembox;
@@ -74,30 +78,39 @@ extern consvar_t cv_newtabranking;
 extern consvar_t cv_kartdebughudtracker;
 
 extern consvar_t cv_highresportrait;
+extern consvar_t cv_racerankperfecttext;
 
 extern patch_t *kp_facenum[MAXPLAYERS+1];
 extern patch_t *kp_itemboxminimap;
 extern patch_t *kp_minimapdot;
+extern patch_t *kp_minimaplight;
+
+extern int32_t MINI_X, MINI_Y;
 
 struct trackingResult_t
 {
 	fixed_t x, y;
 	fixed_t scale;
-	boolean onScreen;
-	INT32 angle, pitch;
+	dboolean onScreen;
+	int32_t angle, pitch;
 	fixed_t fov;
 };
 
 void K_RegisterKartHUDStuff(void);
 
-void K_ObjectTracking(trackingResult_t *result, const vector3_t *point, boolean reverse);
+typedef struct position_t
+{
+	fixed_t x, y;
+} position_t;
+
+void K_ObjectTracking(trackingResult_t *result, const vector3_t *point, dboolean reverse);
 
 typedef struct
 {
-	INT32 x;
-	INT32 y;
-	INT32 flags;
-	boolean flipamount;
+	int32_t x;
+	int32_t y;
+	int32_t flags;
+	dboolean flipamount;
 	fixed_t hudScale;
 	float hudScaleFloat;
 } drawinfo_t;
@@ -121,25 +134,26 @@ typedef struct
 	rinfoflags_t flags;
 } rouletteinfo_t;
 
-patch_t *K_getItemBoxPatch(boolean small, boolean dark);
-patch_t *K_getItemMulPatch(boolean small);
-patch_t *K_getItemAltPatch(boolean small, boolean multimode);
-boolean K_ShowAltItemIcon(kartitemtype_e type, boolean small);
+patch_t *K_getItemBoxPatch(dboolean small, dboolean dark);
+patch_t *K_getItemMulPatch(dboolean small);
+patch_t *K_getItemAltPatch(dboolean small, dboolean multimode);
+dboolean K_ShowAltItemIcon(kartitemtype_e type, dboolean small);
 void K_getItemBoxDrawinfo(drawinfo_t *out, rouletteinfo_t *rinfo);
 void K_getLapsDrawinfo(drawinfo_t *out);
 void K_getRingsDrawinfo(drawinfo_t *out);
 void K_getMinimapDrawinfo(drawinfo_t *out);
 void K_getSlipstreamDrawinfo(drawinfo_t *out);
 void K_getLivesnStatsDrawinfo(drawinfo_t *out);
+void K_getAccelPromptDrawinfo(drawinfo_t *out);
 void K_ReloadHUDColorCvar(void);
-boolean K_UseColorHud(void);
+dboolean K_UseColorHud(void);
 skincolornum_t K_GetHudColor(void);
 void K_LoadKartHUDGraphics(void);
 void K_drawKartHUD(void);
 void K_drawKartFreePlay(void);
-void K_drawKartTimestamp(tic_t drawtime, INT32 TX, INT32 TY, mapnum_t emblemmap, UINT8 mode);
-INT32 K_DrawNeoTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines, INT32 whiteplayer, INT32 hilicol, boolean split);
-void K_DrawTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines, INT32 whiteplayer, INT32 hilicol);
+void K_drawKartTimestamp(tic_t drawtime, int32_t TX, int32_t TY, mapnum_t emblemmap, uint8_t mode);
+int32_t K_DrawNeoTabRankings(int32_t x, int32_t y, playersort_t *tab, int32_t scorelines, int32_t whiteplayer, int32_t hilicol, dboolean split);
+void K_DrawTabRankings(int32_t x, int32_t y, playersort_t *tab, int32_t scorelines, int32_t whiteplayer, int32_t hilicol);
 
 #define MAXSERVERMODS 255
 #define MAXSERVERMODNAME 14
@@ -147,10 +161,10 @@ void K_DrawTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines, IN
 struct servermods_t
 {
 	char modname[MAXSERVERMODNAME];
-	UINT32 hash;
+	uint32_t hash;
 	const consvar_t *cvar;
-	SINT8 active; // -1 is N/A (example: if using cvar activation), 0 is off, 1 is on.
-	boolean valid;
+	int8_t active; // -1 is N/A (example: if using cvar activation), 0 is off, 1 is on.
+	dboolean valid;
 };
 
 typedef enum
@@ -161,11 +175,11 @@ typedef enum
 } scoreboardmod_e;
 
 extern servermods_t customservermods[MAXSERVERMODS];
-extern UINT8 numcustomservermods;
-void K_AddNewScoreboardMod(const char *name, const consvar_t *cvar, SINT8 active);
-void K_SetScoreboardModStatus(const char *name, SINT8 active);
+extern uint8_t numcustomservermods;
+void K_AddNewScoreboardMod(const char *name, const consvar_t *cvar, int8_t active);
+void K_SetScoreboardModStatus(const char *name, int8_t active);
 
-void K_DrawServerDescrption(INT32 x, INT32 y);
+void K_DrawServerDescrption(int32_t x, int32_t y);
 
 void K_DrawDriftGauge(void);
 void K_DrawFlamometer(void);
@@ -173,17 +187,37 @@ void K_ResetAfterImageValues(void);
 
 typedef enum
 {
-	PLAYERTAG_NONE,
+	PLAYERTAG_NONE = 0,
 	PLAYERTAG_LOCAL,
 	PLAYERTAG_CPU,
 	PLAYERTAG_RIVAL,
 	PLAYERTAG_NAME,
-}
-playertagtype_t;
+} playertagtype_t;
+
+typedef enum
+{
+	SEENAMES_OFF = 0,
+	SEENAMES_DEFAULT,
+	SEENAMES_SMALL,
+	SEENAMES_TEXT,
+} seename_e;
+
+typedef enum
+{
+	MINIMAPSTYLE_DEFAULT = 0,
+	MINIMAPSTYLE_ARROW,
+	MINIMAPSTYLE_DOTS,
+	MINIMAPSTYLE_PLAYERDOTS,
+	MINIMAPSTYLE_ARROWDOTS,
+} minimapstyle_e;
 
 playertagtype_t K_WhichPlayerTag(player_t *p);
-void K_DrawPlayerTag(fixed_t x, fixed_t y, player_t *p, playertagtype_t type, boolean foreground);
+void K_DrawPlayerTag(fixed_t x, fixed_t y, player_t *p, playertagtype_t type, dboolean foreground);
 void K_drawTargetHUD(const vector3_t *origin, player_t *player);
+
+int32_t K_GetMinimapTransFlags(void);
+position_t K_GetKartObjectPosToMinimapPos(fixed_t objx, fixed_t objy);
+
 
 extern patch_t *kp_itemtarget_arrow[2][2];
 extern patch_t *kp_itemtarget_icon[2];
@@ -191,10 +225,64 @@ extern patch_t *kp_itemtarget_far[2][2];
 extern patch_t *kp_itemtarget_far_text[2];
 extern patch_t *kp_itemtarget_near[2][8];
 
-boolean K_UseHighResPortraits(void);
+extern patch_t *kp_rankmedals[2];
+extern patch_t *kp_ranktier[NUMRANKTIERS];
+extern patch_t *kp_ranktier4p[NUMRANKTIERS];
+
+extern patch_t *kp_accelpedal[2];
+extern patch_t *kp_accelprompt[12];
+
+dboolean K_UseHighResPortraits(void);
 
 extern patch_t *kp_splitlapflag;
 extern consvar_t cv_show_riders_finish_ticker;
+
+void K_DrawSticker(int32_t x, int32_t y, int32_t width, int32_t flags, dboolean isSmall);
+
+void K_drawButton(fixed_t x, fixed_t y, int32_t flags, patch_t *button[2], dboolean pressed, gamecontrols_e type);
+void K_drawButtonAnim(int32_t x, int32_t y, int32_t flags, patch_t *button[2], tic_t animtic, gamecontrols_e type);
+
+// BUTTONS AAAAAA
+extern patch_t *kp_buttons_a[3];
+extern patch_t *kp_buttons_b[3];
+extern patch_t *kp_buttons_x[3];
+extern patch_t *kp_buttons_y[3];
+
+extern patch_t *kp_buttons_start[3];
+
+extern patch_t *kp_buttons_dpadleft[3];
+extern patch_t *kp_buttons_dpadright[3];
+extern patch_t *kp_buttons_dpadup[3];
+extern patch_t *kp_buttons_dpaddown[3];
+
+extern patch_t *kp_buttons_lstickclick[3];
+extern patch_t *kp_buttons_rstickclick[3];
+
+extern patch_t *kp_buttons_lstickleft[3];
+extern patch_t *kp_buttons_lstickright[3];
+extern patch_t *kp_buttons_lstickup[3];
+extern patch_t *kp_buttons_lstickdown[3];
+extern patch_t *kp_buttons_rstickleft[3];
+extern patch_t *kp_buttons_rstickright[3];
+extern patch_t *kp_buttons_rstickup[3];
+extern patch_t *kp_buttons_rstickdown[3];
+
+extern patch_t *kp_buttons_lbumper[3];
+extern patch_t *kp_buttons_rbumper[3];
+
+extern patch_t *kp_buttons_ltrigger[3];
+extern patch_t *kp_buttons_rtrigger[3];
+
+extern patch_t *kp_buttons_paddle1[3];
+extern patch_t *kp_buttons_paddle2[3];
+extern patch_t *kp_buttons_paddle3[3];
+extern patch_t *kp_buttons_paddle4[3];
+
+extern patch_t *kp_buttons_touchpad[3];
+
+extern patch_t *kp_buttons_keyboardback[3];
+
+
 
 #ifdef __cplusplus
 } // extern "C"

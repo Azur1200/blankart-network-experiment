@@ -43,7 +43,7 @@ strbuf_t *skincolornames;
 strbuf_t *menunames;
 strbuf_t *kartitemnames;
 
-UINT8 used_spr[(NUMSPRITEFREESLOTS / 8) + 1]; // Bitwise flag for sprite freeslot in use! I would use ceil() here if I could, but it only saves 1 byte of memory anyway.
+uint8_t used_spr[(NUMSPRITEFREESLOTS / 8) + 1]; // Bitwise flag for sprite freeslot in use! I would use ceil() here if I could, but it only saves 1 byte of memory anyway.
 
 const char *DEH_MobjtypeName(mobjtype_t i)
 {
@@ -83,7 +83,7 @@ const char *DEH_KartItemName(kartitemtype_e i)
 mobjtype_t DEH_FindMobjtype(const char *word)
 {
 	mobjtype_t i;
-	UINT32 hash = HASH32(word, strlen(word));
+	uint32_t hash = HASH32(word, strlen(word));
 	for (i = 0; i < nummobjtypes; i++) {
 		if (hash != mobjinfo[i].info.namehash)
 			continue;
@@ -96,7 +96,7 @@ mobjtype_t DEH_FindMobjtype(const char *word)
 statenum_t DEH_FindState(const char *word)
 {
 	statenum_t i;
-	UINT32 hash = HASH32(word, strlen(word));
+	uint32_t hash = HASH32(word, strlen(word));
 	for (i = 0; i < numstates; i++) {
 		if (hash != states[i].info.namehash)
 			continue;
@@ -109,7 +109,7 @@ statenum_t DEH_FindState(const char *word)
 skincolornum_t DEH_FindSkincolor(const char *word)
 {
 	skincolornum_t i;
-	UINT32 hash = HASH32(word, strlen(word));
+	uint32_t hash = HASH32(word, strlen(word));
 	for (i = 0; i < numskincolors; i++) {
 		if (hash != skincolors[i].info.namehash)
 			continue;
@@ -122,7 +122,7 @@ skincolornum_t DEH_FindSkincolor(const char *word)
 menutype_t DEH_FindMenutype(const char *word)
 {
 	menutype_t i;
-	UINT32 hash = HASH32(word, strlen(word));
+	uint32_t hash = HASH32(word, strlen(word));
 	for (i = 0; i < nummenutypes; i++) {
 		if (hash != menudefs[i].info.namehash)
 			continue;
@@ -134,7 +134,7 @@ menutype_t DEH_FindMenutype(const char *word)
 
 menupaneldef_t *DEH_FindMenuPanel(const char *word)
 {
-	UINT32 hash = HASH32(word, strlen(word));
+	uint32_t hash = HASH32(word, strlen(word));
 	for (size_t i = 0; i < nummenupanels; i++) {
 		menupaneldef_t *pd = &menupanels[i];
 		if (hash != pd->info.namehash)
@@ -147,7 +147,7 @@ menupaneldef_t *DEH_FindMenuPanel(const char *word)
 
 menuitemstyle_t *DEH_FindMenuItemStyle(const char *word)
 {
-	UINT32 hash = HASH32(word, strlen(word));
+	uint32_t hash = HASH32(word, strlen(word));
 	for (size_t i = 0; i < nummenuitemstyles; i++) {
 		menuitemstyle_t *style = &menuitemstyles[i];
 		if (hash != style->info.namehash)
@@ -161,7 +161,7 @@ menuitemstyle_t *DEH_FindMenuItemStyle(const char *word)
 kartitemtype_e DEH_FindKartItem(const char *word)
 {
 	kartitemtype_e i;
-	UINT32 hash = HASH32(word, strlen(word));
+	uint32_t hash = HASH32(word, strlen(word));
 	for (i = 0; i < numkartitems; i++) {
 		if (hash != kartitems[i].info.namehash)
 			continue;
@@ -353,7 +353,7 @@ const char *const MOBJEFLAG_LIST[] = {
 	"JUSTBOUNCEDWALL",
 	"\x01",
 	"SLOPELAUNCHED",
-	"\x01",
+	"ALREADYHIT",
 	// eflags is only 16 bits wide...
 	"\x01",
 	"\x01",
@@ -385,7 +385,7 @@ const char *const PLAYERFLAG_LIST[] = {
 	// TODO: Is there a better way to track this?
 	"GAINAX",
 	"KICKSTARTACCEL",	 // Accessibility feature: Is accelerate in kickstart mode?
-	"\x01",
+	"WASINRACE",		 // Was in the race when it finished
 	"NOSCALEGRAVITY",
 
 	"WANTSTOJOIN",		 // Spectator that wants to join
@@ -606,6 +606,7 @@ const char *const SSF_LIST[] = {
 	"NOPHYSICSCEILING",
 	"GRAVITYOVERRIDE",
 	"WALLTRANSFER",
+	"BUMPYROAD",
 	NULL
 };
 
@@ -785,6 +786,10 @@ const char *const KARTHUD_LIST[] = {
 
 	"ITEMTIMER_XOFF",
 	"ITEMTIMER_YOFF",
+
+	"PREVRANKSCORE",
+	"PREVRANKSCOREDELAY",
+	"PREVRANKTIER",
 };
 
 const char *const HUDITEMS_LIST[] = {
@@ -982,7 +987,7 @@ struct int_const_s const INT_CONST[] = {
 	// the value to 0 or something.
 
 	// integer type limits, from doomtype.h
-	// INT64 and UINT64 limits not included, they're too big for most purposes anyway
+	// int64_t and uint64_t limits not included, they're too big for most purposes anyway
 	// signed
 	{"INT8_MIN",INT8_MIN},
 	{"INT16_MIN",INT16_MIN},
@@ -1000,6 +1005,12 @@ struct int_const_s const INT_CONST[] = {
 	{"FU"      ,FRACUNIT},
 	{"FRACBITS",FRACBITS},
 	{"M_TAU_FIXED",M_TAU_FIXED},
+	{"BIGFRACUNIT",BIGFRACUNIT},
+	{"BFU",BIGFRACUNIT},
+	{"BIGFRACBITS",BIGFRACBITS},
+	{"BIGTOSTDBITS",BIGTOSTDBITS},
+	{"FRACHALF",FRACHALF},
+	{"BIGFRACHALF",BIGFRACHALF},
 
 	// doomdef.h constants
 	{"TICRATE",TICRATE},
@@ -1153,6 +1164,14 @@ struct int_const_s const INT_CONST[] = {
 	{"RF_TRANS90",RF_TRANS90},
 	{"RF_GHOSTLY",RF_GHOSTLY},
 	{"RF_GHOSTLYMASK",RF_GHOSTLYMASK},
+	
+	// More render flags
+	{"RF2_PIVOTATOFFSETS",RF2_PIVOTATOFFSETS},
+	{"RF2_ONTOPONLYMASK",RF2_ONTOPONLYMASK},
+	{"RF2_ONTOPONLYP1",RF2_ONTOPONLYP1},
+	{"RF2_ONTOPONLYP2",RF2_ONTOPONLYP2},
+	{"RF2_ONTOPONLYP3",RF2_ONTOPONLYP3},
+	{"RF2_ONTOPONLYP4",RF2_ONTOPONLYP4},
 
 	// Level flags
 	{"LF_SCRIPTISFILE",LF_SCRIPTISFILE},
@@ -1205,6 +1224,7 @@ struct int_const_s const INT_CONST[] = {
 	{"SF_HIRES",0},
 	{"SF_MACHINE",SF_MACHINE},
 	{"SF_OLDDEATH",SF_OLDDEATH},
+	{"SF_OLDPIVOTS",SF_OLDPIVOTS},
 
 	// Sound flags
 	{"SF_TOTALLYSINGLE",SF_TOTALLYSINGLE},
@@ -1246,6 +1266,7 @@ struct int_const_s const INT_CONST[] = {
 	{"DMG_VOLTAGE",DMG_VOLTAGE},
 	{"DMG_KARMA",DMG_KARMA},
 	{"DMG_FLIPOVER",DMG_FLIPOVER},
+	{"DMG_CRASH",DMG_CRASH},
 	//// Death types
 	{"DMG_INSTAKILL",DMG_INSTAKILL},
 	{"DMG_DEATHPIT",DMG_DEATHPIT},
@@ -1287,6 +1308,8 @@ struct int_const_s const INT_CONST[] = {
 	{"OV_DONTXYSCALE", OV_DONTXYSCALE},
 	{"OV_DONTROLL", OV_DONTROLL},
 	{"OV_DONTBAKEOFFSET", OV_DONTBAKEOFFSET},
+	{"OV_DONTCOPYANGLE", OV_DONTCOPYANGLE},
+	{"OV_DONTFORCEDISPOFFSET", OV_DONTFORCEDISPOFFSET},
 
 	// Player state (playerstate_t)
 	{"PST_LIVE",PST_LIVE}, // Playing or camping.
@@ -1430,6 +1453,7 @@ struct int_const_s const INT_CONST[] = {
 	// Slope flags
 	{"SL_NOPHYSICS",SL_NOPHYSICS},
 	{"SL_DYNAMIC",SL_DYNAMIC},
+	{"SL_NORAMP",SL_NORAMP},
 
 	// Angles
 	{"ANG1",ANG1},
@@ -1556,6 +1580,7 @@ struct int_const_s const INT_CONST[] = {
 	{"V_REVERSESUBTRACT",V_REVERSESUBTRACT},
 	{"V_MODULATE",V_MODULATE},
 	{"V_OVERLAY",V_OVERLAY},
+	{"V_USETEXTTAG",V_USETEXTTAG},
 	{"V_ALLOWLOWERCASE",V_ALLOWLOWERCASE},
 	{"V_FLIP",V_FLIP},
 	{"V_VFLIP",V_VFLIP},
@@ -1699,6 +1724,8 @@ struct int_const_s const INT_CONST[] = {
 	{"KROULETTETYPE_NORMAL",KROULETTETYPE_NORMAL},
 	{"KROULETTETYPE_KARMA",KROULETTETYPE_KARMA},
 	{"KROULETTETYPE_EGGMAN",KROULETTETYPE_EGGMAN},
+	{"KROULETTETYPE_SHRINK",KROULETTETYPE_SHRINK},
+	{"KROULETTETYPE_BONUS",KROULETTETYPE_BONUS},
 
 	// kartitemblink_e
 	{"KITEMBLINK_NORMAL",KITEMBLINK_NORMAL},
@@ -1715,7 +1742,8 @@ struct int_const_s const INT_CONST[] = {
 	{"KIF_COLPATCH2PLAYER",KIF_COLPATCH2PLAYER},
 	{"KIF_HIDEFROMROULETTE",KIF_HIDEFROMROULETTE},
 	{"KIF_HYUCANTSTEAL",KIF_HYUCANTSTEAL},
-	{"KIF_SINGLEFROMRESERVE",KIF_SINGLEFROMRESERVE},
+	{"KIF_SINGLEFROMSUBITEM",KIF_SINGLEFROMSUBITEM},
+	{"KIF_SINGLEFROMRESERVE",KIF_SINGLEFROMSUBITEM}, // alias, should be deprecated
 	{"KIF_DESTROYONDROP",KIF_DESTROYONDROP},
 
 	// kartresultflags_e
@@ -2033,6 +2061,48 @@ struct int_const_s const INT_CONST[] = {
 	{"KARMAMODE_DEFAULT", KARMAMODE_DEFAULT},
 	{"KARMAMODE_ITEM", KARMAMODE_ITEM},
 	{"KARMAMODE_EGGMAN", KARMAMODE_EGGMAN},
+
+	// Rank tiers (player.ranktier)
+	{"RTIER_E", RTIER_E},
+	{"RTIER_D", RTIER_D},
+	{"RTIER_C", RTIER_C},
+	{"RTIER_B", RTIER_B},
+	{"RTIER_A", RTIER_A},
+	{"RTIER_ONESTAR", RTIER_ONESTAR},
+	{"RTIER_TWOSTAR", RTIER_TWOSTAR},
+	{"RTIER_THREESTAR", RTIER_THREESTAR},
+	{"NUMSTDRANKTIERS", NUMSTDRANKTIERS},
+	{"RTIER_P", RTIER_P},
+	{"NUMRANKTIERS", NUMRANKTIERS},
+
+	// kartoddscale_e
+	{"KODDSCALE_REGULAR", KODDSCALE_REGULAR},
+	{"KODDSCALE_CUSTOM", KODDSCALE_CUSTOM},
+
+	// Pogo Spring panel types
+	// specialspringpaneltype_t
+	{"SSPT_RED", SSPT_RED},
+	{"SSPT_YELLOW", SSPT_YELLOW},
+
+	// playertagtype_t
+	{"PLAYERTAG_NONE", PLAYERTAG_NONE},
+	{"PLAYERTAG_LOCAL", 	PLAYERTAG_LOCAL},
+	{"PLAYERTAG_CPU", 	PLAYERTAG_CPU},
+	{"PLAYERTAG_RIVAL", PLAYERTAG_RIVAL},
+	{"PLAYERTAG_NAME", PLAYERTAG_NAME},
+
+	// seename_e
+	{"SEENAMES_OFF", SEENAMES_OFF},
+	{"SEENAMES_DEFAULT", SEENAMES_DEFAULT},
+	{"SEENAMES_SMALL", SEENAMES_SMALL},
+	{"SEENAMES_TEXT", SEENAMES_TEXT},
+
+	// minimapstyle_e
+	{"MINIMAPSTYLE_DEFAULT", MINIMAPSTYLE_DEFAULT},
+	{"MINIMAPSTYLE_ARROW", MINIMAPSTYLE_ARROW},
+	{"MINIMAPSTYLE_DOTS", MINIMAPSTYLE_DOTS},
+	{"MINIMAPSTYLE_PLAYERDOTS", MINIMAPSTYLE_PLAYERDOTS},
+	{"MINIMAPSTYLE_ARROWDOTS", MINIMAPSTYLE_ARROWDOTS},
 
 	{NULL,0}
 };

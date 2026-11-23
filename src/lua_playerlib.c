@@ -18,6 +18,7 @@
 #include "p_local.h"
 #include "d_clisrv.h"
 #include "k_kart.h" // K_GetDriftAngleOffset
+#include "k_items.h" // K_GetDriftAngleOffset
 
 #include "lua_script.h"
 #include "lua_libs.h"
@@ -27,7 +28,7 @@
 
 static int lib_iteratePlayers(lua_State *L)
 {
-	INT32 i = -1;
+	int32_t i = -1;
 	if (lua_gettop(L) < 2)
 	{
 		//return luaL_error(L, "Don't call players.iterate() directly, use it as 'for player in players.iterate do <block> end'.");
@@ -37,7 +38,7 @@ static int lib_iteratePlayers(lua_State *L)
 	lua_settop(L, 2);
 	lua_remove(L, 1); // state is unused.
 	if (!lua_isnil(L, 1))
-		i = (INT32)(*((player_t **)luaL_checkudata(L, 1, META_PLAYER)) - players);
+		i = (int32_t)(*((player_t **)luaL_checkudata(L, 1, META_PLAYER)) - players);
 	for (i++; i < MAXPLAYERS; i++)
 	{
 		if (!playeringame[i])
@@ -88,9 +89,9 @@ static int lib_lenPlayer(lua_State *L)
 
 static int lib_iterateDisplayplayers(lua_State *L)
 {
-	INT32 i = -1;
-	INT32 temp = -1;
-	INT32 iter = 0;
+	int32_t i = -1;
+	int32_t temp = -1;
+	int32_t iter = 0;
 
 	if (lua_gettop(L) < 2)
 	{
@@ -102,7 +103,7 @@ static int lib_iterateDisplayplayers(lua_State *L)
 	lua_remove(L, 1); // state is unused.
 	if (!lua_isnil(L, 1))
 	{
-		temp = (INT32)(*((player_t **)luaL_checkudata(L, 1, META_PLAYER)) - players);	// get the player # of the last iterated player.
+		temp = (int32_t)(*((player_t **)luaL_checkudata(L, 1, META_PLAYER)) - players);	// get the player # of the last iterated player.
 
 		// @FIXME:
 		// I didn't quite find a better way for this; Here, we go back to which player in displayplayers we last iterated to resume the for loop below for this new function call
@@ -169,7 +170,7 @@ static int lib_lenDisplayplayers(lua_State *L)
 
 static int lib_iterateLocalplayers(lua_State *L)
 {
-	INT32 i = lua_tonumber(L, lua_upvalueindex(1));
+	int32_t i = lua_tonumber(L, lua_upvalueindex(1));
 
 	if (lua_gettop(L) < 2)
 	{
@@ -335,6 +336,7 @@ static int lib_lenLocalplayers(lua_State *L)
 	X(crash_reorient_start) \
 	X(crash_rot) \
 	X(crash_bumpme) \
+	X(crash_speed) \
 	X(instashield) \
 	X(wipeoutslow) \
 	X(justbumped) \
@@ -430,6 +432,7 @@ static int lib_lenLocalplayers(lua_State *L)
 	X(growshrinktimer) \
 	X(growcancel) \
 	X(squishedtimer) \
+	X(forceoldsquish) \
 	X(arrowbullet) \
 	X(inarrowbullet) \
 	X(rocketsneakertimer) \
@@ -489,10 +492,20 @@ static int lib_lenLocalplayers(lua_State *L)
 	X(nulldrifttime) \
 	X(karttilt) \
 	X(karttiltmomentum) \
-	X(itemreservetype) \
-	X(itemreserveamount) \
+	X(subitemtype) \
+	X(subitemamount) \
 	X(clan) \
-	X(playerid)
+	X(rankscore) \
+	X(realrankscore) \
+	X(rankposition) \
+	X(ranktier) \
+	X(ranklog) \
+	X(rankscorefactor) \
+	X(playerid) \
+	X(cansliptide) \
+	X(pitblame) \
+	X(panelgraze) \
+	X(accelprompt)
 
 enum player_e
 {
@@ -509,6 +522,8 @@ static const char *const player_opt[] = {
 	PLAYERFIELDS(ENUMITEMNAME)
 	NULL,
 };
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 int player_fields_ref = LUA_NOREF;
 
@@ -522,7 +537,7 @@ static int player_get(lua_State *L)
 	{
 		if (field == player_valid)
 		{
-			lua_pushboolean(L, false);
+			lua_pushdboolean(L, false);
 			return 1;
 		}
 		return LUA_ErrInvalid(L, "player_t");
@@ -535,7 +550,7 @@ static int player_get(lua_State *L)
 	switch (field)
 	{
 	case player_valid:
-		lua_pushboolean(L, true);
+		lua_pushdboolean(L, true);
 		break;
 	case player_name:
 		lua_pushstring(L, player_names[plr-players]);
@@ -696,7 +711,10 @@ static int player_get(lua_State *L)
 		lua_pushinteger(L, plr->crash_reorient_start);
 		break;
 	case player_crash_bumpme:
-		lua_pushboolean(L, plr->crash_bumpme);
+		lua_pushdboolean(L, plr->crash_bumpme);
+		break;
+	case player_crash_speed:
+		lua_pushinteger(L, plr->crash_speed);
 		break;
 	case player_instashield:
 		lua_pushinteger(L, plr->instashield);
@@ -857,11 +875,11 @@ static int player_get(lua_State *L)
 	case player_itemamount:
 		lua_pushinteger(L, plr->itemamount);
 		break;
-	case player_itemreservetype:
-		lua_pushinteger(L, plr->itemreservetype);
+	case player_subitemtype:
+		lua_pushinteger(L, plr->subitemtype);
 		break;
-	case player_itemreserveamount:
-		lua_pushinteger(L, plr->itemreserveamount);
+	case player_subitemamount:
+		lua_pushinteger(L, plr->subitemamount);
 		break;
 	case player_equippeditem:
 		lua_pushinteger(L, plr->equippeditem);
@@ -989,11 +1007,14 @@ static int player_get(lua_State *L)
 	case player_squishedtimer:
 		lua_pushinteger(L, plr->squishedtimer);
 		break;
+	case player_forceoldsquish:
+		lua_pushdboolean(L, plr->forceoldsquish);
+		break;
 	case player_arrowbullet:
 		LUA_PushUserdata(L, plr->arrowbullet, META_MOBJ);
 		break;
 	case player_inarrowbullet:
-		lua_pushboolean(L, plr->inarrowbullet);
+		lua_pushdboolean(L, plr->inarrowbullet);
 		break;
 	case player_rocketsneakertimer:
 		lua_pushinteger(L, plr->rocketsneakertimer);
@@ -1008,14 +1029,14 @@ static int player_get(lua_State *L)
 		lua_pushinteger(L, plr->maxsmonitortime);
 		break;
 	case player_smonitorexpiring:
-		// Push as an INT16 due to the negative value signal systems.
-		lua_pushinteger(L, (INT16)plr->smonitorexpiring);
+		// Push as an int16_t due to the negative value signal systems.
+		lua_pushinteger(L, (int16_t)plr->smonitorexpiring);
 		break;
 	case player_smonitorcancel:
 		lua_pushinteger(L, plr->smonitorcancel);
 		break;
 	case player_smonitorwarning:
-		lua_pushboolean(L, (boolean)plr->smonitorwarning);
+		lua_pushdboolean(L, (dboolean)plr->smonitorwarning);
 		break;
 	case player_eggmanexplode:
 		lua_pushinteger(L, plr->eggmanexplode);
@@ -1073,7 +1094,7 @@ static int player_get(lua_State *L)
 		break;
 	case player_pflags:
 	{
-		UINT32 pflags = plr->pflags;
+		uint32_t pflags = plr->pflags;
 
 		if (lua_compatmode && plr->carry == CR_SLIDING)
 			pflags |= PF_SLIDING;
@@ -1122,7 +1143,7 @@ static int player_get(lua_State *L)
 		lua_pushinteger(L, plr->followerskin);
 		break;
 	case player_followerready:
-		lua_pushboolean(L, plr->followerready);
+		lua_pushdboolean(L, plr->followerready);
 		break;
 	case player_followercolor:
 		lua_pushinteger(L, plr->followercolor);
@@ -1212,7 +1233,7 @@ static int player_get(lua_State *L)
 		lua_pushangle(L, plr->starpostangle);
 		break;
 	case player_starpostflip:
-		lua_pushboolean(L, plr->starpostflip);
+		lua_pushdboolean(L, plr->starpostflip);
 		break;
 	case player_starpostnum:
 		lua_pushinteger(L, plr->starpostnum);
@@ -1239,13 +1260,13 @@ static int player_get(lua_State *L)
 		lua_pushangle(L, plr->awayviewaiming);
 		break;
 	case player_spectator:
-		lua_pushboolean(L, plr->spectator);
+		lua_pushdboolean(L, plr->spectator);
 		break;
 	case player_spectatewait:
 		lua_pushinteger(L, plr->spectatewait);
 		break;
 	case player_bot:
-		lua_pushboolean(L, plr->bot);
+		lua_pushdboolean(L, plr->bot);
 		break;
 	case player_botvars:
 		LUA_PushUserdata(L, &plr->botvars, META_BOTVARS);
@@ -1290,10 +1311,10 @@ static int player_get(lua_State *L)
 		LUA_PushUserdata(L, &plr->loop, META_SONICLOOPVARS);
 		break;
 	case player_prevonground:
-		lua_pushboolean(L, plr->prevonground);
+		lua_pushdboolean(L, plr->prevonground);
 		break;
 	case player_walltransfered:
-		lua_pushboolean(L, plr->walltransfered);
+		lua_pushdboolean(L, plr->walltransfered);
 		break;
 	case player_walltransferboost:
 		lua_pushinteger(L, plr->walltransferboost);
@@ -1325,10 +1346,40 @@ static int player_get(lua_State *L)
 	case player_clan:
 		lua_pushstring(L, plr->clan);
 		break;
+	case player_rankscore:
+		lua_pushinteger(L, plr->rankscore);
+		break;
+	case player_realrankscore:
+		lua_pushinteger(L, plr->realrankscore);
+		break;
+	case player_rankposition:
+		lua_pushinteger(L, ranksort_positions[(uint32_t)(plr - players)]);
+		break;
+	case player_ranktier:
+		lua_pushinteger(L, plr->ranktier);
+		break;
+	case player_ranklog:
+		LUA_PushUserdata(L, &plr->ranklog, META_RANKLOG);
+		break;
+	case player_rankscorefactor:
+		LUA_PushUserdata(L, &plr->rankscorefactor, META_RANKSCOREFAC);
+		break;
 	case player_playerid:
 		// Doesn't actually exist in hardcode, but this is very useful and relevant
 		// to prototyping nonetheless
-		lua_pushinteger(L, (UINT32)(plr - players));
+		lua_pushinteger(L, (uint32_t)(plr - players));
+		break;
+	case player_cansliptide:
+		lua_pushdboolean(L, plr->cansliptide);
+		break;
+	case player_pitblame:
+		lua_pushinteger(L, plr->pitblame);
+		break;
+	case player_panelgraze:
+		lua_pushinteger(L, plr->panelgraze);
+		break;
+	case player_accelprompt:
+		lua_pushdboolean(L, plr->accelprompt);
 		break;
 #ifdef HWRENDER
 	case player_fovadd:
@@ -1410,7 +1461,7 @@ static int player_set(lua_State *L)
 		break;
 	case player_aiming:
 	{
-		UINT8 i;
+		uint8_t i;
 		plr->aiming = luaL_checkangle(L, 3);
 		for (i = 0; i <= r_splitscreen; i++)
 		{
@@ -1437,7 +1488,7 @@ static int player_set(lua_State *L)
 	}
 	case player_pflags:
 	{
-		UINT32 pflags = luaL_checkinteger(L, 3);
+		uint32_t pflags = luaL_checkinteger(L, 3);
 
 		if (lua_compatmode)
 		{
@@ -1471,7 +1522,7 @@ static int player_set(lua_State *L)
 		break;
 	case player_skincolor:
 	{
-		UINT16 newcolor = luaL_checkinteger(L,3);
+		uint16_t newcolor = luaL_checkinteger(L,3);
 		if (newcolor >= numskincolors)
 			return luaL_error(L, "player.skincolor %d out of range (0 - %d).", newcolor, numskincolors-1);
 		plr->skincolor = newcolor;
@@ -1556,7 +1607,7 @@ static int player_set(lua_State *L)
 		plr->crashtimer = luaL_checkinteger(L, 3);
 		break;
 	case player_crash_state:
-		plr->crash_state = (crashstate_e)(luaL_checkinteger(L, 3));
+		plr->crash_state = luaL_checkinteger(L, 3);
 		break;
 	case player_crash_elapsed:
 		return NOSET;
@@ -1580,7 +1631,10 @@ static int player_set(lua_State *L)
 		plr->crash_reorient_start = luaL_checkinteger(L, 3);
 		break;
 	case player_crash_bumpme:
-		plr->crash_bumpme = luaL_checkboolean(L, 3);
+		plr->crash_bumpme = luaL_checkdboolean(L, 3);
+		break;
+	case player_crash_speed:
+		plr->crash_speed = luaL_checkinteger(L, 3);
 		break;
 	case player_instashield:
 		plr->instashield = luaL_checkinteger(L, 3);
@@ -1718,7 +1772,20 @@ static int player_set(lua_State *L)
 		plr->tripwireReboundDelay = luaL_checkinteger(L, 3);
 		break;
 	case player_itemroulette:
-		plr->itemroulette = luaL_checkinteger(L, 3);
+		{
+			if (plr->itemroulette == 0)
+			{
+				K_StartRoulette(plr, KROULETTETYPE_NORMAL);
+				if (plr->itemroulette)
+				{
+					plr->itemroulette = luaL_checkinteger(L, 3);
+				}
+			}
+			else
+			{
+				plr->itemroulette = luaL_checkinteger(L, 3);
+			}
+		}
 		break;
 	case player_previtemroulette:
 		plr->previtemroulette = luaL_checkinteger(L, 3);
@@ -1738,11 +1805,11 @@ static int player_set(lua_State *L)
 	case player_itemamount:
 		plr->itemamount = luaL_checkinteger(L, 3);
 		break;
-	case player_itemreservetype:
-		plr->itemreservetype = luaL_checkinteger(L, 3);
+	case player_subitemtype:
+		plr->subitemtype = luaL_checkinteger(L, 3);
 		break;
-	case player_itemreserveamount:
-		plr->itemreserveamount = luaL_checkinteger(L, 3);
+	case player_subitemamount:
+		plr->subitemamount = luaL_checkinteger(L, 3);
 		break;
 	case player_itemusecooldown:
 		plr->itemusecooldown = luaL_checkinteger(L, 3);
@@ -1866,7 +1933,7 @@ static int player_set(lua_State *L)
 	case player_squishedtimer:
 	{
 		// Unsquish for the ease of Lua programmers
-		INT16 squishtimer = (INT16)luaL_checkinteger(L, 3);
+		int16_t squishtimer = (int16_t)luaL_checkinteger(L, 3);
 
 		if (squishtimer == 0)
 			plr->mo->spriteyscale = FRACUNIT;
@@ -1874,10 +1941,13 @@ static int player_set(lua_State *L)
 		plr->squishedtimer = squishtimer;
 		break;
 	}
+	case player_forceoldsquish:
+		plr->forceoldsquish = lua_todboolean(L, 3);
+		break;
 	case player_arrowbullet:
 		return NOSET;
 	case player_inarrowbullet:
-		plr->inarrowbullet = luaL_checkboolean(L, 3);
+		plr->inarrowbullet = luaL_checkdboolean(L, 3);
 		break;
 	case player_rocketsneakertimer:
 		plr->rocketsneakertimer = luaL_checkinteger(L, 3);
@@ -1890,18 +1960,18 @@ static int player_set(lua_State *L)
 		break;
 	case player_maxsmonitortime:
 	{
-		UINT16 maxinv = max(1, (UINT16)luaL_checkinteger(L, 3)); // Prevent zero-divides
+		uint16_t maxinv = max(1, (uint16_t)luaL_checkinteger(L, 3)); // Prevent zero-divides
 		plr->maxsmonitortime = maxinv;
 		break;
 	}
 	case player_smonitorexpiring:
-		plr->smonitorexpiring = (UINT16)luaL_checkinteger(L, 3);
+		plr->smonitorexpiring = (uint16_t)luaL_checkinteger(L, 3);
 		break;
 	case player_smonitorcancel:
-		plr->smonitorcancel = (INT16)luaL_checkinteger(L, 3);
+		plr->smonitorcancel = (int16_t)luaL_checkinteger(L, 3);
 		break;
 	case player_smonitorwarning:
-		plr->smonitorwarning = (UINT8)luaL_checkboolean(L, 3);
+		plr->smonitorwarning = (uint8_t)luaL_checkdboolean(L, 3);
 		break;
 	case player_eggmanexplode:
 		plr->eggmanexplode = luaL_checkinteger(L, 3);
@@ -1970,13 +2040,13 @@ static int player_set(lua_State *L)
 		plr->followercolor = luaL_checkinteger(L, 3);
 		break;
 	case player_followerready:
-		plr->followerready = luaL_checkboolean(L, 3);
+		plr->followerready = luaL_checkdboolean(L, 3);
 		break;
 	case player_follower:	// it's probably best we don't allow the follower mobj to change.
 		return NOSET;
 	//
 	case player_charflags:
-		plr->charflags = (UINT32)luaL_checkinteger(L, 3);
+		plr->charflags = (uint32_t)luaL_checkinteger(L, 3);
 		break;
 	case player_followitem:
 		plr->followitem = luaL_checkinteger(L, 3);
@@ -1990,10 +2060,10 @@ static int player_set(lua_State *L)
 		break;
 	}
 	case player_lives:
-		plr->lives = (SINT8)luaL_checkinteger(L, 3);
+		plr->lives = (int8_t)luaL_checkinteger(L, 3);
 		break;
 	case player_xtralife:
-		plr->xtralife = (SINT8)luaL_checkinteger(L, 3);
+		plr->xtralife = (int8_t)luaL_checkinteger(L, 3);
 		break;
 	case player_speed:
 		plr->speed = luaL_checkfixed(L, 3);
@@ -2002,7 +2072,7 @@ static int player_set(lua_State *L)
 		plr->lastspeed = luaL_checkfixed(L, 3);
 		break;
 	case player_deadtimer:
-		plr->deadtimer = (INT32)luaL_checkinteger(L, 3);
+		plr->deadtimer = (int32_t)luaL_checkinteger(L, 3);
 		break;
 	case player_exiting:
 		plr->exiting = (tic_t)luaL_checkinteger(L, 3);
@@ -2020,14 +2090,14 @@ static int player_set(lua_State *L)
 		plr->rmomy = luaL_checkfixed(L, 3);
 		break;
 	case player_totalring:
-		plr->totalring = (INT16)luaL_checkinteger(L, 3);
+		plr->totalring = (int16_t)luaL_checkinteger(L, 3);
 		break;
 	case player_realtime:
 		plr->realtime = (tic_t)luaL_checkinteger(L, 3);
 		break;
 	case player_laps:
 	{
-		UINT8 laps = (UINT8)luaL_checkinteger(L, 3);
+		uint8_t laps = (uint8_t)luaL_checkinteger(L, 3);
 		if (lua_compatmode)
 		{
 			plr->laps = max(laps +1, 0);
@@ -2038,7 +2108,7 @@ static int player_set(lua_State *L)
 	}
 	case player_latestlap:
 	{
-		UINT8 laps = (UINT8)luaL_checkinteger(L, 3);
+		uint8_t laps = (uint8_t)luaL_checkinteger(L, 3);
 
 		if (lua_compatmode)
 			plr->latestlap = max(laps + 1, 0);
@@ -2047,11 +2117,11 @@ static int player_set(lua_State *L)
 		break;
 	}
 	case player_ctfteam:
-		plr->ctfteam = (INT32)luaL_checkinteger(L, 3);
+		plr->ctfteam = (int32_t)luaL_checkinteger(L, 3);
 		break;
 	case player_tossdelay:
 	case player_checkskip:
-		plr->checkskip = (INT32)luaL_checkinteger(L, 3);
+		plr->checkskip = (int32_t)luaL_checkinteger(L, 3);
 		break;
 	case player_starpostx:
 		plr->starpostx = luaL_checkfixed(L, 3) << (lua_compatmode ? 16 : 0);
@@ -2066,22 +2136,22 @@ static int player_set(lua_State *L)
 		plr->starpostangle = luaL_checkangle(L, 3);
 		break;
 	case player_starpostflip:
-		plr->starpostflip = luaL_checkboolean(L, 3);
+		plr->starpostflip = luaL_checkdboolean(L, 3);
 		break;
 	case player_starpostnum:
-		plr->starpostnum = (INT32)luaL_checkinteger(L, 3);
+		plr->starpostnum = (int32_t)luaL_checkinteger(L, 3);
 		break;
 	case player_starposttime:
 		plr->starposttime = (tic_t)luaL_checkinteger(L, 3);
 		break;
 	case player_lastsidehit:
-		plr->lastsidehit = (INT16)luaL_checkinteger(L, 3);
+		plr->lastsidehit = (int16_t)luaL_checkinteger(L, 3);
 		break;
 	case player_lastlinehit:
-		plr->lastlinehit = (INT16)luaL_checkinteger(L, 3);
+		plr->lastlinehit = (int16_t)luaL_checkinteger(L, 3);
 		break;
 	case player_onconveyor:
-		plr->onconveyor = (INT32)luaL_checkinteger(L, 3);
+		plr->onconveyor = (int32_t)luaL_checkinteger(L, 3);
 		break;
 	case player_awayviewmobj:
 	{
@@ -2093,7 +2163,7 @@ static int player_set(lua_State *L)
 	}
 	case player_awayviewtics:
 	{
-		plr->awayviewtics = (INT32)luaL_checkinteger(L, 3);
+		plr->awayviewtics = (int32_t)luaL_checkinteger(L, 3);
 		if (plr->awayviewtics && !plr->awayviewmobj) // awayviewtics must ALWAYS have an awayviewmobj set!!
 			P_SetTarget(&plr->awayviewmobj, plr->mo); // but since the script might set awayviewmobj immediately AFTER setting awayviewtics, use player mobj as filler for now.
 		break;
@@ -2102,7 +2172,7 @@ static int player_set(lua_State *L)
 		plr->awayviewaiming = luaL_checkangle(L, 3);
 		break;
 	case player_spectator:
-		plr->spectator = lua_toboolean(L, 3);
+		plr->spectator = lua_todboolean(L, 3);
 		break;
 	case player_spectatewait:
 		plr->spectatewait = luaL_checkinteger(L, 3);
@@ -2120,7 +2190,7 @@ static int player_set(lua_State *L)
 		plr->grieftime = (tic_t)luaL_checkinteger(L, 3);
 		break;
 	case player_griefstrikes:
-		plr->griefstrikes = (UINT8)luaL_checkinteger(L, 3);
+		plr->griefstrikes = (uint8_t)luaL_checkinteger(L, 3);
 		break;
 	case player_splitscreenindex:
 		return NOSET;
@@ -2128,13 +2198,13 @@ static int player_set(lua_State *L)
 		plr->bumpertime = (tic_t)luaL_checkinteger(L, 3);
 		break;
 	case player_linkcount:
-		plr->linkcount = (INT32)luaL_checkinteger(L, 3);
+		plr->linkcount = (int32_t)luaL_checkinteger(L, 3);
 		break;
 	case player_linktimer:
 		plr->linktimer = (tic_t)luaL_checkinteger(L, 3);
 		break;
 	case player_maxlink:
-		plr->maxlink = (INT32)luaL_checkinteger(L, 3);
+		plr->maxlink = (int32_t)luaL_checkinteger(L, 3);
 		break;
 	case player_ping:
 		return NOSET;
@@ -2145,7 +2215,7 @@ static int player_set(lua_State *L)
 	case player_prevonground:
 		return NOSET;
 	case player_walltransfered:
-		plr->walltransfered = lua_toboolean(L, 3);
+		plr->walltransfered = lua_todboolean(L, 3);
 		break;
 	case player_walltransferboost:
 		plr->walltransferboost = lua_tointeger(L, 3);
@@ -2174,8 +2244,47 @@ static int player_set(lua_State *L)
 	case player_karttiltmomentum:
 		plr->karttiltmomentum = lua_tointeger(L, 3);
 		break;
+	case player_rankscore:
+		plr->rankscore = lua_tointeger(L, 3);
+		break;
+	case player_realrankscore:
+		plr->realrankscore = lua_tointeger(L, 3);
+		break;
+	case player_rankposition:
+		return NOSET; // At least, not for now. No, this isn't consistent with player.position...
+		break;
+	case player_ranktier:
+	{
+		const ranktier_e luatier = lua_tointeger(L, 3);
+		if (/*luatier < RTIER_E || */luatier >= NUMRANKTIERS)
+			return luaL_error(L, "ranktier index %d out of range (%d - %d)", luatier, RTIER_E, NUMRANKTIERS-1);
+
+		// Likely impossible after that safety check, but better safe than sorry...
+		//plr->ranktier = (ranktier_e)(CLAMP(luatier, RTIER_E, NUMRANKTIERS - 1));
+		plr->ranktier = (ranktier_e)(min(luatier, NUMRANKTIERS - 1));
+		break;
+	}
+	case player_ranklog:
+		return NOSET;
+		break;
+	case player_rankscorefactor:
+		return NOSET;
+		break;
 	case player_playerid:
 		return NOSET;
+		break;
+	case player_cansliptide:
+		plr->cansliptide = lua_todboolean(L, 3);
+		break;
+	case player_pitblame:
+		plr->pitblame = lua_tointeger(L, 3);
+		break;
+	case player_panelgraze:
+		plr->panelgraze = (uint16_t)lua_tointeger(L, 3);
+		break;
+	case player_accelprompt:
+		plr->accelprompt = lua_todboolean(L, 3);
+		break;
 #ifdef HWRENDER
 	case player_fovadd:
 		plr->fovadd = luaL_checkfixed(L, 3);
@@ -2220,7 +2329,7 @@ static int player_num(lua_State *L)
 // powers, p -> powers[p]
 static int power_get(lua_State *L)
 {
-	UINT16 *powers = *((UINT16 **)luaL_checkudata(L, 1, META_POWERS));
+	uint16_t *powers = *((uint16_t **)luaL_checkudata(L, 1, META_POWERS));
 	powertype_t p = luaL_checkinteger(L, 2);
 	player_t *plr = (player_t*)((char*)powers - offsetof(player_t, powers));
 	if (p >= NUMPOWERS)
@@ -2247,10 +2356,10 @@ static int power_get(lua_State *L)
 // powers, p, value -> powers[p] = value
 static int power_set(lua_State *L)
 {
-	UINT16 *powers = *((UINT16 **)luaL_checkudata(L, 1, META_POWERS));
+	uint16_t *powers = *((uint16_t **)luaL_checkudata(L, 1, META_POWERS));
 	powertype_t p = luaL_checkinteger(L, 2);
 	player_t *plr = (player_t*)((char*)powers - offsetof(player_t, powers));
-	UINT16 i = (UINT16)luaL_checkinteger(L, 3);
+	uint16_t i = (uint16_t)luaL_checkinteger(L, 3);
 	if (p >= NUMPOWERS)
 		return luaL_error(L, LUA_QL("powertype_t") " cannot be %u", p);
 	if (hud_running)
@@ -2287,7 +2396,7 @@ static int power_len(lua_State *L)
 // ???, ks -> kartstuff[ks]
 static int kartstuff_get(lua_State *L)
 {
-	INT32 *kartstuff = *((INT32 **)luaL_checkudata(L, 1, META_KARTSTUFF));
+	int32_t *kartstuff = *((int32_t **)luaL_checkudata(L, 1, META_KARTSTUFF));
 	player_t *plr = (player_t*)((char*)kartstuff - offsetof(player_t, kartstuff));
 	kartstufftype_t ks = luaL_checkinteger(L, 2);
 
@@ -2540,10 +2649,10 @@ static int kartstuff_get(lua_State *L)
 // kartstuff, ks, value -> plt->??? = value
 static int kartstuff_set(lua_State *L)
 {
-	INT32 *kartstuff = *((INT32 **)luaL_checkudata(L, 1, META_KARTSTUFF));
+	int32_t *kartstuff = *((int32_t **)luaL_checkudata(L, 1, META_KARTSTUFF));
 	player_t *plr = (player_t*)((char*)kartstuff - offsetof(player_t, kartstuff));
 	kartstufftype_t ks = luaL_checkinteger(L, 2);
-	INT32 i = (INT32)luaL_checkinteger(L, 3);
+	int32_t i = (int32_t)luaL_checkinteger(L, 3);
 
 	if (ks >= NUMKARTSTUFF)
 		return luaL_error(L, LUA_QL("kartstufftype_t") " cannot be %u", ks);
@@ -2569,241 +2678,264 @@ static int kartstuff_set(lua_State *L)
 		case k_nextcheck:
 			plr->nextcheck = i;
 			break;
-			/*case k_waypoint:
-			 *	lua_pushinteger(L, plr->waypoint);
-			 *	break;*/
-			/*case k_starpostwp:
-			 *	lua_pushinteger(L, plr->starpostwp);
-			 *	break;*/
-			case k_starpostflip:
-				plr->starpostflip = i;
-				break;
-			case k_respawn:
-				plr->respawn = i;
-				break;
-			case k_dropdash:
-				plr->dropdash = i;
-				break;
-			case k_throwdir:
-				plr->throwdir = i;
-				break;
+		/*case k_waypoint:
+		 *	lua_pushinteger(L, plr->waypoint);
+		 *	break;*/
+		/*case k_starpostwp:
+		 *	lua_pushinteger(L, plr->starpostwp);
+		 *	break;*/
+		case k_starpostflip:
+			plr->starpostflip = i;
+			break;
+		case k_respawn:
+			plr->respawn = i;
+			break;
+		case k_dropdash:
+			plr->dropdash = i;
+			break;
+		case k_throwdir:
+			plr->throwdir = i;
+			break;
 
-			case k_lapanimation:
-				plr->karthud[khud_lapanimation] = i;
-				break;
-			case k_laphand:
-				plr->karthud[khud_laphand] = i;
-				break;
-			case k_cardanimation:
-				plr->karthud[khud_cardanimation] = i;
-				break;
-			case k_voices:
-				plr->karthud[khud_voices] = i;
-				break;
-			case k_tauntvoices:
-				plr->karthud[khud_tauntvoices] = i;
-				break;
-			case k_instashield:
-				plr->instashield = i;
-				break;
-			case k_enginesnd:
-				plr->karthud[khud_enginesnd] = i;
-				break;
+		case k_lapanimation:
+			plr->karthud[khud_lapanimation] = i;
+			break;
+		case k_laphand:
+			plr->karthud[khud_laphand] = i;
+			break;
+		case k_cardanimation:
+			plr->karthud[khud_cardanimation] = i;
+			break;
+		case k_voices:
+			plr->karthud[khud_voices] = i;
+			break;
+		case k_tauntvoices:
+			plr->karthud[khud_tauntvoices] = i;
+			break;
+		case k_instashield:
+			plr->instashield = i;
+			break;
+		case k_enginesnd:
+			plr->karthud[khud_enginesnd] = i;
+			break;
 
-			case k_floorboost:
-				plr->floorboost = i;
-				break;
-			case k_spinouttype:
-				plr->spinouttype = i;
-				break;
-			case k_drift:
-				plr->drift = i;
-				break;
-			case k_driftend:
-				if (i > 0)
-					plr->pflags |= PF_DRIFTEND;
-				break;
-			case k_driftcharge:
-				plr->driftcharge  = i;
-				break;
-			case k_driftboost:
-				plr->driftboost = CLAMP(i, 0, UINT8_MAX);
-				break;
-			case k_boostcharge:
-				plr->boostcharge = i;
-				break;
-			case k_startboost:
-				plr->startboost = CLAMP(i, 0, UINT8_MAX);
-				break;
-			/*case k_jmp:
-				plr->pflags |= PF_DRIFTINPUT;
-				return 1;*/
-			case k_offroad:
-				plr->offroad = i;
-				break;
-			case k_pogospring:
-				plr->pogospring = i;
-				break;
-			case k_brakestop:
-				plr->brakestop = i;
-				break;
-			case k_waterskip:
-				plr->waterskip = i;
-				break;
-			case k_dashpadcooldown:
-				plr->dashpadcooldown = i;
-				break;
-			case k_boostpower:
-				plr->boostpower = i;
-				break;
-			case k_speedboost:
-				plr->speedboost = i;
-				break;
-			case k_accelboost:
-				plr->accelboost = i;
-				break;
-			case k_boostangle:
-				plr->boostangle = i;
-				break;
-			case k_boostcam:
-				plr->karthud[khud_boostcam] = i;
-				break;
-			case k_destboostcam:
-				plr->karthud[khud_destboostcam] = i;
-				break;
-			case k_timeovercam:
-				plr->karthud[khud_timeovercam] = i;
-				break;
-			case k_aizdriftstrat:
-				plr->aizdriftstrat = i;
-				break;
-			case k_brakedrift:
-				if (i > 0)
-					plr->pflags |= PF_BRAKEDRIFT;
-				break;
-			case k_itemroulette:
-				plr->itemroulette = i;
-				break;
-			case k_roulettetype:
-				plr->roulettetype = i;
-				break;
-			case k_itemtype:
-				plr->itemtype = i;
-				break;
-			case k_itemamount:
-				plr->itemamount = i;
-				break;
-			case k_itemheld:
-				if (i > 0)
-					plr->itemflags |= IF_ITEMOUT;
-				break;
-			case k_curshield:
-				// i have no clue where you'd find a script that sets k_curshield, but... this will do?
-				if (!P_MobjWasRemoved(plr->shieldtracer) && K_GetShieldFromPlayer(plr) != i)
-					P_RemoveMobj(plr->shieldtracer);
-				break;
-			case k_hyudorotimer:
-				plr->hyudorotimer = i;
-				break;
-			case k_stealingtimer:
-				plr->stealingtimer = i;
-				break;
-			case k_stolentimer:
-				plr->stolentimer = i;
-				break;
-			case k_sneakertimer:
-				plr->sneakertimer = CLAMP(i, 0, UINT16_MAX);
-				break;
-			case k_growshrinktimer:
-				plr->growshrinktimer = CLAMP(i, INT16_MIN, INT16_MAX);
-				break;
-			case k_squishedtimer:
+		case k_floorboost:
+			plr->floorboost = i;
+			break;
+		case k_spinouttype:
+			plr->spinouttype = i;
+			break;
+		case k_drift:
+			plr->drift = i;
+			break;
+		case k_driftend:
+			if (i > 0)
+				plr->pflags |= PF_DRIFTEND;
+			else if (i == 0)
+				plr->pflags &= ~PF_DRIFTEND;
+			break;
+		case k_driftcharge:
+			plr->driftcharge  = i;
+			break;
+		case k_driftboost:
+			plr->driftboost = CLAMP(i, 0, UINT8_MAX);
+			break;
+		case k_boostcharge:
+			plr->boostcharge = i;
+			break;
+		case k_startboost:
+			plr->startboost = CLAMP(i, 0, UINT8_MAX);
+			break;
+		/*case k_jmp:
+			plr->pflags |= PF_DRIFTINPUT;
+			return 1;*/
+		case k_offroad:
+			plr->offroad = i;
+			break;
+		case k_pogospring:
+			plr->pogospring = i;
+			break;
+		case k_brakestop:
+			plr->brakestop = i;
+			break;
+		case k_waterskip:
+			plr->waterskip = i;
+			break;
+		case k_dashpadcooldown:
+			plr->dashpadcooldown = i;
+			break;
+		case k_boostpower:
+			plr->boostpower = i;
+			break;
+		case k_speedboost:
+			plr->speedboost = i;
+			break;
+		case k_accelboost:
+			plr->accelboost = i;
+			break;
+		case k_boostangle:
+			plr->boostangle = i;
+			break;
+		case k_boostcam:
+			plr->karthud[khud_boostcam] = i;
+			break;
+		case k_destboostcam:
+			plr->karthud[khud_destboostcam] = i;
+			break;
+		case k_timeovercam:
+			plr->karthud[khud_timeovercam] = i;
+			break;
+		case k_aizdriftstrat:
+			plr->aizdriftstrat = i;
+			break;
+		case k_brakedrift:
+			if (i > 0)
+				plr->pflags |= PF_BRAKEDRIFT;
+			else if (i == 0)
+				plr->pflags &= ~PF_BRAKEDRIFT;
+			break;
+		case k_itemroulette:
 			{
-				// Unsquish for the ease of Lua programmers
-				if (i == 0)
-					plr->mo->spriteyscale = FRACUNIT;
-
-				plr->squishedtimer = CLAMP(i, INT16_MIN, INT16_MAX);
-				break;
+				if (plr->itemroulette == 0)
+				{
+					K_StartRoulette(plr, KROULETTETYPE_NORMAL);
+					if (plr->itemroulette)
+					{
+						plr->itemroulette = i;
+					}
+				}
+				else
+				{
+					plr->itemroulette = i;
+				}
 			}
-			case k_rocketsneakertimer:
-				plr->rocketsneakertimer = CLAMP(i, 0, UINT16_MAX);
-				break;
-			case k_invincibilitytimer:
-				plr->invincibilitytimer = CLAMP(i, 0, UINT16_MAX);
-				break;
-			case k_eggmanheld:
-				if (i > 0)
-					plr->itemflags |= IF_EGGMANOUT;
-				break;
-			case k_eggmanexplode:
-				plr->eggmanexplode = CLAMP(i, 0, UINT8_MAX);
-				break;
-			case k_eggmanblame:
-				plr->eggmanblame = i;
-				break;
-			case k_lastjawztarget:
-				plr->lastitemtarget = i;
-				break;
-			case k_bananadrag:
-				plr->bananadrag = CLAMP(i, 0, UINT16_MAX);
-				break;
-			case k_spinouttimer:
-				plr->spinouttimer = CLAMP(i, 0, UINT16_MAX);
-				break;
-			case k_wipeoutslow:
-				plr->wipeoutslow = CLAMP(i, 0, UINT8_MAX);
-				break;
-			case k_justbumped:
-				plr->justbumped = i;
-				break;
-			case k_comebacktimer:
-				plr->karmadelay = i;
-				break;
-			case k_sadtimer:
-				plr->sadtimer = i;
-				break;
+			break;
+		case k_roulettetype:
+			plr->roulettetype = i;
+			break;
+		case k_itemtype:
+			plr->itemtype = i;
+			break;
+		case k_itemamount:
+			plr->itemamount = i;
+			break;
+		case k_itemheld:
+			if (i > 0)
+				plr->itemflags |= IF_ITEMOUT;
+			else if (i == 0)
+				plr->itemflags &= ~IF_ITEMOUT;
+			break;
+		case k_curshield:
+			// i have no clue where you'd find a script that sets k_curshield, but... this will do?
+			if (!P_MobjWasRemoved(plr->shieldtracer) && K_GetShieldFromPlayer(plr) != i)
+				P_RemoveMobj(plr->shieldtracer);
+			break;
+		case k_hyudorotimer:
+			plr->hyudorotimer = i;
+			break;
+		case k_stealingtimer:
+			plr->stealingtimer = i;
+			break;
+		case k_stolentimer:
+			plr->stolentimer = i;
+			break;
+		case k_sneakertimer:
+			plr->sneakertimer = CLAMP(i, 0, UINT16_MAX);
+			break;
+		case k_growshrinktimer:
+			plr->growshrinktimer = CLAMP(i, INT16_MIN, INT16_MAX);
+			break;
+		case k_squishedtimer:
+		{
+			// Unsquish for the ease of Lua programmers
+			if (i == 0)
+				plr->mo->spriteyscale = FRACUNIT;
 
-				// Battle Mode vars
-			case k_bumper:
-				plr->bumper = i;
-				break;
-			case k_comebackpoints:
-				plr->karmapoints = i;
-				break;
-			case k_comebackmode:
-				plr->karmamode = i;
-				break;
-			case k_wanted:
-				plr->wanted = i;
-				break;
-			case k_yougotem:
-				plr->karthud[khud_yougotem] = i;
-				break;
+			plr->squishedtimer = CLAMP(i, INT16_MIN, INT16_MAX);
+			break;
+		}
+		case k_rocketsneakertimer:
+			plr->rocketsneakertimer = CLAMP(i, 0, UINT16_MAX);
+			break;
+		case k_invincibilitytimer:
+			plr->invincibilitytimer = CLAMP(i, 0, UINT16_MAX);
+			break;
+		case k_eggmanheld:
+			if (i > 0)
+				plr->itemflags |= IF_EGGMANOUT;
+			else if (i == 0)
+				plr->itemflags &= ~IF_EGGMANOUT;
+			break;
+		case k_eggmanexplode:
+			plr->eggmanexplode = CLAMP(i, 0, UINT8_MAX);
+			break;
+		case k_eggmanblame:
+			plr->eggmanblame = i;
+			break;
+		case k_lastjawztarget:
+			plr->lastitemtarget = i;
+			break;
+		case k_bananadrag:
+			plr->bananadrag = CLAMP(i, 0, UINT16_MAX);
+			break;
+		case k_spinouttimer:
+			plr->spinouttimer = CLAMP(i, 0, UINT16_MAX);
+			break;
+		case k_wipeoutslow:
+			plr->wipeoutslow = CLAMP(i, 0, UINT8_MAX);
+			break;
+		case k_justbumped:
+			plr->justbumped = i;
+			break;
+		case k_comebacktimer:
+			plr->karmadelay = i;
+			break;
+		case k_sadtimer:
+			plr->sadtimer = i;
+			break;
 
-				// v1.0.2+ vars
-			case k_itemblink:
-				plr->itemblink = i;
-				break;
-			case k_itemblinkmode:
-				plr->itemblinkmode = i;
-				break;
-			case k_getsparks:
-				if (i > 0)
-					plr->pflags |= PF_GETSPARKS;
-				break;
-			case k_jawztargetdelay:
-				plr->itemtargetdelay = i;
-				break;
-			case k_spectatewait:
-				plr->spectatewait = i;
-				break;
-			case k_growcancel:
-				plr->growcancel = i;
-				break;
-			default:
-				kartstuff[ks] = i;
-				break;
+			// Battle Mode vars
+		case k_bumper:
+			plr->bumper = i;
+			break;
+		case k_comebackpoints:
+			plr->karmapoints = i;
+			break;
+		case k_comebackmode:
+			plr->karmamode = i;
+			break;
+		case k_wanted:
+			plr->wanted = i;
+			break;
+		case k_yougotem:
+			plr->karthud[khud_yougotem] = i;
+			break;
+
+			// v1.0.2+ vars
+		case k_itemblink:
+			plr->itemblink = i;
+			break;
+		case k_itemblinkmode:
+			plr->itemblinkmode = i;
+			break;
+		case k_getsparks:
+			if (i > 0)
+				plr->pflags |= PF_GETSPARKS;
+			else if (i == 0)
+				plr->pflags &= ~PF_GETSPARKS;
+			break;
+		case k_jawztargetdelay:
+			plr->itemtargetdelay = i;
+			break;
+		case k_spectatewait:
+			plr->spectatewait = i;
+			break;
+		case k_growcancel:
+			plr->growcancel = i;
+			break;
+		default:
+			kartstuff[ks] = i;
+			break;
 	}
 
 	return 0;
@@ -2819,7 +2951,7 @@ static int kartstuff_len(lua_State *L)
 // karthud, ks -> karthud[ks]
 static int karthud_get(lua_State *L)
 {
-	INT32 *karthud = *((INT32 **)luaL_checkudata(L, 1, META_KARTHUD));
+	int32_t *karthud = *((int32_t **)luaL_checkudata(L, 1, META_KARTHUD));
 	karthudtype_t ks = luaL_checkinteger(L, 2);
 	if (ks >= NUMKARTHUD)
 		return luaL_error(L, LUA_QL("karthudtype_t") " cannot be %u", ks);
@@ -2830,9 +2962,9 @@ static int karthud_get(lua_State *L)
 // karthud, ks, value -> karthud[ks] = value
 static int karthud_set(lua_State *L)
 {
-	INT32 *karthud = *((INT32 **)luaL_checkudata(L, 1, META_KARTHUD));
+	int32_t *karthud = *((int32_t **)luaL_checkudata(L, 1, META_KARTHUD));
 	karthudtype_t ks = luaL_checkinteger(L, 2);
-	INT32 i = (INT32)luaL_checkinteger(L, 3);
+	int32_t i = (int32_t)luaL_checkinteger(L, 3);
 	if (ks >= NUMKARTHUD)
 		return luaL_error(L, LUA_QL("karthudtype_t") " cannot be %u", ks);
 	if (hud_running)
@@ -2854,35 +2986,33 @@ static int karthud_len(lua_State *L)
 #define NOFIELD luaL_error(L, "%s %s", LUA_QL("ticcmd_t"), va("has no field named %ui", field))
 #define NOSET luaL_error(L, LUA_QL("ticcmd_t") " field " LUA_QS " cannot be set.", ticcmd_opt[field])
 
+// ticcmd_ fields
+#define TICCMDFIELDS(X) \
+	X(forwardmove) \
+	X(sidemove) \
+	X(turning) \
+	X(driftturn) \
+	X(angle) \
+	X(angleturn) \
+	X(throwdir) \
+	X(aiming) \
+	X(buttons) \
+	X(latency) \
+	X(flags)
+
 enum ticcmd_e
 {
-	ticcmd_forwardmove,
-	ticcmd_sidemove,
-	ticcmd_turning,
-	ticcmd_driftturn,
-	ticcmd_angle,
-	ticcmd_angleturn,
-	ticcmd_throwdir,
-	ticcmd_aiming,
-	ticcmd_buttons,
-	ticcmd_latency,
-	ticcmd_flags,
+#define ENUMITEM(name) ticcmd_##name,
+	TICCMDFIELDS(ENUMITEM)
 };
 
 static const char *const ticcmd_opt[] = {
-	"forwardmove",
-	"sidemove",
-	"turning",
-	"driftturn",
-	"angle",
-	"angleturn",
-	"throwdir",
-	"aiming",
-	"buttons",
-	"latency",
-	"flags",
+#define ENUMITEMNAME(name) #name,
+	TICCMDFIELDS(ENUMITEMNAME)
 	NULL,
 };
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 int ticcmd_fields_ref = LUA_NOREF;
 
@@ -2947,27 +3077,27 @@ static int ticcmd_set(lua_State *L)
 	switch (field)
 	{
 	case ticcmd_forwardmove:
-		cmd->forwardmove = (SINT8)luaL_checkinteger(L, 3);
+		cmd->forwardmove = (int8_t)luaL_checkinteger(L, 3);
 		break;
 	case ticcmd_sidemove:
-		cmd->sidemove = (SINT8)luaL_checkinteger(L, 3);
+		cmd->sidemove = (int8_t)luaL_checkinteger(L, 3);
 		break;
 	case ticcmd_turning:
 	case ticcmd_driftturn:
-		cmd->turning = (INT16)luaL_checkinteger(L, 3);
+		cmd->turning = (int16_t)luaL_checkinteger(L, 3);
 		break;
 	case ticcmd_angle:
 	case ticcmd_angleturn:
-		cmd->angle = (INT16)luaL_checkinteger(L, 3);
+		cmd->angle = (int16_t)luaL_checkinteger(L, 3);
 		break;
 	case ticcmd_throwdir:
-		cmd->throwdir = (INT16)luaL_checkinteger(L, 3);
+		cmd->throwdir = (int16_t)luaL_checkinteger(L, 3);
 		break;
 	case ticcmd_aiming:
-		cmd->aiming = (INT16)luaL_checkinteger(L, 3);
+		cmd->aiming = (int16_t)luaL_checkinteger(L, 3);
 		break;
 	case ticcmd_buttons:
-		cmd->buttons = (UINT16)luaL_checkinteger(L, 3);
+		cmd->buttons = (uint16_t)luaL_checkinteger(L, 3);
 		break;
 	case ticcmd_latency:
 		return NOSET;
@@ -2983,40 +3113,36 @@ static int ticcmd_set(lua_State *L)
 #undef NOFIELD
 #undef NOSET
 
-enum sonicloopvars {
-	sonicloopvars_radius = 0,
-	sonicloopvars_revolution,
-	sonicloopvars_min_revolution,
-	sonicloopvars_max_revolution,
-	sonicloopvars_yaw,
-	sonicloopvars_origin_x,
-	sonicloopvars_origin_y,
-	sonicloopvars_origin_z,
-	sonicloopvars_origin_shift_x,
-	sonicloopvars_origin_shift_y,
-	sonicloopvars_shift_x,
-	sonicloopvars_shift_y,
-	sonicloopvars_flip,
-	sonicloopvars_camera,
+// sonicloopvars_ fields
+#define SONICLOOPVARSFIELDS(X) \
+	X(radius) \
+	X(revolution) \
+	X(min_revolution) \
+	X(max_revolution) \
+	X(yaw) \
+	X(origin_x) \
+	X(origin_y) \
+	X(origin_z) \
+	X(origin_shift_x) \
+	X(origin_shift_y) \
+	X(shift_x) \
+	X(shift_y) \
+	X(flip) \
+	X(camera)
+
+enum sonicloopvars
+{
+#define ENUMITEM(name) sonicloopvars_##name,
+	SONICLOOPVARSFIELDS(ENUMITEM)
 };
 
 static const char *const sonicloopvars_opt[] = {
-	"radius",
-	"revolution",
-	"min_revolution",
-	"max_revolution",
-	"yaw",
-	"origin_x",
-	"origin_y",
-	"origin_z",
-	"origin_shift_x",
-	"origin_shift_y",
-	"shift_x",
-	"shift_y",
-	"flip",
-	"camera",
-	NULL
+#define ENUMITEMNAME(name) #name,
+	SONICLOOPVARSFIELDS(ENUMITEMNAME)
+	NULL,
 };
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 int sonicloopvars_fields_ref = LUA_NOREF;
 
@@ -3067,39 +3193,42 @@ static int sonicloopvars_get(lua_State *L)
 		lua_pushfixed(L, sonicloopvars->shift.y);
 		break;
 	case sonicloopvars_flip:
-		lua_pushboolean(L, sonicloopvars->flip);
+		lua_pushdboolean(L, sonicloopvars->flip);
 		break;
 	case sonicloopvars_camera:
 		LUA_PushUserdata(L, &sonicloopvars->camera, META_SONICLOOPCAMVARS);
 		break;
+	default:
+		return luaL_error(L, LUA_QL("sonicloopcamvars_t") " has no field named " LUA_QS, lua_tostring(L, 2));
 	}
 	return 1;
 }
 
-enum sonicloopcamvars {
-	sonicloopcamvars_enter_tic = 0,
-	sonicloopcamvars_exit_tic,
-	sonicloopcamvars_zoom_in_speed,
-	sonicloopcamvars_zoom_out_speed,
-	sonicloopcamvars_dist,
-	sonicloopcamvars_pan,
-	sonicloopcamvars_pan_speed,
-	sonicloopcamvars_pan_accel,
-	sonicloopcamvars_pan_back,
+// sonicloopcanvars_ fields
+#define SONICLOOPCAMVARSFIELDS(X) \
+	X(enter_tic) \
+	X(exit_tic) \
+	X(zoom_in_speed) \
+	X(zoom_out_speed) \
+	X(dist) \
+	X(pan) \
+	X(pan_speed) \
+	X(pan_accel) \
+	X(pan_back)
+
+enum sonicloopcamvars
+{
+#define ENUMITEM(name) sonicloopcamvars_##name,
+	SONICLOOPCAMVARSFIELDS(ENUMITEM)
 };
 
 static const char *const sonicloopcamvars_opt[] = {
-	"enter_tic",
-	"exit_tic",
-	"zoom_in_speed",
-	"zoom_out_speed",
-	"dist",
-	"pan",
-	"pan_speed",
-	"pan_accel",
-	"pan_back",
-	NULL
+#define ENUMITEMNAME(name) #name,
+	SONICLOOPCAMVARSFIELDS(ENUMITEMNAME)
+	NULL,
 };
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 int sonicloopcamvars_fields_ref = LUA_NOREF;
 
@@ -3140,6 +3269,8 @@ static int sonicloopcamvars_get(lua_State *L)
 	case sonicloopcamvars_pan_back:
 		lua_pushinteger(L, sonicloopcamvars->pan_back);
 		break;
+	default:
+		return luaL_error(L, LUA_QL("sonicloopcamvars_t") " has no field named " LUA_QS, lua_tostring(L, 2));
 	}
 	return 1;
 }
@@ -3147,23 +3278,27 @@ static int sonicloopcamvars_get(lua_State *L)
 #define NOSET luaL_error(L, LUA_QL("boostinfo_t") " field " LUA_QS " should not be set directly.", boostinfo_opt[field])
 #define NOFIELD luaL_error(L, "%s %s", LUA_QL("boostinfo_t"), va("has no field named %ui", field))
 
+// boostinfo_ fields
+#define BOOSTINFOFIELDS(X) \
+	X(stackspeedboost) \
+	X(nonstackspeedboost) \
+	X(accelboost) \
+	X(handleboost) \
+	X(grade)
+
 enum boostinfo
 {
-	boostinfo_stackspeedboost = 0,
-	boostinfo_nonstackspeedboost,
-	boostinfo_accelboost,
-	boostinfo_handleboost,
-	boostinfo_grade,
+#define ENUMITEM(name) boostinfo_##name,
+	BOOSTINFOFIELDS(ENUMITEM)
 };
 
 static const char *const boostinfo_opt[] = {
-	"stackspeedboost",
-	"nonstackspeedboost",
-	"accelboost",
-	"handleboost",
-	"grade",
+#define ENUMITEMNAME(name) #name,
+	BOOSTINFOFIELDS(ENUMITEMNAME)
 	NULL,
 };
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 int boostinfo_fields_ref = LUA_NOREF;
 
@@ -3192,6 +3327,8 @@ static int boostinfo_get(lua_State *L)
 		case boostinfo_grade:
 			lua_pushinteger(L, boostinfo->grade);
 			break;
+		default:
+			return luaL_error(L, LUA_QL("boostinfo_t") " has no field named " LUA_QS, lua_tostring(L, 2));
 	}
 
 	return 1;
@@ -3227,7 +3364,438 @@ static int boostinfo_set(lua_State *L)
 			boostinfo->handleboost = luaL_checkfixed(L, 3);
 			break;
 		case boostinfo_grade:
-			boostinfo->grade = (UINT8)luaL_checkinteger(L, 3);
+			boostinfo->grade = (uint8_t)luaL_checkinteger(L, 3);
+			break;
+		default:
+			return luaL_error(L, LUA_QL("boostinfo_t") " has no field named " LUA_QS, lua_tostring(L, 2));
+	}
+
+	return 0;
+}
+
+#undef NOSET
+#undef NOFIELD
+
+// dritcount_array, i -> ranklog.driftboostcount[i]
+static int driftcount_array_get(lua_State *L)
+{
+	int32_t *dritcount_array = *((int32_t **)luaL_checkudata(L, 1, META_RANKLOG_DRIFTCOUNT));
+	int32_t i = luaL_checkinteger(L, 2);
+
+	if (i < 0 || i >= 4)
+		return luaL_error(L, "index %d out of range (0 - %d)", i, 3);
+
+	lua_pushinteger(L, dritcount_array[i]);
+	return 1;
+}
+
+static int driftcount_array_set(lua_State *L)
+{
+	int32_t *dritcount_array = *((int32_t **)luaL_checkudata(L, 1, META_RANKLOG_DRIFTCOUNT));
+	int32_t i = luaL_checkinteger(L, 2);
+
+	if (hud_running)
+		return luaL_error(L, "Do not alter ranklog_t.driftboostcount[] in HUD rendering code!");
+	if (hook_cmd_running)
+		return luaL_error(L, "Do not alter ranklog_t.driftboostcount[] in CMD building code!");
+
+	if (i < 0 || i >= 4)
+		return luaL_error(L, "index %d out of range (0 - %d)", i, 3);
+
+	dritcount_array[i] = luaL_checkinteger(L, 3);
+	return 0;
+}
+
+// #ranklog.driftboostcount -> 4
+static int driftcount_array_num(lua_State *L)
+{
+	lua_pushinteger(L, 4);
+	return 1;
+}
+
+#define NOSET luaL_error(L, LUA_QL("ranklog_t") " field " LUA_QS " should not be set directly.", ranklog_opt[field])
+#define NOFIELD luaL_error(L, "%s %s", LUA_QL("ranklog_t"), va("has no field named %ui", field))
+
+// ranklog_ fields
+#define RANKLOGFIELDS(X) \
+	/* Non-Grading */ \
+	X(ijustgothitasshole) \
+	X(numlapgrades) \
+	X(lapwasgraded) \
+	X(prankeligible) \
+	/* Bonuses */ \
+	X(numhitconfirms) \
+	X(driftboostcount) \
+	X(leaderscore) \
+	X(spbattack) \
+	X(startboostgrading) \
+	/* Volatile Values */ \
+	X(posgrading) \
+	X(gaining) \
+	/* Penalties */ \
+	X(timeoffroadcurrent) \
+	X(timeoffroadtotal) \
+	X(wallbonks) \
+	X(hitdamagingsector) \
+	X(numrespawns) \
+	X(potentialbestscore) \
+	X(realvspotential)
+
+enum plranklog
+{
+#define ENUMITEM(name) ranklog_##name,
+	RANKLOGFIELDS(ENUMITEM)
+};
+
+static const char *const ranklog_opt[] = {
+#define ENUMITEMNAME(name) #name,
+	RANKLOGFIELDS(ENUMITEMNAME)
+	NULL,
+};
+#undef ENUMITEM
+#undef ENUMITEMNAME
+
+int ranklog_fields_ref = LUA_NOREF;
+
+static int ranklog_get(lua_State *L)
+{
+	ranklog_t *rank_log = *((ranklog_t **)luaL_checkudata(L, 1, META_RANKLOG));
+	enum plranklog field = Lua_optoption(L, 2, -1, ranklog_fields_ref);
+
+	// This should always be valid.
+	I_Assert(rank_log != NULL);
+
+	switch (field)
+	{
+		case ranklog_ijustgothitasshole:
+			lua_pushinteger(L, rank_log->ijustgothitasshole);
+			break;
+		case ranklog_numlapgrades:
+			lua_pushinteger(L, rank_log->numlapgrades);
+			break;
+		case ranklog_lapwasgraded:
+			lua_pushdboolean(L, rank_log->lapwasgraded);
+			break;
+		case ranklog_prankeligible:
+			lua_pushdboolean(L, rank_log->prankeligible);
+			break;
+		case ranklog_numhitconfirms:
+			lua_pushinteger(L, rank_log->numhitconfirms);
+			break;
+		case ranklog_driftboostcount:
+			LUA_PushUserdata(L, rank_log->driftboostcount, META_RANKLOG_DRIFTCOUNT);
+			break;
+		case ranklog_leaderscore:
+			lua_pushinteger(L, rank_log->leaderscore);
+			break;
+		case ranklog_spbattack:
+			lua_pushinteger(L, rank_log->spbattack);
+			break;
+		case ranklog_startboostgrading:
+			lua_pushfixed(L, rank_log->startboostgrading);
+			break;
+		case ranklog_posgrading:
+			lua_pushinteger(L, rank_log->posgrading);
+			break;
+		case ranklog_gaining:
+			lua_pushinteger(L, rank_log->gaining);
+			break;
+		case ranklog_timeoffroadcurrent:
+			lua_pushinteger(L, rank_log->timeoffroadcurrent);
+			break;
+		case ranklog_timeoffroadtotal:
+			lua_pushinteger(L, rank_log->timeoffroadtotal);
+			break;
+		case ranklog_wallbonks:
+			lua_pushinteger(L, rank_log->wallbonks);
+			break;
+		case ranklog_hitdamagingsector:
+			lua_pushinteger(L, rank_log->hitdamagingsector);
+			break;
+		case ranklog_numrespawns:
+			lua_pushinteger(L, rank_log->numrespawns);
+			break;
+		case ranklog_potentialbestscore:
+			lua_pushinteger(L, rank_log->potentialbestscore);
+			break;
+		case ranklog_realvspotential:
+			lua_pushinteger(L, rank_log->realvspotential);
+			break;
+		default:
+			lua_getfield(L, LUA_REGISTRYINDEX, LREG_EXTVARS);
+			I_Assert(lua_istable(L, -1));
+			lua_pushlightuserdata(L, rank_log);
+			lua_rawget(L, -2);
+			if (!lua_istable(L, -1)) { // no extra values table
+				CONS_Debug(DBG_LUA, M_GetText("'%s' has no extvars table or field named '%s'; returning nil.\n"), "ranklog_t", lua_tostring(L, 2));
+				return 0;
+			}
+			lua_pushvalue(L, 2); // field name
+			lua_gettable(L, -2);
+			if (lua_isnil(L, -1)) // no value for this field
+				CONS_Debug(DBG_LUA, M_GetText("'%s' has no field named '%s'; returning nil.\n"), "ranklog_t", lua_tostring(L, 2));
+			break;
+	}
+
+	return 1;
+}
+
+static int ranklog_set(lua_State *L)
+{
+	ranklog_t *rank_log = *((ranklog_t **)luaL_checkudata(L, 1, META_RANKLOG));
+	enum plranklog field = Lua_optoption(L, 2, -1, ranklog_fields_ref);
+
+	// This is a property that always exists in a player.
+	I_Assert(rank_log != NULL);
+
+	INLEVEL
+
+	if (hud_running)
+		return luaL_error(L, "Do not alter player_t in HUD rendering code!");
+	if (hook_cmd_running)
+		return luaL_error(L, "Do not alter player_t in CMD building code!");
+
+	switch (field)
+	{
+		case ranklog_ijustgothitasshole:
+			rank_log->ijustgothitasshole = luaL_checkinteger(L, 3);
+			break;
+		case ranklog_numlapgrades:
+			rank_log->numlapgrades = (uint16_t)luaL_checkinteger(L, 3);
+			break;
+		case ranklog_lapwasgraded:
+			rank_log->lapwasgraded = luaL_checkdboolean(L, 3);
+			break;
+		case ranklog_prankeligible:
+			rank_log->prankeligible = luaL_checkdboolean(L, 3);
+			break;
+		case ranklog_numhitconfirms:
+			rank_log->numhitconfirms = (uint16_t)luaL_checkinteger(L, 3);
+			break;
+		case ranklog_driftboostcount:
+			return NOSET;
+			break;
+		case ranklog_leaderscore:
+			rank_log->leaderscore = luaL_checkinteger(L, 3);
+			break;
+		case ranklog_spbattack:
+			rank_log->spbattack = luaL_checkinteger(L, 3);
+			break;
+		case ranklog_startboostgrading:
+			rank_log->startboostgrading = luaL_checkfixed(L, 3);
+			break;
+		case ranklog_posgrading:
+			rank_log->posgrading = luaL_checkinteger(L, 3);
+			break;
+		case ranklog_gaining:
+			rank_log->gaining = luaL_checkinteger(L, 3);
+			break;
+		case ranklog_timeoffroadcurrent:
+			rank_log->timeoffroadcurrent = luaL_checkinteger(L, 3);
+			break;
+		case ranklog_timeoffroadtotal:
+			rank_log->timeoffroadtotal = luaL_checkinteger(L, 3);
+			break;
+		case ranklog_wallbonks:
+			rank_log->wallbonks = luaL_checkinteger(L, 3);
+			break;
+		case ranklog_hitdamagingsector:
+			rank_log->hitdamagingsector = (uint16_t)luaL_checkinteger(L, 3);
+			break;
+		case ranklog_numrespawns:
+			rank_log->numrespawns = (uint16_t)luaL_checkinteger(L, 3);
+			break;
+		case ranklog_potentialbestscore:
+			rank_log->potentialbestscore = luaL_checkinteger(L, 3);
+			break;
+		case ranklog_realvspotential:
+			rank_log->realvspotential = luaL_checkinteger(L, 3);
+			break;
+		default:
+			// Modders are going to want to log damn near anything; let's let them do it!
+			lua_getfield(L, LUA_REGISTRYINDEX, LREG_EXTVARS);
+			I_Assert(lua_istable(L, -1));
+			lua_pushlightuserdata(L, rank_log);
+			lua_rawget(L, -2);
+			if (lua_isnil(L, -1)) {
+				// This index doesn't have a table for extra values yet, let's make one.
+				lua_pop(L, 1);
+				CONS_Debug(DBG_LUA, M_GetText("'%s' has no field named '%s'; adding it as Lua data.\n"), "ranklog_t", lua_tostring(L, 2));
+				lua_newtable(L);
+				lua_pushlightuserdata(L, rank_log);
+				lua_pushvalue(L, -2); // ext value table
+				lua_rawset(L, -4); // LREG_EXTVARS table
+			}
+			lua_pushvalue(L, 2); // key
+			lua_pushvalue(L, 3); // value to store
+			lua_settable(L, -3);
+			lua_pop(L, 2);
+			break;
+	}
+
+	return 0;
+}
+
+#undef NOSET
+#undef NOFIELD
+
+#define NOSET luaL_error(L, LUA_QL("rankscorefactor_t") " field " LUA_QS " should not be set directly.", rankscorefac_opt[field])
+#define NOFIELD luaL_error(L, "%s %s", LUA_QL("rankscorefactor_t"), va("has no field named %ui", field))
+
+// ranklog_ fields
+#define RANKSCOREFACFIELDS(X) \
+	X(posgradescore) \
+	X(finishgrading) \
+	X(hitbonus) \
+	X(driftbonus) \
+	X(spbattackbonus) \
+	X(offroadpenalty) \
+	X(wallpenalty) \
+	X(hazardpenalty) \
+	X(respawnpenalty) \
+	X(potential)
+
+enum rankscorefac
+{
+#define ENUMITEM(name) rankscorefactor_##name,
+	RANKSCOREFACFIELDS(ENUMITEM)
+};
+
+static const char *const rankscorefac_opt[] = {
+#define ENUMITEMNAME(name) #name,
+	RANKSCOREFACFIELDS(ENUMITEMNAME)
+	NULL,
+};
+#undef ENUMITEM
+#undef ENUMITEMNAME
+
+int rankscorefac_fields_ref = LUA_NOREF;
+
+static int rankscorefac_get(lua_State *L)
+{
+	rankscorefactor_t *scorefac = *((rankscorefactor_t **)luaL_checkudata(L, 1, META_RANKSCOREFAC));
+	enum rankscorefac field = Lua_optoption(L, 2, -1, rankscorefac_fields_ref);
+
+	// This should always be valid.
+	I_Assert(scorefac != NULL);
+
+	switch (field)
+	{
+		case rankscorefactor_posgradescore:
+			lua_pushinteger(L, scorefac->posgradescore);
+			break;
+		case rankscorefactor_finishgrading:
+			lua_pushinteger(L, scorefac->finishgrading);
+			break;
+		case rankscorefactor_hitbonus:
+			lua_pushinteger(L, scorefac->hitbonus);
+			break;
+		case rankscorefactor_driftbonus:
+			lua_pushinteger(L, scorefac->driftbonus);
+			break;
+		case rankscorefactor_spbattackbonus:
+			lua_pushinteger(L, scorefac->spbattackbonus);
+			break;
+		case rankscorefactor_offroadpenalty:
+			lua_pushinteger(L, scorefac->offroadpenalty);
+			break;
+		case rankscorefactor_wallpenalty:
+			lua_pushinteger(L, scorefac->wallpenalty);
+			break;
+		case rankscorefactor_hazardpenalty:
+			lua_pushinteger(L, scorefac->hazardpenalty);
+			break;
+		case rankscorefactor_respawnpenalty:
+			lua_pushinteger(L, scorefac->respawnpenalty);
+			break;
+		case rankscorefactor_potential:
+			lua_pushinteger(L, scorefac->potential);
+			break;
+		default:
+			lua_getfield(L, LUA_REGISTRYINDEX, LREG_EXTVARS);
+			I_Assert(lua_istable(L, -1));
+			lua_pushlightuserdata(L, scorefac);
+			lua_rawget(L, -2);
+			if (!lua_istable(L, -1)) { // no extra values table
+				CONS_Debug(DBG_LUA, M_GetText("'%s' has no extvars table or field named '%s'; returning nil.\n"), "rankscorefactor_t", lua_tostring(L, 2));
+				return 0;
+			}
+			lua_pushvalue(L, 2); // field name
+			lua_gettable(L, -2);
+			if (lua_isnil(L, -1)) // no value for this field
+				CONS_Debug(DBG_LUA, M_GetText("'%s' has no field named '%s'; returning nil.\n"), "rankscorefactor_t", lua_tostring(L, 2));
+			break;
+	}
+
+	return 1;
+}
+
+static int rankscorefac_set(lua_State *L)
+{
+	rankscorefactor_t *scorefac = *((rankscorefactor_t **)luaL_checkudata(L, 1, META_RANKSCOREFAC));
+	enum rankscorefac field = Lua_optoption(L, 2, -1, rankscorefac_fields_ref);
+
+	// This is a property that always exists in a player.
+	I_Assert(scorefac != NULL);
+
+	INLEVEL
+
+	if (hud_running)
+		return luaL_error(L, "Do not alter player_t in HUD rendering code!");
+	if (hook_cmd_running)
+		return luaL_error(L, "Do not alter player_t in CMD building code!");
+
+	switch (field)
+	{
+		case rankscorefactor_posgradescore:
+			scorefac->posgradescore = luaL_checkinteger(L, 3);
+			break;
+		case rankscorefactor_finishgrading:
+			scorefac->finishgrading = luaL_checkinteger(L, 3);
+			break;
+		case rankscorefactor_hitbonus:
+			scorefac->hitbonus = luaL_checkinteger(L, 3);
+			break;
+		case rankscorefactor_driftbonus:
+			scorefac->driftbonus = luaL_checkinteger(L, 3);
+			break;
+		case rankscorefactor_spbattackbonus:
+			scorefac->spbattackbonus = luaL_checkinteger(L, 3);
+			break;
+		case rankscorefactor_offroadpenalty:
+			scorefac->offroadpenalty = luaL_checkinteger(L, 3);
+			break;
+		case rankscorefactor_wallpenalty:
+			scorefac->wallpenalty = luaL_checkinteger(L, 3);
+			break;
+		case rankscorefactor_hazardpenalty:
+			scorefac->hazardpenalty = luaL_checkinteger(L, 3);
+			break;
+		case rankscorefactor_respawnpenalty:
+			scorefac->respawnpenalty = luaL_checkinteger(L, 3);
+			break;
+		case rankscorefactor_potential:
+			scorefac->potential = luaL_checkinteger(L, 3);
+			break;
+		default:
+			// Just as they'll want to log anything, they'll want to SCORE anything...
+			lua_getfield(L, LUA_REGISTRYINDEX, LREG_EXTVARS);
+			I_Assert(lua_istable(L, -1));
+			lua_pushlightuserdata(L, scorefac);
+			lua_rawget(L, -2);
+			if (lua_isnil(L, -1)) {
+				// This index doesn't have a table for extra values yet, let's make one.
+				lua_pop(L, 1);
+				CONS_Debug(DBG_LUA, M_GetText("'%s' has no field named '%s'; adding it as Lua data.\n"), "rankscorefactor_t", lua_tostring(L, 2));
+				lua_newtable(L);
+				lua_pushlightuserdata(L, scorefac);
+				lua_pushvalue(L, -2); // ext value table
+				lua_rawset(L, -4); // LREG_EXTVARS table
+			}
+			lua_pushvalue(L, 2); // key
+			lua_pushvalue(L, 3); // value to store
+			lua_settable(L, -3);
+			lua_pop(L, 2);
 			break;
 	}
 
@@ -3246,6 +3814,9 @@ int LUA_PlayerLib(lua_State *L)
 	sonicloopcamvars_fields_ref = Lua_CreateFieldTable(L, sonicloopcamvars_opt);
 
 	boostinfo_fields_ref = Lua_CreateFieldTable(L, boostinfo_opt);
+
+	ranklog_fields_ref = Lua_CreateFieldTable(L, ranklog_opt);
+	rankscorefac_fields_ref = Lua_CreateFieldTable(L, rankscorefac_opt);
 
 	luaL_newmetatable(L, META_PLAYER);
 		lua_pushcfunction(L, player_get);
@@ -3314,6 +3885,33 @@ int LUA_PlayerLib(lua_State *L)
 		lua_setfield(L, -2, "__index");
 
 		lua_pushcfunction(L, boostinfo_set);
+		lua_setfield(L, -2, "__newindex");
+	lua_pop(L,1);
+
+	luaL_newmetatable(L, META_RANKLOG_DRIFTCOUNT);
+		lua_pushcfunction(L, driftcount_array_get);
+		lua_setfield(L, -2, "__index");
+
+		lua_pushcfunction(L, driftcount_array_set);
+		lua_setfield(L, -2, "__newindex");
+
+		lua_pushcfunction(L, driftcount_array_num);
+		lua_setfield(L, -2, "__len");
+	lua_pop(L,1);
+
+	luaL_newmetatable(L, META_RANKLOG);
+		lua_pushcfunction(L, ranklog_get);
+		lua_setfield(L, -2, "__index");
+
+		lua_pushcfunction(L, ranklog_set);
+		lua_setfield(L, -2, "__newindex");
+	lua_pop(L,1);
+
+	luaL_newmetatable(L, META_RANKSCOREFAC);
+		lua_pushcfunction(L, rankscorefac_get);
+		lua_setfield(L, -2, "__index");
+
+		lua_pushcfunction(L, rankscorefac_set);
 		lua_setfield(L, -2, "__newindex");
 	lua_pop(L,1);
 

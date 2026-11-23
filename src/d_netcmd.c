@@ -56,6 +56,7 @@
 #include "lua_hook.h"
 #include "m_cond.h"
 #include "m_anigif.h"
+#include "st_stuff.h"
 
 // SRB2kart
 #include "k_kart.h"
@@ -88,34 +89,35 @@
 // protos
 // ------
 
-static void Got_NameAndColor(UINT8 **cp, INT32 playernum);
-static void Got_WeaponPref(UINT8 **cp, INT32 playernum);
-static void Got_PowerLevel(UINT8 **cp, INT32 playernum);
-static void Got_PartyInvite(UINT8 **cp, INT32 playernum);
-static void Got_AcceptPartyInvite(UINT8 **cp, INT32 playernum);
-static void Got_CancelPartyInvite(UINT8 **cp, INT32 playernum);
-static void Got_LeaveParty(UINT8 **cp, INT32 playernum);
-static void Got_Mapcmd(UINT8 **cp, INT32 playernum);
-static void Got_ExitLevelcmd(UINT8 **cp, INT32 playernum);
-static void Got_SetupVotecmd(UINT8 **cp, INT32 playernum);
-static void Got_ModifyVotecmd(UINT8 **cp, INT32 playernum);
-static void Got_PickVotecmd(UINT8 **cp, INT32 playernum);
-static void Got_RequestAddfilecmd(UINT8 **cp, INT32 playernum);
-static void Got_Addfilecmd(UINT8 **cp, INT32 playernum);
-static void Got_Pause(UINT8 **cp, INT32 playernum);
-static void Got_Respawn(UINT8 **cp, INT32 playernum);
-static void Got_RandomSeed(UINT8 **cp, INT32 playernum);
-static void Got_RunSOCcmd(UINT8 **cp, INT32 playernum);
-static void Got_Teamchange(UINT8 **cp, INT32 playernum);
-static void Got_Clearscores(UINT8 **cp, INT32 playernum);
-static void Got_DiscordInfo(UINT8 **cp, INT32 playernum);
-static void Got_ScheduleTaskcmd(UINT8 **cp, INT32 playernum);
-static void Got_ScheduleClearcmd(UINT8 **cp, INT32 playernum);
-static void Got_Automatecmd(UINT8 **cp, INT32 playernum);
-static void Got_MapQueuecmd(UINT8 **cp, INT32 playernum);
-static void Got_Cheat(UINT8 **cp, INT32 playernum);
-static void Got_ClanTagSet(UINT8 **cp, INT32 playernum);
-static void Got_ClanTagClear(UINT8 **cp, INT32 playernum);
+static void Got_NameAndColor(uint8_t **cp, int32_t playernum);
+static void Got_WeaponPref(uint8_t **cp, int32_t playernum);
+static void Got_PowerLevel(uint8_t **cp, int32_t playernum);
+static void Got_PartyInvite(uint8_t **cp, int32_t playernum);
+static void Got_AcceptPartyInvite(uint8_t **cp, int32_t playernum);
+static void Got_CancelPartyInvite(uint8_t **cp, int32_t playernum);
+static void Got_LeaveParty(uint8_t **cp, int32_t playernum);
+static void Got_Mapcmd(uint8_t **cp, int32_t playernum);
+static void Got_ExitLevelcmd(uint8_t **cp, int32_t playernum);
+static void Got_SetupVotecmd(uint8_t **cp, int32_t playernum);
+static void Got_ModifyVotecmd(uint8_t **cp, int32_t playernum);
+static void Got_PickVotecmd(uint8_t **cp, int32_t playernum);
+static void Got_RequestAddfilecmd(uint8_t **cp, int32_t playernum);
+static void Got_Addfilecmd(uint8_t **cp, int32_t playernum);
+static void Got_Pause(uint8_t **cp, int32_t playernum);
+static void Got_Respawn(uint8_t **cp, int32_t playernum);
+static void Got_RandomSeed(uint8_t **cp, int32_t playernum);
+static void Got_RunSOCcmd(uint8_t **cp, int32_t playernum);
+static void Got_Teamchange(uint8_t **cp, int32_t playernum);
+static void Got_Clearscores(uint8_t **cp, int32_t playernum);
+static void Got_DiscordInfo(uint8_t **cp, int32_t playernum);
+static void Got_ScheduleTaskcmd(uint8_t **cp, int32_t playernum);
+static void Got_ScheduleClearcmd(uint8_t **cp, int32_t playernum);
+static void Got_Automatecmd(uint8_t **cp, int32_t playernum);
+static void Got_MapQueuecmd(uint8_t **cp, int32_t playernum);
+static void Got_Cheat(uint8_t **cp, int32_t playernum);
+static void Got_ClanTagSet(uint8_t **cp, int32_t playernum);
+static void Got_ClanTagClear(uint8_t **cp, int32_t playernum);
+static void Got_LiveSoc(uint8_t **cp, int32_t playernum);
 
 static void PointLimit_OnChange(void);
 static void TimeLimit_OnChange(void);
@@ -184,6 +186,10 @@ static void KartBumpSpark_OnChange(void);
 static void KartItemList_OnChange(void);
 static void KartTrailSlow_OnChange(void);
 static void PlayerBump_OnChange(void);
+static void KartRaceRanks_OnChange(void);
+static void KartRankPenalties_OnChange(void);
+static void KartRankDriftBonus_OnChange(void);
+static void KartRankHitBonus_OnChange(void);
 
 static void Schedule_OnChange(void);
 
@@ -266,8 +272,8 @@ static void Command_Clearscores_f(void);
 static void Command_Changepassword_f(void);
 static void Command_Clearpassword_f(void);
 static void Command_Login_f(void);
-static void Got_Verification(UINT8 **cp, INT32 playernum);
-static void Got_Removal(UINT8 **cp, INT32 playernum);
+static void Got_Verification(uint8_t **cp, int32_t playernum);
+static void Got_Removal(uint8_t **cp, int32_t playernum);
 static void Command_Verify_f(void);
 static void Command_RemoveAdmin_f(void);
 static void Command_MotD_f(void);
@@ -304,11 +310,17 @@ static void Command_Automate_Set(void);
 
 static void Command_PlaySound(void);
 
-static void Got_PlaySound(UINT8 **cp, INT32 playernum);
+static void Got_PlaySound(uint8_t **cp, int32_t playernum);
 
 static void Command_WriteTextmap(void);
 
 static void Command_Eval(void);
+
+static void Command_HideMap_f(void);
+static void Command_UnhideMap_f(void);
+static void Command_HellMap_f(void);
+static void Command_UnhellMap_f(void);
+
 
 // =========================================================================
 //                           CLIENT VARIABLES
@@ -364,7 +376,7 @@ consvar_t cv_playername[MAXSPLITSCREENPLAYERS] = {
 	CVAR_INIT ("name4", "Eggman", CV_SAVE|CV_CALL|CV_NOINIT, NULL, Name4_OnChange)
 };
 // player colors
-UINT16 lastgoodcolor[MAXSPLITSCREENPLAYERS] = {SKINCOLOR_BLUE, SKINCOLOR_BLUE, SKINCOLOR_BLUE, SKINCOLOR_BLUE};
+uint16_t lastgoodcolor[MAXSPLITSCREENPLAYERS] = {SKINCOLOR_BLUE, SKINCOLOR_BLUE, SKINCOLOR_BLUE, SKINCOLOR_BLUE};
 consvar_t cv_playercolor[MAXSPLITSCREENPLAYERS] = {
 	CVAR_INIT ("color", "Blue", CV_SAVE|CV_CALL|CV_NOINIT, Color_cons_t, Color_OnChange),
 	CVAR_INIT ("color2", "Orange", CV_SAVE|CV_CALL|CV_NOINIT, Color_cons_t, Color2_OnChange),
@@ -546,6 +558,8 @@ consvar_t cv_kartstacking_speedboostdropoff_brake = CVAR_INIT ("kartstacking_spe
 // V recreates neptunes old ass misread of stacking code lmao
 consvar_t cv_kartstacking_accelstack = CVAR_INIT ("kartstacking_accelstack", "Off", CV_NETVAR|CV_GUARD, CV_OnOff, NULL);
 
+consvar_t cv_kartstacking_metabolism = CVAR_INIT ("kartstacking_metabolism", "Off", CV_NETVAR|CV_GUARD, CV_OnOff, NULL);
+
 // Vanilla Stacking boosts.
 consvar_t cv_kartstacking_sneaker_easyspeedboost = CVAR_INIT ("vanillaboost_sneaker_easyspeedboost", "0.8317", CV_NETVAR|CV_CHEAT|CV_FLOAT|CV_GUARD, CV_Unsigned, NULL);
 consvar_t cv_kartstacking_sneaker_normalspeedboost = CVAR_INIT ("vanillaboost_sneaker_normalspeedboost", "0.5", CV_NETVAR|CV_CHEAT|CV_FLOAT|CV_GUARD, CV_Unsigned, NULL);
@@ -570,9 +584,11 @@ consvar_t cv_kartstacking_invincibility_stackable = CVAR_INIT ("vanillaboost_inv
 // S-Monitor
 //
 consvar_t cv_kartstacking_smonitor_speedboost = CVAR_INIT ("vanillaboost_smonitor_speedboost", "0.75", CV_NETVAR|CV_CHEAT|CV_FLOAT|CV_GUARD, CV_Unsigned, NULL);
-consvar_t cv_kartstacking_smonitor_fastestspeed = CVAR_INIT ("vanillaboost_smonitor_fastestspeed", "86.07", CV_NETVAR|CV_CHEAT|CV_FLOAT|CV_GUARD, CV_Unsigned, NULL);
-consvar_t cv_kartstacking_smonitor_accelboost = CVAR_INIT ("vanillaboost_smonitor_accelboost", "3.0", CV_NETVAR|CV_CHEAT|CV_FLOAT|CV_GUARD, CV_Unsigned, NULL);
-consvar_t cv_kartstacking_smonitor_handleboost = CVAR_INIT ("vanillaboost_smonitor_handleboost", "0.38", CV_NETVAR|CV_CHEAT|CV_FLOAT|CV_GUARD, CV_Unsigned, NULL);
+consvar_t cv_kartstacking_smonitor_fastestspeed = CVAR_INIT ("vanillaboost_smonitor_fastestspeed", "80", CV_NETVAR|CV_CHEAT|CV_FLOAT|CV_GUARD, CV_Unsigned, NULL);
+consvar_t cv_kartstacking_smonitor_accelboost = CVAR_INIT ("vanillaboost_smonitor_accelboost", "3.8", CV_NETVAR|CV_CHEAT|CV_FLOAT|CV_GUARD, CV_Unsigned, NULL);
+consvar_t cv_kartstacking_smonitor_handleboost = CVAR_INIT ("vanillaboost_smonitor_handleboost", "0", CV_NETVAR|CV_CHEAT|CV_FLOAT|CV_GUARD, CV_Unsigned, NULL);
+consvar_t cv_kartstacking_smonitor_gripboost_min = CVAR_INIT ("vanillaboost_smonitor_gripboost_min", "0", CV_NETVAR|CV_CHEAT|CV_GUARD, CV_Unsigned, NULL);
+consvar_t cv_kartstacking_smonitor_gripboost_max = CVAR_INIT ("vanillaboost_smonitor_gripboost_max", "1500", CV_NETVAR|CV_CHEAT|CV_GUARD, CV_Unsigned, NULL);
 consvar_t cv_kartstacking_smonitor_stackable = CVAR_INIT ("vanillaboost_smonitor_stackable", "On", CV_NETVAR|CV_GUARD, CV_OnOff, NULL);
 
 consvar_t cv_kartstacking_grow_speedboost = CVAR_INIT ("vanillaboost_grow_speedboost", "0.2", CV_NETVAR|CV_CHEAT|CV_FLOAT|CV_GUARD, CV_Unsigned, NULL);
@@ -735,6 +751,10 @@ consvar_t cv_playerbump = CVAR_INIT ("playerbump", "Standard", CV_NETVAR|CV_CALL
 
 consvar_t cv_rockshove = CVAR_INIT ("rockshove", "On", CV_NETVAR|CV_GUARD, CV_OnOff, NULL);
 
+static CV_PossibleValue_t panelcollide_cons_t[] = {{PANELCOL_CENTER, "Center"}, {PANELCOL_HITBOX, "Hitbox"}, {PANELCOL_GRAZE, "Graze"},  {0, NULL}};
+
+consvar_t cv_panelcollide = CVAR_INIT ("panel_collidemode", "Hitbox", CV_NETVAR|CV_GUARD, panelcollide_cons_t, NULL);
+
 #define ANTIBUMP_MAX (UINT32_MAX / TICRATE)
 static CV_PossibleValue_t antibump_cons_t[] = {{0, "MIN"}, {ANTIBUMP_MAX, "MAX"}, {0, NULL}};
 consvar_t cv_kartantibump = CVAR_INIT ("kartantibump", "0", CV_NETVAR|CV_CALL|CV_NOINIT, antibump_cons_t, KartAntiBump_OnChange);
@@ -750,6 +770,15 @@ consvar_t cv_kartlegacyoddsdist = CVAR_INIT ("kartlegacyoddsdist", "1500", CV_NE
 // SPB Rush toggle; toggles on/off the more aggressive "pressure" odds when an SPB is active
 consvar_t cv_kartspbrush = CVAR_INIT ("kartspbrush", "On", CV_NETVAR, CV_OnOff, NULL);
 
+// Let people force their own scaling vars via cvars. Maybe someone could write their own calc hooked up via lua?
+static CV_PossibleValue_t kartoddscale_cons_t[] = {{KODDSCALE_REGULAR, "Regular"}, {KODDSCALE_CUSTOM, "Custom"}, {0, NULL}};
+consvar_t cv_kartoddscale = CVAR_INIT ("kartoddscale", "Regular", CV_NETVAR, kartoddscale_cons_t, NULL);
+consvar_t cv_kartoddscale_regular = CVAR_INIT ("kartoddscale_custom_regular", "0.5", CV_NETVAR|CV_FLOAT, CV_Natural, NULL);
+consvar_t cv_kartoddscale_spb = CVAR_INIT ("kartoddscale_custom_spb", "1.4", CV_NETVAR|CV_FLOAT, CV_Natural, NULL);
+
+// Uses the sounds from the general sound library instead of unique sounds for laps and finish
+consvar_t cv_usegenericlapsounds = CVAR_INIT ("usegenericlapsounds", "Off", CV_SAVE, CV_OnOff, NULL);
+
 consvar_t cv_itemlist = CVAR_INIT ("kartitemlist", "On", CV_NETVAR|CV_CALL|CV_NOINIT, CV_OnOff, KartItemList_OnChange);
 
 // Time limit for Alt. Shrink
@@ -760,7 +789,69 @@ consvar_t cv_kartaltshrinktime = CVAR_INIT ("kartaltshrinktime", "14", CV_NETVAR
 static CV_PossibleValue_t kartinvintheme_cons_t[] = {{0, "Standard"}, {1, "Full"}, {0, NULL}};
 consvar_t cv_kartinvintheme = CVAR_INIT ("kartinvintheme", "Standard", CV_SAVE, kartinvintheme_cons_t, NULL);
 
-// Invincibility damage toggles
+static CV_PossibleValue_t kartrankpts_f_cons_t[] = {{0, "MIN"},  {(INT32_MAX / 2), "MAX"}, {0, NULL}};
+static CV_PossibleValue_t kartrankpts_cons_t[] = {{0, "MIN"},  {0x3fff, "MAX"}, {0, NULL}};
+static CV_PossibleValue_t kartrankpts_signed_cons_t[] = {{-16383, "MIN"}, {16383, "MAX"}, {0, NULL}};
+
+static CV_PossibleValue_t kartrankpts_bigf_cons_t[] = {{FRACUNIT / 1000, "MIN"},  {(90 * FRACUNIT), "MAX"}, {0, NULL}};
+
+consvar_t cv_kartraceranks = CVAR_INIT ("raceranks", "Off", CV_NETVAR|CV_CALL|CV_NOINIT, CV_OnOff, KartRaceRanks_OnChange);
+consvar_t cv_kartrankpenalties = CVAR_INIT ("racerankpenalties", "Off", CV_NETVAR|CV_CALL|CV_NOINIT, CV_OnOff, KartRankPenalties_OnChange);
+consvar_t cv_kartrank_driftbonus = CVAR_INIT ("rank_driftbonus", "Off", CV_NETVAR|CV_CALL|CV_NOINIT, CV_OnOff, KartRankDriftBonus_OnChange);
+consvar_t cv_kartrank_hitbonus = CVAR_INIT ("rank_hitbonus", "Off", CV_NETVAR|CV_CALL|CV_NOINIT, CV_OnOff, KartRankHitBonus_OnChange);
+
+// Tracks time in a race and displays a potential par time. Helps if you want to manually make par times!
+consvar_t cv_kartrank_partimehelper = CVAR_INIT ("partimehelper", "Off", 0, CV_OnOff, NULL);
+
+consvar_t cv_kartrank_lowestscore = CVAR_INIT ("rank_lowestscore", "0", CV_NETVAR|CV_CHEAT|CV_GUARD, kartrankpts_signed_cons_t, NULL);
+consvar_t cv_kartrank_highestscore = CVAR_INIT ("rank_highestscore", "150", CV_NETVAR|CV_CHEAT|CV_GUARD, kartrankpts_signed_cons_t, NULL);
+
+// Ranks: the point value players earn based on their "leader score", which is calculated via a
+// multiplier applied to their map progression.
+consvar_t cv_kartrank_progressionpoints = CVAR_INIT ("rank_progressionpoints", "153.0", CV_NETVAR|CV_FLOAT|CV_CHEAT|CV_GUARD, kartrankpts_f_cons_t, NULL);
+
+// Ranks: The generic par-time for non-waypointed maps.
+// Default is 3 minutes 55 seconds; an average Kart race on Hard is about 3 minutes 15 seconds.
+// Since the average time can vary HEAVILY based on the server, let hosts customize this.
+consvar_t cv_kartrank_genericpartime = CVAR_INIT ("rank_genericpartime", "235.0", CV_NETVAR|CV_FLOAT|CV_CHEAT|CV_GUARD, CV_FloatingTicrate, NULL);
+
+consvar_t cv_kartrank_finishbonus = CVAR_INIT ("rank_finishbonus", "2.2", CV_NETVAR|CV_FLOAT|CV_CHEAT|CV_GUARD, kartrankpts_f_cons_t, NULL);
+consvar_t cv_kartrank_finishpenalty = CVAR_INIT ("rank_finishpenalty", "25.0", CV_NETVAR|CV_FLOAT|CV_CHEAT|CV_GUARD, kartrankpts_f_cons_t, NULL);
+
+// Ranks: the point bonus given dependent on position (1st place gets the raw value), meant to offset the par-time deficit
+consvar_t cv_kartrank_leadertimepoints = CVAR_INIT ("rank_leadertimepoints", "400.0", CV_NETVAR|CV_FLOAT|CV_CHEAT|CV_GUARD, kartrankpts_f_cons_t, NULL);
+
+// Ranks: the point bonus given for being chased by an SPB; varies by distance
+consvar_t cv_kartrank_spbtimepoints = CVAR_INIT ("rank_spbtimepoints", "15.0", CV_NETVAR|CV_FLOAT|CV_CHEAT|CV_GUARD, kartrankpts_f_cons_t, NULL);
+
+// Ranks: the point bonus given with each drift boost.
+// Higher driftboost tiers multiply this value to give more points.
+consvar_t cv_kartrank_driftboostpoints = CVAR_INIT ("rank_driftboostpoints", "2", CV_NETVAR|CV_CHEAT|CV_GUARD, kartrankpts_cons_t, NULL);
+
+// Ranks: the point bonus given for hitting other players.
+consvar_t cv_kartrank_hitconfirmpoints = CVAR_INIT ("rank_hitconfirmpoints", "3", CV_NETVAR|CV_CHEAT|CV_GUARD, kartrankpts_cons_t, NULL);
+
+static CV_PossibleValue_t kartoffroadpenaltydiv_cons_t[] = {{1, "MIN"},  {256, "MAX"}, {0, NULL}};
+
+// Ranks: the value the tics spent offroad is divided by, to determine the amount of points taken for going offroad.
+consvar_t cv_kartrank_offroad_divisor = CVAR_INIT ("rank_offroad_divisor", "40", CV_NETVAR|CV_CHEAT|CV_GUARD, kartoffroadpenaltydiv_cons_t, NULL);
+
+// Ranks: the time, in seconds, before the player is fully penalzied for driving through offroad.
+consvar_t cv_kartrank_lawnmowerthreshold = CVAR_INIT ("rank_lawnmowerthreshold", "4.0", CV_NETVAR|CV_FLOAT|CV_CHEAT|CV_GUARD, CV_FloatingTicrateDiv, NULL);
+
+consvar_t cv_kartrank_wallbonkpenalty = CVAR_INIT ("rank_wallbonkpenalty", "3", CV_NETVAR|CV_CHEAT|CV_GUARD, kartrankpts_cons_t, NULL);
+
+static CV_PossibleValue_t kartrank_mercy_cons_t[] = {{0, "MIN"}, {0x7FFF, "MAX"}, {0, NULL}};
+
+consvar_t cv_kartrank_hazardmercy = CVAR_INIT ("rank_hazardmercy", "5", CV_NETVAR|CV_CHEAT|CV_GUARD, kartrank_mercy_cons_t, NULL);
+consvar_t cv_kartrank_hazardpenalty = CVAR_INIT ("rank_hazardpenalty", "5", CV_NETVAR|CV_CHEAT|CV_GUARD, kartrankpts_cons_t, NULL);
+
+consvar_t cv_kartrank_respawnmercy = CVAR_INIT ("rank_respawnmercy", "5", CV_NETVAR|CV_CHEAT|CV_GUARD, kartrank_mercy_cons_t, NULL);
+consvar_t cv_kartrank_respawnpenalty = CVAR_INIT ("rank_respawnpenalty", "40", CV_NETVAR|CV_CHEAT|CV_GUARD, kartrankpts_cons_t, NULL);
+
+consvar_t cv_kartrank_maxpotentialprogress = CVAR_INIT ("rank_maxpotentialprogress", "43.33", CV_NETVAR|CV_FLOAT|CV_CHEAT|CV_GUARD, kartrankpts_bigf_cons_t, NULL);
+consvar_t cv_kartrank_minprogress = CVAR_INIT ("rank_minprogress", "20.0", CV_NETVAR|CV_FLOAT|CV_CHEAT|CV_GUARD, kartrankpts_bigf_cons_t, NULL);
+
 static CV_PossibleValue_t kartinvindmg_cons_t[] = {{0, "None"}, {DMG_WIPEOUT, "Wipe-out"}, {DMG_FLIPOVER, "Flip-over"}, {0, NULL}};
 
 // Experiment: Let's allow changing the damage type
@@ -770,14 +861,17 @@ consvar_t cv_kartinvindamage = CVAR_INIT ("kartinvindamage", "Wipe-out", CV_NETV
 static CV_PossibleValue_t kartorbidmg_cons_t[] = {{0, "Auto"}, {DMG_WIPEOUT, "Wipe-out"}, {DMG_CRASH, "Crash"}, {0, NULL}};
 consvar_t cv_kartorbijawzdmg = CVAR_INIT ("orbijawzdamage", "Auto", CV_NETVAR|CV_CHEAT|CV_GUARD, kartorbidmg_cons_t, NULL);
 
+static CV_PossibleValue_t kartorbisoftdmg_cons_t[] = {{DMG_WIPEOUT, "Wipe-out"}, {DMG_FLIPOVER, "Flip-over"}, {DMG_CRASH, "Crash"}, {0, NULL}};
+consvar_t cv_kartorbijawzsoftdmg = CVAR_INIT ("orbijawzsoftdamage", "Crash", CV_NETVAR|CV_CHEAT|CV_GUARD, kartorbisoftdmg_cons_t, NULL);
+
 // How far the player must be from the cluster to roll an S-Monitor.
 static CV_PossibleValue_t smonitordist_cons_t[] = {{1, "MIN"}, {32000, "MAX"}, {0, NULL}};
-consvar_t cv_kartsmonitordist = CVAR_INIT ("smonitor_startdist", "9216", CV_NETVAR|CV_CHEAT|CV_GUARD, smonitordist_cons_t, NULL);
+consvar_t cv_kartsmonitordist = CVAR_INIT ("smonitor_startdist", "11000", CV_NETVAR|CV_CHEAT|CV_GUARD, smonitordist_cons_t, NULL);
 
 // Conga is extremely finicky, so we need a separate threshold to preserve the S-Monitor's reliability
-consvar_t cv_kartsmonitor_congadist = CVAR_INIT("smonitor_startdist_conga", "10000", CV_NETVAR|CV_CHEAT|CV_GUARD, smonitordist_cons_t, NULL);
+consvar_t cv_kartsmonitor_congadist = CVAR_INIT("smonitor_startdist_conga", "10500", CV_NETVAR|CV_CHEAT|CV_GUARD, smonitordist_cons_t, NULL);
 
-consvar_t cv_kartsmonitor_decaydist = CVAR_INIT ("smonitor_decaydist", "3600", CV_NETVAR|CV_CHEAT|CV_GUARD, smonitordist_cons_t, NULL);
+consvar_t cv_kartsmonitor_decaydist = CVAR_INIT ("smonitor_decaydist", "3800", CV_NETVAR|CV_CHEAT|CV_GUARD, smonitordist_cons_t, NULL);
 
 static CV_PossibleValue_t smonitordecaytime_cons_t[] = {{1, "MIN"}, {6, "MAX"}, {0, NULL}};
 consvar_t cv_kartsmonitor_decaytime = CVAR_INIT ("smonitor_decaytime", "2", CV_NETVAR|CV_CHEAT|CV_GUARD, smonitordecaytime_cons_t, NULL);
@@ -790,10 +884,12 @@ static CV_PossibleValue_t bubble_defense_damagerate_cons_t[] = {{0, "MIN"}, {FRA
 consvar_t cv_kartbubble_defense_damagerate = CVAR_INIT ("kartbubble_defense_damagerate", "0.8", CV_NETVAR|CV_FLOAT, bubble_defense_damagerate_cons_t, NULL);
 consvar_t cv_kartbubble_boost_allow = CVAR_INIT ("kartbubble_boost_allow", "On", CV_NETVAR, CV_OnOff, NULL);
 consvar_t cv_kartbubble_boost_offroadignore = CVAR_INIT ("kartbubble_boost_offroadignore", "On", CV_NETVAR, CV_OnOff, NULL);
+consvar_t cv_kartbubble_pierceshield = CVAR_INIT ("kartbubble_pierceshield", "On", CV_NETVAR, CV_OnOff, NULL);
+consvar_t cv_kartbubble_killonreflect = CVAR_INIT ("kartbubble_killonreflect", "On", CV_NETVAR, CV_OnOff, NULL);
 
 consvar_t cv_kartflame_fastfuel = CVAR_INIT ("kartflame_fastfuel", "On", CV_NETVAR, CV_OnOff, NULL);
 consvar_t cv_kartflame_offroadburn = CVAR_INIT ("kartflame_offroadburn", "On", CV_NETVAR, CV_OnOff, NULL);
-consvar_t cv_kartflame_shove = CVAR_INIT ("kartflame_shove", "Off", CV_NETVAR, CV_OnOff, NULL);
+consvar_t cv_kartflame_shove = CVAR_INIT ("kartflame_shove", "On", CV_NETVAR, CV_OnOff, NULL);
 
 consvar_t cv_kartattraction_assistpower = CVAR_INIT ("kartattraction_assistpower", "0.2", CV_NETVAR|CV_FLOAT, CV_Unsigned, NULL);
 
@@ -814,8 +910,16 @@ consvar_t cv_kartaltshrink_arrowbulletthres = CVAR_INIT ("kart_altshrink_arrowbu
 // If you're in Alt. Shrink state, you'll roll KRF_RUNNERAUGMENT items at earlier distances with this on.
 consvar_t cv_kartaltshrink_runneranger = CVAR_INIT ("kart_altshrink_runneranger", "Off", CV_NETVAR, CV_OnOff, NULL);
 
+consvar_t cv_kartaltshrink_rouletteonuse = CVAR_INIT ("kart_altshrink_rouletteonuse", "Off", CV_NETVAR, CV_OnOff, NULL);
+
+consvar_t cv_kartstartboost_runnerbonus = CVAR_INIT ("kart_startboost_runnerbonus", "Off", CV_NETVAR, CV_OnOff, NULL);
+consvar_t cv_kartsoftbump = CVAR_INIT ("kart_softbump", "Off", CV_NETVAR, CV_OnOff, NULL);
+
 static CV_PossibleValue_t kartairsquish_cons_t[] = {{1, "Squish"}, {2, "Flip-over"}, {0, "None"}, {0, NULL}};
 consvar_t cv_kartairsquish = CVAR_INIT ("kartairsquish", "None", CV_NETVAR, kartairsquish_cons_t, NULL);
+consvar_t cv_kartfloatysquish = CVAR_INIT ("kartfloatysquish", "Off", CV_NETVAR, CV_OnOff, NULL);
+
+consvar_t cv_karthyudorostealbehind = CVAR_INIT ("karthyudorostealbehind", "On", CV_NETVAR, CV_OnOff, NULL);
 
 consvar_t cv_kartdebugshrink = CVAR_INIT ("kartdebugshrink", "Off", CV_NETVAR|CV_CHEAT, CV_OnOff, NULL);
 
@@ -827,6 +931,7 @@ consvar_t cv_kartdebuglap = CVAR_INIT ("kartdebuglap", "Off", CV_NETVAR|CV_CHEAT
 consvar_t cv_kartdebugbot = CVAR_INIT ("kartdebugbot", "Off", CV_NETVAR|CV_CHEAT, CV_OnOff, NULL);
 consvar_t cv_kartdebugcluster = CVAR_INIT ("kartdebugcluster", "Off", CV_NETVAR|CV_CHEAT, CV_OnOff, NULL);
 consvar_t cv_kartdebugrings = CVAR_INIT ("kartdebugrings", "Off", CV_NETVAR|CV_CHEAT, CV_OnOff, NULL);
+consvar_t cv_kartdebugprogress = CVAR_INIT ("kartdebugprogress", "Off", CV_NETVAR|CV_CHEAT, CV_OnOff, NULL);
 
 consvar_t cv_kartdebugcheckpoint = CVAR_INIT ("kartdebugcheckpoint", "Off", 0, CV_OnOff, NULL);
 consvar_t cv_kartdebugnodes = CVAR_INIT ("kartdebugnodes", "Off", 0, CV_OnOff, NULL);
@@ -937,6 +1042,10 @@ static CV_PossibleValue_t inttime_cons_t[] = {{0, "MIN"}, {3600, "MAX"}, {0, NUL
 consvar_t cv_inttime = CVAR_INIT ("inttime", "10", CV_SAVE|CV_NETVAR, inttime_cons_t, NULL);
 consvar_t cv_rolltime = CVAR_INIT ("rolltime", "10", CV_SAVE|CV_NETVAR, inttime_cons_t, NULL);
 
+static CV_PossibleValue_t inttime_f_cons_t[] = {{0, "MIN"}, {(3600 * FRACUNIT), "MAX"}, {0, NULL}};
+consvar_t cv_graphtime = CVAR_INIT ("graphtime", "6.5", CV_SAVE|CV_NETVAR|CV_FLOAT, inttime_f_cons_t, NULL);
+consvar_t cv_rankscoretime = CVAR_INIT ("rankscoretime", "7.0", CV_SAVE|CV_NETVAR|CV_FLOAT, inttime_f_cons_t, NULL);
+
 static CV_PossibleValue_t advancemap_cons_t[] = {{0, "Same"}, {1, "Next"}, {2, "Random"}, {3, "Vote"}, {0, NULL}};
 consvar_t cv_advancemap = CVAR_INIT ("advancemap", "Vote", CV_NETVAR, advancemap_cons_t, NULL);
 
@@ -973,6 +1082,9 @@ static CV_PossibleValue_t ps_descriptor_cons_t[] = {
 
 consvar_t cv_ps_descriptor = CVAR_INIT ("ps_descriptor", "Average", 0, ps_descriptor_cons_t, NULL);
 
+void lua_profile_OnChange(void);
+consvar_t cv_lua_profile = CVAR_INIT ("lua_profile", "0", 0, CV_Unsigned, lua_profile_OnChange);
+
 consvar_t cv_director = CVAR_INIT ("director", "Off", 0, CV_OnOff, NULL);
 
 consvar_t cv_schedule = CVAR_INIT ("schedule", "On", CV_NETVAR|CV_CALL, CV_OnOff, Schedule_OnChange);
@@ -983,23 +1095,43 @@ consvar_t cv_debugmappatch = CVAR_INIT ("debugmappatch", "", 0, NULL, NULL);
 
 consvar_t cv_allowmismatchmappatch = CVAR_INIT ("allowmismatchmappatch", "No", CV_NETVAR, CV_YesNo, NULL);
 
+consvar_t cv_neospringbackx = CVAR_INIT ("sbx", "0", 0, CV_Signed, NULL);
+consvar_t cv_neospringbacky = CVAR_INIT ("sby", "0", 0, CV_Signed, NULL);
+
+consvar_t cv_neospringfrontx = CVAR_INIT ("sfx", "0", 0, CV_Signed, NULL);
+consvar_t cv_neospringfronty = CVAR_INIT ("sfy", "0", 0, CV_Signed, NULL);
+consvar_t cv_neospringfrontbackz = CVAR_INIT ("sfbz", "0", 0, CV_Signed, NULL);
+
+consvar_t cv_neospringtopbotx = CVAR_INIT ("stbx", "0", 0, CV_Signed, NULL);
+consvar_t cv_neospringtopboty = CVAR_INIT ("stby", "0", 0, CV_Signed, NULL);
+consvar_t cv_neospringtopz = CVAR_INIT ("stz", "0", 0, CV_Signed, NULL);
+consvar_t cv_neospringbotz = CVAR_INIT ("sbz", "0", 0, CV_Signed, NULL);
+
+consvar_t cv_neospringleftx = CVAR_INIT ("slx", "0", 0, CV_Signed, NULL);
+consvar_t cv_neospringlefty = CVAR_INIT ("sly", "0", 0, CV_Signed, NULL);
+consvar_t cv_neospringleftz = CVAR_INIT ("slz", "0", 0, CV_Signed, NULL);
+
+consvar_t cv_neospringrightx = CVAR_INIT ("srx", "0", 0, CV_Signed, NULL);
+consvar_t cv_neospringrighty = CVAR_INIT ("sry", "0", 0, CV_Signed, NULL);
+consvar_t cv_neospringrightz = CVAR_INIT ("srz", "0", 0, CV_Signed, NULL);
+
 // NOTE: this should be in hw_main.c, but we can't put it there as it breaks dedicated build
 consvar_t cv_glallowshaders = CVAR_INIT ("gr_allowclientshaders", "On", CV_NETVAR, CV_OnOff, NULL);
 
 char timedemo_name[256];
-boolean timedemo_csv;
+dboolean timedemo_csv;
 char timedemo_csv_id[256];
-boolean timedemo_quit;
+dboolean timedemo_quit;
 
-INT16 gametype = GT_RACE;
-INT16 numgametypes = GT_FIRSTFREESLOT;
+int16_t gametype = GT_RACE;
+int16_t numgametypes = GT_FIRSTFREESLOT;
 
-boolean forceresetplayers = false;
-boolean deferencoremode = false;
-boolean forcespecialstage = false;
-UINT8 splitscreen = 0;
-boolean circuitmap = false;
-INT32 adminplayers[MAXPLAYERS] = {};
+dboolean forceresetplayers = false;
+dboolean deferencoremode = false;
+dboolean forcespecialstage = false;
+uint8_t splitscreen = 0;
+dboolean circuitmap = false;
+int32_t adminplayers[MAXPLAYERS] = {};
 
 #define VOTEROWS ((cv_votemaxrows.value*3) + ((cv_votemaxrows.value > 1) ? (cv_votemaxrows.value - 1) : 0))
 #define VOTEROWSADDSONE ((cv_votemaxrows.value*3) + 1 + ((cv_votemaxrows.value > 1) ? (cv_votemaxrows.value - 1) : 0))
@@ -1067,6 +1199,7 @@ const char *netxcmdnames[MAXNETXCMD - 1] =
 	"MAPQUEUE", // XD_MAPQUEUE
 	"CLANTAGSET", // XD_CLANTAGSET
 	"CLANTAGCLEAR", // XD_CLANTAGCLEAR
+	"LIVESOC", // XD_LIVESOC
 };
 
 // =========================================================================
@@ -1080,7 +1213,7 @@ const char *netxcmdnames[MAXNETXCMD - 1] =
   */
 void D_RegisterServerCommands(void)
 {
-	INT32 i;
+	int32_t i;
 	Forceskin_cons_t[0].value = -1;
 	Forceskin_cons_t[0].strvalue = "Off";
 
@@ -1229,12 +1362,16 @@ void D_RegisterServerCommands(void)
 
 	CV_RegisterVar(&cv_inttime);
 	CV_RegisterVar(&cv_rolltime);
+	CV_RegisterVar(&cv_graphtime);
+	CV_RegisterVar(&cv_rankscoretime);
 	CV_RegisterVar(&cv_advancemap);
 	CV_RegisterVar(&cv_timelimit);
 	CV_RegisterVar(&cv_playbackspeed);
 	CV_RegisterVar(&cv_forceskin);
 	CV_RegisterVar(&cv_downloading);
 	CV_RegisterVar(&cv_votemaxrows);
+
+	CV_RegisterVar(&cv_rngpeek);
 
 	K_RegisterKartStuff(); // SRB2kart
 
@@ -1270,6 +1407,7 @@ void D_RegisterServerCommands(void)
 	CV_RegisterVar(&cv_showjoinaddress);
 	CV_RegisterVar(&cv_shownodeip);
 	CV_RegisterVar(&cv_blamecfail);
+	CV_RegisterVar(&cv_logconsistency);
 
 	COM_AddCommand("ping", Command_Ping_f);
 	CV_RegisterVar(&cv_nettimeout);
@@ -1304,6 +1442,10 @@ void D_RegisterServerCommands(void)
 	CV_RegisterVar(&cv_encorevotes);
 
 	CV_RegisterVar(&cv_itemlist);
+	CV_RegisterVar(&cv_kartraceranks);
+	CV_RegisterVar(&cv_kartrankpenalties);
+	CV_RegisterVar(&cv_kartrank_driftbonus);
+	CV_RegisterVar(&cv_kartrank_hitbonus);
 
 #ifdef USE_STUN
 	CV_RegisterVar(&cv_stunserver);
@@ -1339,6 +1481,13 @@ void D_RegisterServerCommands(void)
 	// player restat
 	CV_RegisterVar(&cv_allowrestat);
 	CV_RegisterVar(&cv_notifyrestat);
+
+	// Live-SOC
+	RegisterNetXCmd(XD_LIVESOC, Got_LiveSoc);
+	COM_AddCommand("hidemap", Command_HideMap_f);
+	COM_AddCommand("unhidemap", Command_UnhideMap_f);
+	COM_AddCommand("hellmap", Command_HellMap_f);
+	COM_AddCommand("unhellmap", Command_UnhellMap_f);
 }
 
 // =========================================================================
@@ -1352,7 +1501,7 @@ void D_RegisterServerCommands(void)
   */
 void D_RegisterClientCommands(void)
 {
-	INT32 i;
+	int32_t i;
 
 	for (i = 0; i < MAXSKINCOLORS; i++)
 	{
@@ -1381,7 +1530,7 @@ void D_RegisterClientCommands(void)
 	// Set default player names
 	// Monster Iestyn (12/08/19): not sure where else I could have actually put this, but oh well
 	for (i = 0; i < MAXPLAYERS; i++)
-		sprintf(player_names[i], "Player %c", 'A' + i); // SRB2Kart: Letters like Sonic 3!
+		snprintf(player_names[i], sizeof(player_names[i]), "Player %c", 'A' + i); // SRB2Kart: Letters like Sonic 3!
 
 	if (dedicated)
 		return;
@@ -1469,6 +1618,26 @@ void D_RegisterClientCommands(void)
 	COM_AddCommand("restat2", Command_Restat2);
 	COM_AddCommand("restat3", Command_Restat3);
 	COM_AddCommand("restat4", Command_Restat4);
+
+	CV_RegisterVar(&cv_neospringbackx);
+	CV_RegisterVar(&cv_neospringbacky);
+
+	CV_RegisterVar(&cv_neospringfrontx);
+	CV_RegisterVar(&cv_neospringfronty);
+	CV_RegisterVar(&cv_neospringfrontbackz);
+
+	CV_RegisterVar(&cv_neospringtopbotx);
+	CV_RegisterVar(&cv_neospringtopboty);
+	CV_RegisterVar(&cv_neospringtopz);
+	CV_RegisterVar(&cv_neospringbotz);
+
+	CV_RegisterVar(&cv_neospringleftx);
+	CV_RegisterVar(&cv_neospringlefty);
+	CV_RegisterVar(&cv_neospringleftz);
+
+	CV_RegisterVar(&cv_neospringrightx);
+	CV_RegisterVar(&cv_neospringrighty);
+	CV_RegisterVar(&cv_neospringrightz);
 
 	// preferred number of players
 	CV_RegisterVar(&cv_splitplayers);
@@ -1604,9 +1773,6 @@ void D_RegisterClientCommands(void)
 	CV_RegisterVar(&cv_digmusicvolume);
 	CV_RegisterVar(&cv_numChannels);
 
-	// al_sound.c
-	CV_RegisterVar(&cv_soundefx);
-
 	// screen.c
 	CV_RegisterVar(&cv_fullscreen);
 	CV_RegisterVar(&cv_renderview);
@@ -1634,11 +1800,14 @@ void D_RegisterClientCommands(void)
 	CV_RegisterVar(&cv_ps_thinkframe_page);
 	CV_RegisterVar(&cv_ps_samplesize);
 	CV_RegisterVar(&cv_ps_descriptor);
+	CV_RegisterVar(&cv_lua_profile);
 
 	//Value used to store last server player has joined
 	CV_RegisterVar(&cv_lastserver);
 
 	CV_RegisterVar(&cv_laglesscam);
+
+	CV_RegisterVar(&cv_demodateformat);
 
 	// ingame object placing
 	COM_AddCommand("objectplace", Command_ObjectPlace_f);
@@ -1690,7 +1859,7 @@ void D_RegisterClientCommands(void)
 	CV_RegisterVar(&cv_serverinfoscreen);
 }
 
-static void RestatForPlayer(UINT32 ssplayer)
+static void RestatForPlayer(uint32_t ssplayer)
 {
 	if (!cv_allowrestat.value)
 	{
@@ -1820,24 +1989,24 @@ static void Command_Restat4(void)
  */
 static void Skin_FindRealNameSkin(consvar_t *cvar)
 {
-	INT32 matches[MAXSKINS] = {0}; // Skin numbers of matching skins
-	INT32 matches_pos[MAXSKINS] = {0}; // Index of matching substring
-	INT32 nummatches = 0;
+	int32_t matches[MAXSKINS] = {0}; // Skin numbers of matching skins
+	int32_t matches_pos[MAXSKINS] = {0}; // Index of matching substring
+	int32_t nummatches = 0;
 
-	INT32 i;
+	int32_t i;
 	const char *value = cvar->string;
 
 	for (i = 0; i < numskins; i++)
 	{
 		// Perfect match with some skin name, no need to find matching realname
-		if (strncasecmp(value, skins[i].name, sizeof skins[i].name) == 0)
+		if (strncasecmp(value, skins[i]->name, sizeof skins[i]->name) == 0)
 			return;
 
-		const char *match = strcasestr(skins[i].realname, value);
+		const char *match = strcasestr(skins[i]->realname, value);
 		if (match != NULL)
 		{
 			matches[nummatches] = i;
-			matches_pos[nummatches] = match - skins[i].realname;
+			matches_pos[nummatches] = match - skins[i]->realname;
 			++nummatches;
 		}
 	}
@@ -1845,7 +2014,7 @@ static void Skin_FindRealNameSkin(consvar_t *cvar)
 	if (nummatches == 1)
 	{
 		// Change the cvar to be the value of the name.
-		CV_StealthSet(cvar, skins[matches[0]].name);
+		CV_StealthSet(cvar, skins[matches[0]]->name);
 	}
 	else if (nummatches > 1)
 	{
@@ -1859,7 +2028,7 @@ static void Skin_FindRealNameSkin(consvar_t *cvar)
 
 		for (i = 0; i < nummatches; ++i)
 		{
-			const char *realname = skins[matches[i]].realname;
+			const char *realname = skins[matches[i]]->realname;
 
 			if (matches_pos[i] == 0)
 				start[0] = 0;
@@ -1874,7 +2043,7 @@ static void Skin_FindRealNameSkin(consvar_t *cvar)
 
 			end = realname + matches_pos[i] + query_length;
 
-			CONS_Printf("%s\x85%s\x80%s (%s)\n", start, match, end, skins[matches[i]].name);
+			CONS_Printf("%s\x85%s\x80%s (%s)\n", start, match, end, skins[matches[i]]->name);
 		}
 
 		CONS_Printf("\x86Try be more specific\n");
@@ -1898,17 +2067,17 @@ static void Skin_FindRealNameSkin(consvar_t *cvar)
   * \author Graue <graue@oceanbase.org>
   */
 
-static boolean AllowedPlayerNameChar(char ch)
+static dboolean AllowedPlayerNameChar(char ch)
 {
-	if (!isprint(ch) || ch == ';' || ch == '"' || (UINT8)(ch) >= 0x80)
+	if (!isprint(ch) || ch == ';' || ch == '"' || (uint8_t)(ch) >= 0x80)
 		return false;
 
 	return true;
 }
 
-boolean EnsurePlayerNameIsGood(char *name, INT32 playernum)
+dboolean EnsurePlayerNameIsGood(char *name, int32_t playernum)
 {
-	INT32 ix;
+	int32_t ix;
 
 	if (strlen(name) == 0 || strlen(name) > MAXPLAYERNAME)
 		return false; // Empty or too long.
@@ -1953,7 +2122,7 @@ boolean EnsurePlayerNameIsGood(char *name, INT32 playernum)
 			else if (len == 1) // Agh!
 			{
 				// Last ditch effort...
-				sprintf(name, "%d", M_RandomKey(10));
+				snprintf(name, MAXPLAYERNAME+1, "%d", 'A' + M_RandomKey(26));
 				if (!EnsurePlayerNameIsGood (name, playernum))
 					return false;
 			}
@@ -1984,14 +2153,14 @@ boolean EnsurePlayerNameIsGood(char *name, INT32 playernum)
   * \sa cv_playername, SendNameAndColor, SetPlayerName
   * \author Graue <graue@oceanbase.org>
   */
-void CleanupPlayerName(INT32 playernum, const char *newname)
+void CleanupPlayerName(int32_t playernum, const char *newname)
 {
 	char *buf;
 	char *p;
 	char *tmpname = NULL;
-	INT32 i;
-	boolean namefailed = true;
-	boolean clientjoin = !!(playernum >= MAXPLAYERS);
+	int32_t i;
+	dboolean namefailed = true;
+	dboolean clientjoin = !!(playernum >= MAXPLAYERS);
 
 	if (clientjoin)
 		playernum -= MAXPLAYERS;
@@ -2112,7 +2281,7 @@ void CleanupPlayerName(INT32 playernum, const char *newname)
   * \sa CleanupPlayerName, EnsurePlayerNameIsGood
   * \author Graue <graue@oceanbase.org>
   */
-static void SetPlayerName(INT32 playernum, char *newname)
+static void SetPlayerName(int32_t playernum, char *newname)
 {
 	if (EnsurePlayerNameIsGood(newname, playernum))
 	{
@@ -2143,7 +2312,7 @@ static void SetPlayerName(INT32 playernum, char *newname)
 	}
 }
 
-UINT8 CanChangeSkin(INT32 playernum)
+uint8_t CanChangeSkin(int32_t playernum)
 {
 	// Of course we can change if we're not playing
 	if (!Playing() || !addedtogame)
@@ -2174,9 +2343,9 @@ UINT8 CanChangeSkin(INT32 playernum)
 	return true;
 }
 
-static void ForceAllSkins(INT32 forcedskin)
+static void ForceAllSkins(int32_t forcedskin)
 {
-	INT32 i, j;
+	int32_t i, j;
 
 	if (demo.playback)
 		return; // DXD_SKIN should handle all changes for us
@@ -2196,7 +2365,7 @@ static void ForceAllSkins(INT32 forcedskin)
 		{
 			if (i == g_localplayers[j])
 			{
-				CV_StealthSet(&cv_skin[j], skins[forcedskin].name);
+				CV_StealthSet(&cv_skin[j], skins[forcedskin]->name);
 				break;
 			}
 		}
@@ -2216,7 +2385,8 @@ VaguePartyDescription (int playernum, int size, int default_color)
 	*/
 	if (size > 1 && size <= MAXSPLITSCREENPLAYERS)
 	{
-		sprintf(party_description,
+		snprintf(party_description,
+				 sizeof(party_description),
 				"\x83%s%c and %d other%s",
 				name,
 				default_color,
@@ -2226,7 +2396,8 @@ VaguePartyDescription (int playernum, int size, int default_color)
 	}
 	else
 	{
-		sprintf(party_description,
+		snprintf(party_description,
+				sizeof(party_description),
 				"\x83%s%c",
 				name,
 				default_color
@@ -2235,10 +2406,10 @@ VaguePartyDescription (int playernum, int size, int default_color)
 	return party_description;
 }
 
-static INT32 snacpending[MAXSPLITSCREENPLAYERS] = {0,0,0,0};
-static INT32 chmappending = 0;
+static int32_t snacpending[MAXSPLITSCREENPLAYERS] = {0,0,0,0};
+static int32_t chmappending = 0;
 
-static void setVoiceDataByName(UINT8 n, const char * vox_name)
+static void setVoiceDataByName(uint8_t n, const char * vox_name)
 {
 	strncpy(localvoicedata[n].name, vox_name, VOICENAMESIZE);
 	localvoicedata[n].name[32] = 0;
@@ -2246,19 +2417,24 @@ static void setVoiceDataByName(UINT8 n, const char * vox_name)
 
 // name, color, skin, or voice has changed
 //
-static void SendNameAndColor(UINT8 n)
+static void SendNameAndColor(uint8_t n)
 {
-	const INT32 playernum = g_localplayers[n];
+	const int32_t playernum = g_localplayers[n];
 	player_t* player = &players[playernum];
 	kartvoice_t* voice;
 	kartvoice_t* valuevoice;
-	INT32 prevskin;
+	int32_t prevskin;
 	kartvoicenum_t prefvox = MAXSKINVOICES;
 
 	char buf[MAXPLAYERNAME + 12];
 	char* p;
 
-	UINT16 i = 0;
+	uint16_t i = 0;
+
+	if (!Playing())
+	{
+		return;
+	}
 
 	if (splitscreen < n)
 		return;  // can happen if skin4/color4/name4 changed
@@ -2273,9 +2449,9 @@ static void SendNameAndColor(UINT8 n)
 	{
 		if (player->skincolor && skincolors[player->skincolor].accessible)
 			CV_StealthSetValue(&cv_playercolor[n], player->skincolor);
-		else if (skins[player->skin].prefcolor &&
-			 skincolors[skins[player->skin].prefcolor].accessible)
-			CV_StealthSetValue(&cv_playercolor[n], skins[player->skin].prefcolor);
+		else if (skins[player->skin]->prefcolor &&
+			 skincolors[skins[player->skin]->prefcolor].accessible)
+			CV_StealthSetValue(&cv_playercolor[n], skins[player->skin]->prefcolor);
 		else if (skincolors[atoi(cv_playercolor[n].defaultvalue)].accessible)
 			CV_StealthSet(&cv_playercolor[n], cv_playercolor[n].defaultvalue);
 		else
@@ -2305,12 +2481,12 @@ static void SendNameAndColor(UINT8 n)
 	if (!voice)
 	{
 		// ...how?!
-		voice = &skins[player->skin].voices[0];
+		voice = &skins[player->skin]->voices[0];
 	}
 
 	if (fastcmp(cv_playername[n].string, player_names[playernum]) &&
 	    cv_playercolor[n].value == player->skincolor &&
-	    fastcmp(cv_skin[n].string, skins[player->skin].name) &&
+	    fastcmp(cv_skin[n].string, skins[player->skin]->name) &&
 	    cv_follower[n].value == player->followerskin &&
 	    cv_followercolor[n].value == player->followercolor &&
 	    fasticmp(localvoicedata[n].name, voice->name))
@@ -2323,7 +2499,7 @@ static void SendNameAndColor(UINT8 n)
 	// If you're not in a netgame, merely update the skin, color, and name.
 	if (!netgame)
 	{
-		INT32 foundskin;
+		int32_t foundskin;
 
 		CleanupPlayerName(playernum, cv_playername[n].zstring);
 		strcpy(player_names[playernum], cv_playername[n].zstring);
@@ -2341,7 +2517,7 @@ static void SendNameAndColor(UINT8 n)
 		if (metalrecording && n == 0)
 		{  // Starring Metal Sonic as themselves, obviously.
 			SetPlayerSkinByNum(playernum, 5);
-			CV_StealthSet(&cv_skin[n], skins[5].name);
+			CV_StealthSet(&cv_skin[n], skins[5]->name);
 		}
 		else if ((foundskin = R_SkinAvailable(cv_skin[n].string)) != -1 &&
 			 R_SkinUsable(playernum, foundskin))
@@ -2350,14 +2526,14 @@ static void SendNameAndColor(UINT8 n)
 
 			cv_skin[n].value = foundskin;
 			SetPlayerSkin(playernum, cv_skin[n].string);
-			CV_StealthSet(&cv_skin[n], skins[cv_skin[n].value].name);
+			CV_StealthSet(&cv_skin[n], skins[cv_skin[n].value]->name);
 
 			// Reset the voice.
 			if (prevskin != player->skin)
 			{
 				// First off: Check for a preferred voice for this skin
 				prefvox =
-				    R_GetLocalPreferredVoiceForSkin(n, skins[player->skin].name);
+				    R_GetLocalPreferredVoiceForSkin(n, skins[player->skin]->name);
 
 				if (localvoicedata[n].name[0] != 0)
 				{
@@ -2370,8 +2546,8 @@ static void SendNameAndColor(UINT8 n)
 						    CONS_NOTICE,
 						    M_GetText("Using preferred voice \"%s\" for "
 							      "this skin.\n"),
-						    skins[player->skin].voices[prefvox].name);
-						valuevoice = &skins[player->skin].voices[prefvox];
+						    skins[player->skin]->voices[prefvox].name);
+						valuevoice = &skins[player->skin]->voices[prefvox];
 
 						// Preferences get to set local data for free!
 						setVoiceDataByName(n, valuevoice->name);
@@ -2379,13 +2555,13 @@ static void SendNameAndColor(UINT8 n)
 					else
 					{
 						// No dice; use the default voice.
-						valuevoice = &skins[player->skin].voices[0];
+						valuevoice = &skins[player->skin]->voices[0];
 					}
 				}
 				else
 				{
 					// NULL string; default to the skin's default.
-					valuevoice = &skins[player->skin].voices[0];
+					valuevoice = &skins[player->skin]->voices[0];
 				}
 
 				if (player->jointime > 1)
@@ -2401,7 +2577,7 @@ static void SendNameAndColor(UINT8 n)
 			prevskin = player->skin;
 
 			cv_skin[n].value = players[playernum].skin;
-			CV_StealthSet(&cv_skin[n], skins[player->skin].name);
+			CV_StealthSet(&cv_skin[n], skins[player->skin]->name);
 			// will always be same as current
 			SetPlayerSkin(playernum, cv_skin[n].string);
 
@@ -2410,7 +2586,7 @@ static void SendNameAndColor(UINT8 n)
 			{
 				// First off: Check for a preferred voice for this skin
 				prefvox =
-				    R_GetLocalPreferredVoiceForSkin(n, skins[player->skin].name);
+				    R_GetLocalPreferredVoiceForSkin(n, skins[player->skin]->name);
 
 				if (localvoicedata[n].name[0] != 0)
 				{
@@ -2423,8 +2599,8 @@ static void SendNameAndColor(UINT8 n)
 						    CONS_NOTICE,
 						    M_GetText("Using preferred voice "
 							      "\"%s\" for this skin.\n"),
-						    skins[player->skin].voices[prefvox].name);
-						valuevoice = &skins[player->skin].voices[prefvox];
+						    skins[player->skin]->voices[prefvox].name);
+						valuevoice = &skins[player->skin]->voices[prefvox];
 
 						// Preferences get to set local data for free!
 						setVoiceDataByName(n, valuevoice->name);
@@ -2432,13 +2608,13 @@ static void SendNameAndColor(UINT8 n)
 					else
 					{
 						// No dice; use the default voice.
-						valuevoice = &skins[player->skin].voices[0];
+						valuevoice = &skins[player->skin]->voices[0];
 					}
 				}
 				else
 				{
 					// NULL string; default to the skin's default.
-					valuevoice = &skins[player->skin].voices[0];
+					valuevoice = &skins[player->skin]->voices[0];
 				}
 
 				if (player->jointime > 1)
@@ -2453,7 +2629,7 @@ static void SendNameAndColor(UINT8 n)
 		// Need to update voices after the fact.
 		if (localvoicedata[n].name[0] == 0)
 		{
-			setVoiceDataByName(n, skins[player->skin].voices[0].name);
+			setVoiceDataByName(n, skins[player->skin]->voices[0].name);
 		}
 
 		SetPlayerVoice(playernum, localvoicedata[n].name);
@@ -2468,7 +2644,7 @@ static void SendNameAndColor(UINT8 n)
 		{
 			// Get the voice from our ID.
 			// No need to compare parents,
-			valuevoice = &skins[player->skin].voices[player->voice_id];
+			valuevoice = &skins[player->skin]->voices[player->voice_id];
 
 			if (valuevoice)
 			{
@@ -2477,7 +2653,7 @@ static void SendNameAndColor(UINT8 n)
 			else
 			{
 				// ...still nothing?
-				setVoiceDataByName(n, skins[player->skin].voices[0].name);
+				setVoiceDataByName(n, skins[player->skin]->voices[0].name);
 			}
 		}
 
@@ -2487,7 +2663,7 @@ static void SendNameAndColor(UINT8 n)
 			// Auto-assign a preference based on our final voice.
 			// This overwrites anything currently present
 			R_SetLocalPreferredVoiceForSkin(
-			    n, skins[player->skin].name, localvoicedata[n].name);
+			    n, skins[player->skin]->name, localvoicedata[n].name);
 		}
 
 		return;
@@ -2509,23 +2685,23 @@ static void SendNameAndColor(UINT8 n)
 	// Don't change skin if the server doesn't want you to.
 	if (!CanChangeSkin(playernum))
 	{
-		CV_StealthSet(&cv_skin[n], skins[player->skin].name);
+		CV_StealthSet(&cv_skin[n], skins[player->skin]->name);
 
-		if (R_FindIDForVoice(&skins[player->skin], localvoicedata[n].name) == MAXSKINVOICES)
+		if (R_FindIDForVoice(skins[player->skin], localvoicedata[n].name) == MAXSKINVOICES)
 		{
 			// Our voice is no longer valid.
 
 			// Check if we have a preference
-			prefvox = R_GetLocalPreferredVoiceForSkin(n, skins[player->skin].name);
+			prefvox = R_GetLocalPreferredVoiceForSkin(n, skins[player->skin]->name);
 
 			// If we don't, set it to that of our skin's.
 			if (prefvox != MAXSKINVOICES)
 			{
-				setVoiceDataByName(n, skins[player->skin].voices[prefvox].name);
+				setVoiceDataByName(n, skins[player->skin]->voices[prefvox].name);
 			}
 			else
 			{
-				setVoiceDataByName(n, skins[player->skin].voices[0].name);
+				setVoiceDataByName(n, skins[player->skin]->voices[0].name);
 			}
 		}
 	}
@@ -2545,36 +2721,36 @@ static void SendNameAndColor(UINT8 n)
 	// Need to update voices after the fact.
 	if (localvoicedata[n].name[0] == 0)
 	{
-		setVoiceDataByName(n, skins[cv_skin[n].value].voices[0].name);
+		setVoiceDataByName(n, skins[cv_skin[n].value]->voices[0].name);
 	}
 
-	const boolean skinmightchange = (player->skin != cv_skin[n].value);
+	const dboolean skinmightchange = (player->skin != cv_skin[n].value);
 
 	if (skinmightchange)
 	{
 		// We're very likely changing skins. Check for preferences!
-		prefvox = R_GetLocalPreferredVoiceForSkin(n, skins[cv_skin[n].value].name);
+		prefvox = R_GetLocalPreferredVoiceForSkin(n, skins[cv_skin[n].value]->name);
 
 		if (prefvox != MAXSKINVOICES)
 		{
 			// Update local voice data
-			setVoiceDataByName(n, skins[cv_skin[n].value].voices[prefvox].name);
+			setVoiceDataByName(n, skins[cv_skin[n].value]->voices[prefvox].name);
 
 			// Give the player a heads-up
 			CONS_Alert(CONS_NOTICE,
 				   M_GetText("Using preferred voice \"%s\" for this skin.\n"),
-				   skins[cv_skin[n].value].voices[prefvox].name);
+				   skins[cv_skin[n].value]->voices[prefvox].name);
 		}
 		else if (player->jointime >= 1)
 		{
 			// Nothing found; fall back to the default voice.
-			setVoiceDataByName(n, skins[cv_skin[n].value].voices[0].name);
+			setVoiceDataByName(n, skins[cv_skin[n].value]->voices[0].name);
 		}
 
 		// Then, let it lead into the standard finder for verification.
 	}
 
-	if (R_FindIDForVoice(&skins[cv_skin[n].value], localvoicedata[n].name) == MAXSKINVOICES)
+	if (R_FindIDForVoice(skins[cv_skin[n].value], localvoicedata[n].name) == MAXSKINVOICES)
 	{
 		// In the chance our current voice isn't valid,
 		// rescan our current voice and send that over the network.
@@ -2588,10 +2764,10 @@ static void SendNameAndColor(UINT8 n)
 		{
 			// Get the voice from our ID.
 			// No need to compare parents.
-			valuevoice = &skins[cv_skin[n].value].voices[player->voice_id];
+			valuevoice = &skins[cv_skin[n].value]->voices[player->voice_id];
 
 			// Once again: check preferences
-			prefvox = R_GetLocalPreferredVoiceForSkin(n, skins[cv_skin[n].value].name);
+			prefvox = R_GetLocalPreferredVoiceForSkin(n, skins[cv_skin[n].value]->name);
 
 			if (valuevoice)
 			{
@@ -2599,18 +2775,18 @@ static void SendNameAndColor(UINT8 n)
 			}
 			else if (prefvox != MAXSKINVOICES)
 			{
-				setVoiceDataByName(n, skins[cv_skin[n].value].voices[prefvox].name);
+				setVoiceDataByName(n, skins[cv_skin[n].value]->voices[prefvox].name);
 			}
 			else
 			{
 				// ...still nothing?
-				setVoiceDataByName(n, skins[cv_skin[n].value].voices[0].name);
+				setVoiceDataByName(n, skins[cv_skin[n].value]->voices[0].name);
 			}
 		}
 	}
 
 	// After EVERYTHING, do one last check on our voice so we can set the value.
-	INT32 cvar_voxid = R_FindIDForVoice(&skins[cv_skin[n].value], localvoicedata[n].name);
+	int32_t cvar_voxid = R_FindIDForVoice(skins[cv_skin[n].value], localvoicedata[n].name);
 
 	if (cvar_voxid == MAXSKINVOICES)
 	{
@@ -2628,29 +2804,29 @@ static void SendNameAndColor(UINT8 n)
 		// Defaults should be manually set. This overwrites anything currently present
 		// (again, given it's not the default voice).
 		R_SetLocalPreferredVoiceForSkin(
-		    n, skins[cv_skin[n].value].name, localvoicedata[n].name);
+		    n, skins[cv_skin[n].value]->name, localvoicedata[n].name);
 	}
 
 	// Finally write out the complete packet and send it off.
 	WRITESTRINGN(p, cv_playername[n].zstring, MAXPLAYERNAME);
-	WRITEUINT16(p, (UINT16)cv_playercolor[n].value);
-	WRITEUINT16(p, (UINT16)cv_skin[n].value);
-	WRITEINT32(p, (INT32)cv_follower[n].value);
-	WRITEUINT16(p, (UINT16)cv_followercolor[n].value);
-	WRITEUINT16(p, (UINT16)localvoicedata[n].value);
+	WRITEUINT16(p, (uint16_t)cv_playercolor[n].value);
+	WRITEUINT16(p, (uint16_t)cv_skin[n].value);
+	WRITEINT32(p, (int32_t)cv_follower[n].value);
+	WRITEUINT16(p, (uint16_t)cv_followercolor[n].value);
+	WRITEUINT16(p, (uint16_t)localvoicedata[n].value);
 
 	SendNetXCmdForPlayer(n, XD_NAMEANDCOLOR, buf, p - buf);
 }
 
-static void Got_NameAndColor(UINT8** cp, INT32 playernum)
+static void Got_NameAndColor(uint8_t** cp, int32_t playernum)
 {
 	player_t* p = &players[playernum];
 	char name[MAXPLAYERNAME + 1];
-	UINT16 color, followercolor;
-	UINT16 skin, voice;
-	INT32 follower;
-	SINT8 localplayer = -1;
-	UINT16 i;
+	uint16_t color, followercolor;
+	uint16_t skin, voice;
+	int32_t follower;
+	int8_t localplayer = -1;
+	uint16_t i;
 
 #ifdef PARANOIA
 	if (playernum < 0 || playernum > MAXPLAYERS)
@@ -2690,13 +2866,13 @@ static void Got_NameAndColor(UINT8** cp, INT32 playernum)
 	// set color
 	p->skincolor = color % numskincolors;
 	if (p->mo)
-		p->mo->color = (UINT16)p->skincolor;
+		p->mo->color = (uint16_t)p->skincolor;
 	demo_extradata[playernum] |= DXD_COLOR;
 
 	// normal player colors
 	if (server && !P_IsMachineLocalPlayer(p))
 	{
-		boolean kick = false;
+		dboolean kick = false;
 
 		// team colors
 		if (G_GametypeHasTeams())
@@ -2729,7 +2905,7 @@ static void Got_NameAndColor(UINT8** cp, INT32 playernum)
 	if (cv_forceskin.value >= 0 &&
 	    K_CanChangeRules(true))  // Server wants everyone to use the same player
 	{
-		const INT32 forcedskin = cv_forceskin.value;
+		const int32_t forcedskin = cv_forceskin.value;
 		SetPlayerSkinByNum(playernum, forcedskin);
 
 		kartvoicenum_t forcedvox = 0;
@@ -2738,7 +2914,7 @@ static void Got_NameAndColor(UINT8** cp, INT32 playernum)
 		{
 			// You know the drill: check for preferences
 			forcedvox =
-			    R_GetLocalPreferredVoiceForSkin(localplayer, skins[forcedskin].name);
+			    R_GetLocalPreferredVoiceForSkin(localplayer, skins[forcedskin]->name);
 
 			if (forcedvox == MAXSKINVOICES)
 			{
@@ -2746,12 +2922,12 @@ static void Got_NameAndColor(UINT8** cp, INT32 playernum)
 				forcedvox = 0;
 			}
 
-			CV_StealthSet(&cv_skin[localplayer], skins[forcedskin].name);
-			setVoiceDataByName(localplayer, skins[forcedskin].voices[forcedvox].name);
+			CV_StealthSet(&cv_skin[localplayer], skins[forcedskin]->name);
+			setVoiceDataByName(localplayer, skins[forcedskin]->voices[forcedvox].name);
 		}
 
 		// set voice
-		SetPlayerVoiceByNum(playernum, skins[forcedskin].voices[forcedvox].id);
+		SetPlayerVoiceByNum(playernum, skins[forcedskin]->voices[forcedvox].id);
 	}
 	else
 	{
@@ -2762,7 +2938,7 @@ static void Got_NameAndColor(UINT8** cp, INT32 playernum)
 
 		if (localplayer != -1)
 		{
-			setVoiceDataByName(localplayer, skins[p->skin].voices[p->voice_id].name);
+			setVoiceDataByName(localplayer, skins[p->skin]->voices[p->voice_id].name);
 		}
 	}
 
@@ -2784,9 +2960,9 @@ enum {
 	WP_RANDOMRESTAT = 1<<4
 };
 
-void WeaponPref_Send(UINT8 ssplayer)
+void WeaponPref_Send(uint8_t ssplayer)
 {
-	UINT8 prefs = 0;
+	uint8_t prefs = 0;
 
 	if (cv_dummyrestatspeed[ssplayer].value > 9 || cv_dummyrestatspeed[ssplayer].value < 0)
 		CV_StealthSetValue(&cv_dummyrestatspeed[ssplayer], 0);
@@ -2808,7 +2984,7 @@ void WeaponPref_Send(UINT8 ssplayer)
 	if (cv_dummyrestatrandom[ssplayer].value)
 		prefs |= WP_RANDOMRESTAT;
 
-	UINT8 buf[5];
+	uint8_t buf[5];
 	buf[0] = prefs;
 	buf[1] = cv_mindelay.value;
 	buf[2] = cv_dummyrestatspeed[ssplayer].value;
@@ -2818,11 +2994,11 @@ void WeaponPref_Send(UINT8 ssplayer)
 	SendNetXCmdForPlayer(ssplayer, XD_WEAPONPREF, buf, sizeof buf);
 }
 
-void WeaponPref_Save(UINT8 **cp, INT32 playernum)
+void WeaponPref_Save(uint8_t **cp, int32_t playernum)
 {
 	player_t *player = &players[playernum];
 
-	UINT8 prefs = 0;
+	uint8_t prefs = 0;
 
 	if (player->pflags & PF_KICKSTARTACCEL)
 		prefs |= WP_KICKSTARTACCEL;
@@ -2842,11 +3018,11 @@ void WeaponPref_Save(UINT8 **cp, INT32 playernum)
 	WRITEUINT8(*cp, prefs);
 }
 
-void WeaponPref_Parse(UINT8 **cp, INT32 playernum)
+void WeaponPref_Parse(uint8_t **cp, int32_t playernum)
 {
 	player_t *player = &players[playernum];
 
-	UINT8 prefs = READUINT8(*cp);
+	uint8_t prefs = READUINT8(*cp);
 
 	player->pflags &= ~(PF_KICKSTARTACCEL|PF_SHRINKME|PF_FLIPCAM);
 	player->jitterlegacy = false;
@@ -2876,22 +3052,22 @@ void WeaponPref_Parse(UINT8 **cp, INT32 playernum)
 	}
 }
 
-static void Got_WeaponPref(UINT8 **cp,INT32 playernum)
+static void Got_WeaponPref(uint8_t **cp,int32_t playernum)
 {
 	player_t *player = &players[playernum];
 
 	WeaponPref_Parse(cp, playernum);
 
-	UINT8 mindelay = READUINT8(*cp);
+	uint8_t mindelay = READUINT8(*cp);
 	if (server)
 	{
-		for (UINT8 i = 0; i < G_LocalSplitscreenPartySize(playernum); ++i)
+		for (uint8_t i = 0; i < G_LocalSplitscreenPartySize(playernum); ++i)
 		playerdelaytable[G_LocalSplitscreenPartyMember(playernum, i)] = mindelay;
 	}
-	UINT8 kartspeedrestat = READUINT8(*cp);
-	UINT8 kartweightrestat = READUINT8(*cp);
-	if (kartspeedrestat < 0 || kartspeedrestat > 9 ||
-		kartweightrestat < 0 || kartweightrestat > 9)
+	uint8_t kartspeedrestat = READUINT8(*cp);
+	uint8_t kartweightrestat = READUINT8(*cp);
+	if (/*kartspeedrestat < 0 || */kartspeedrestat > 9 ||
+		/*kartweightrestat < 0 || */kartweightrestat > 9)
 	{
 		CONS_Alert(CONS_WARNING, M_GetText("Illegal restat values received from %s\n"), player_names[playernum]);
 		if (server)
@@ -2901,7 +3077,7 @@ static void Got_WeaponPref(UINT8 **cp,INT32 playernum)
 	player->kartspeedrestat = kartspeedrestat;
 	player->kartweightrestat = kartweightrestat;
 
-	UINT8 driftmode = READUINT8(*cp);
+	uint8_t driftmode = READUINT8(*cp);
 	if (driftmode >= NUMDRIFTMODES)
 	{
 		CONS_Alert(CONS_WARNING, M_GetText("Illegal drift mode received from %s\n"), player_names[playernum]);
@@ -2915,10 +3091,10 @@ static void Got_WeaponPref(UINT8 **cp,INT32 playernum)
 	demo_extradata[playernum] |= DXD_WEAPONPREF;
 }
 
-static void Got_PowerLevel(UINT8 **cp,INT32 playernum)
+static void Got_PowerLevel(uint8_t **cp,int32_t playernum)
 {
-	UINT16 race = (UINT16)READUINT16(*cp);
-	UINT16 battle = (UINT16)READUINT16(*cp);
+	uint16_t race = (uint16_t)READUINT16(*cp);
+	uint16_t battle = (uint16_t)READUINT16(*cp);
 
 	clientpowerlevels[playernum][PWRLV_RACE] = min(PWRLVRECORD_MAX, race);
 	clientpowerlevels[playernum][PWRLV_BATTLE] = min(PWRLVRECORD_MAX, battle);
@@ -2926,11 +3102,11 @@ static void Got_PowerLevel(UINT8 **cp,INT32 playernum)
 	CONS_Debug(DBG_GAMELOGIC, "set player %d to power %d\n", playernum, race);
 }
 
-static void Got_PartyInvite(UINT8 **cp,INT32 playernum)
+static void Got_PartyInvite(uint8_t **cp,int32_t playernum)
 {
-	UINT8 invitee;
+	uint8_t invitee;
 
-	boolean kick = false;
+	dboolean kick = false;
 
 	invitee = READUINT8 (*cp);
 
@@ -2970,7 +3146,7 @@ static void Got_PartyInvite(UINT8 **cp,INT32 playernum)
 	}
 }
 
-static void Got_AcceptPartyInvite(UINT8 **cp,INT32 playernum)
+static void Got_AcceptPartyInvite(uint8_t **cp,int32_t playernum)
 {
 	int invitation;
 
@@ -3011,9 +3187,9 @@ static void Got_AcceptPartyInvite(UINT8 **cp,INT32 playernum)
 	}
 }
 
-static void Got_CancelPartyInvite(UINT8 **cp,INT32 playernum)
+static void Got_CancelPartyInvite(uint8_t **cp,int32_t playernum)
 {
-	UINT8 invitee;
+	uint8_t invitee;
 
 	invitee = READUINT8 (*cp);
 
@@ -3041,7 +3217,7 @@ static void Got_CancelPartyInvite(UINT8 **cp,INT32 playernum)
 	}
 }
 
-static void Got_LeaveParty(UINT8 **cp,INT32 playernum)
+static void Got_LeaveParty(uint8_t **cp,int32_t playernum)
 {
 	(void)cp;
 
@@ -3075,10 +3251,10 @@ static void Got_LeaveParty(UINT8 **cp,INT32 playernum)
 	G_LeaveParty(playernum);
 }
 
-void D_SendPlayerConfig(UINT8 n)
+void D_SendPlayerConfig(uint8_t n)
 {
-	UINT8 buf[4];
-	UINT8 *p = buf;
+	uint8_t buf[4];
+	uint8_t *p = buf;
 
 	SendNameAndColor(n);
 	WeaponPref_Send(n);
@@ -3099,12 +3275,12 @@ void D_SendPlayerConfig(UINT8 n)
 	SendNetXCmdForPlayer(n, XD_POWERLEVEL, buf, p-buf);
 }
 
-void D_Cheat(INT32 playernum, INT32 cheat, ...)
+void D_Cheat(int32_t playernum, int32_t cheat, ...)
 {
 	va_list ap;
 
-	UINT8 buf[64];
-	UINT8 *p = buf;
+	uint8_t buf[64];
+	uint8_t *p = buf;
 
 	if (client && !IsPlayerAdmin(consoleplayer))
 	{
@@ -3119,7 +3295,7 @@ void D_Cheat(INT32 playernum, INT32 cheat, ...)
 		// TODO: maybe allow everything, even though it would
 		// desync replays? May be useful for debugging.
 		va_start(ap, cheat);
-		cht_debug = va_arg(ap, UINT32);
+		cht_debug = va_arg(ap, uint32_t);
 		va_end(ap);
 		return;
 	}
@@ -3147,8 +3323,8 @@ void D_Cheat(INT32 playernum, INT32 cheat, ...)
 		case CHEAT_RINGS:
 		case CHEAT_LIVES:
 			// If you're confused why 'int' instead of
-			// 'SINT8', search online: 'default argument promotions'
-			COPY(WRITESINT8, int);
+			// 'int8_t', search online: 'default argument promotions'
+			COPY(WRITEINT8, int);
 			break;
 
 		case CHEAT_SCALE:
@@ -3156,7 +3332,7 @@ void D_Cheat(INT32 playernum, INT32 cheat, ...)
 			break;
 
 		case CHEAT_HURT:
-			COPY(WRITEINT32, INT32);
+			COPY(WRITEINT32, int32_t);
 			break;
 
 		case CHEAT_RELATIVE_TELEPORT:
@@ -3167,16 +3343,16 @@ void D_Cheat(INT32 playernum, INT32 cheat, ...)
 			break;
 
 		case CHEAT_DEVMODE:
-			COPY(WRITEUINT32, UINT32);
+			COPY(WRITEUINT32, uint32_t);
 			break;
 
 		case CHEAT_GIVEITEM:
-			COPY(WRITESINT8, int);
+			COPY(WRITEINT8, int);
 			COPY(WRITEUINT8, unsigned int);
 			break;
 
 		case CHEAT_SCORE:
-			COPY(WRITEUINT32, UINT32);
+			COPY(WRITEUINT32, uint32_t);
 			break;
 
 		case CHEAT_ANGLE:
@@ -3198,9 +3374,9 @@ static void Command_ResetCamera_f(void)
 }
 
 /* Consider replacing nametonum with this */
-static INT32 LookupPlayer(const char *s)
+int32_t D_LookupPlayer(const char *s)
 {
-	INT32 playernum;
+	int32_t playernum;
 
 	if (*s == '0')/* clever way to bypass atoi */
 		return 0;
@@ -3214,8 +3390,7 @@ static INT32 LookupPlayer(const char *s)
 	for (playernum = 0; playernum < MAXPLAYERS; ++playernum)
 	{
 		/* Match name case-insensitively: fully, or partially the start. */
-		if (playeringame[playernum])
-			if (strnicmp(player_names[playernum], s, strlen(s)) == 0)
+		if (playeringame[playernum] && (strnicmp(player_names[playernum], s, strlen(s)) == 0))
 		{
 			return playernum;
 		}
@@ -3223,9 +3398,9 @@ static INT32 LookupPlayer(const char *s)
 	return -1;
 }
 
-static INT32 FindPlayerByPlace(INT32 place)
+static int32_t FindPlayerByPlace(int32_t place)
 {
-	INT32 playernum;
+	int32_t playernum;
 	for (playernum = 0; playernum < MAXPLAYERS; ++playernum)
 		if (playeringame[playernum])
 	{
@@ -3242,10 +3417,10 @@ static INT32 FindPlayerByPlace(INT32 place)
 // Return in first and last, that player available to view, sorted by placement
 // in the race.
 //
-static void GetViewablePlayerPlaceRange(INT32 *first, INT32 *last)
+static void GetViewablePlayerPlaceRange(int32_t *first, int32_t *last)
 {
-	INT32 i;
-	INT32 place;
+	int32_t i;
+	int32_t place;
 
 	(*first) = MAXPLAYERS;
 	(*last) = 0;
@@ -3266,13 +3441,13 @@ static void GetViewablePlayerPlaceRange(INT32 *first, INT32 *last)
 			(*displayplayerp), player_names[(*displayplayerp)]);
 static void Command_View_f(void)
 {
-	INT32 *displayplayerp;
-	INT32 olddisplayplayer;
+	int32_t *displayplayerp;
+	int32_t olddisplayplayer;
 	int viewnum;
 	const char *playerparam;
-	INT32 placenum;
-	INT32 playernum;
-	INT32 firstplace, lastplace;
+	int32_t placenum;
+	int32_t playernum;
+	int32_t firstplace, lastplace;
 	char c;
 	/* easy peasy */
 	c = COM_Argv(0)[strlen(COM_Argv(0))-1];/* may be digit */
@@ -3323,7 +3498,7 @@ static void Command_View_f(void)
 		}
 		else
 		{
-			if (( playernum = LookupPlayer(COM_Argv(1)) ) == -1)
+			if (( playernum = D_LookupPlayer(COM_Argv(1)) ) == -1)
 			{
 				CONS_Alert(CONS_WARNING, "There is no player by that name!\n");
 				return;
@@ -3362,8 +3537,8 @@ static void Command_View_f(void)
 
 static void Command_SetViews_f(void)
 {
-	UINT8 splits;
-	UINT8 newsplits;
+	uint8_t splits;
+	uint8_t newsplits;
 
 	if (COM_Argc() != 2)
 	{
@@ -3397,7 +3572,7 @@ static void Command_SetViews_f(void)
 
 		// If promoting (outside of replays), make sure the
 		// camera is in the correct position.
-		UINT8 i;
+		uint8_t i;
 		for (i = splits + 1; i <= newsplits; ++i)
 		{
 			G_FixCamera(i);
@@ -3408,7 +3583,7 @@ static void Command_SetViews_f(void)
 static void
 Command_Invite_f (void)
 {
-	UINT8 buffer[1];
+	uint8_t buffer[1];
 
 	int invitee;
 
@@ -3424,7 +3599,7 @@ Command_Invite_f (void)
 		return;
 	}
 
-	invitee = LookupPlayer(COM_Argv(1));
+	invitee = D_LookupPlayer(COM_Argv(1));
 
 	if (invitee == -1)
 	{
@@ -3472,7 +3647,7 @@ Command_Invite_f (void)
 static void
 Command_CancelInvite_f (void)
 {
-	UINT8 buffer[1];
+	uint8_t buffer[1];
 
 	int invitee;
 
@@ -3482,7 +3657,7 @@ Command_CancelInvite_f (void)
 		return;
 	}
 
-	invitee = LookupPlayer(COM_Argv(1));
+	invitee = D_LookupPlayer(COM_Argv(1));
 
 	if (invitee == -1)
 	{
@@ -3513,7 +3688,7 @@ Command_CancelInvite_f (void)
 	SendNetXCmd(XD_CANCELPARTYINVITE, buffer, sizeof buffer);
 }
 
-static boolean
+static dboolean
 CheckPartyInvite (void)
 {
 	if (splitscreen_invitations[consoleplayer] < 0)
@@ -3558,7 +3733,7 @@ Command_LeaveParty_f (void)
 // play a demo, add .lmp for external demos
 // eg: playdemo demo1 plays the internal game demo
 //
-// UINT8 *demofile; // demo file buffer
+// uint8_t *demofile; // demo file buffer
 static void Command_Playdemo_f(void)
 {
 	char name[256];
@@ -3662,7 +3837,7 @@ static void Command_StopMovie_f(void)
 	M_StopMovie();
 }
 
-INT32 mapchangepending = 0;
+int32_t mapchangepending = 0;
 
 /** Runs a map change.
   * The supplied data are assumed to be good. If provided by a user, they will
@@ -3686,7 +3861,7 @@ INT32 mapchangepending = 0;
   * \sa D_GameTypeChanged, Command_Map_f
   * \author Graue <graue@oceanbase.org>
   */
-void D_MapChange(mapnum_t mapnum, INT32 newgametype, boolean pencoremode, boolean presetplayers, INT32 delay, boolean skipprecutscene, boolean pforcespecialstage)
+void D_MapChange(mapnum_t mapnum, int32_t newgametype, dboolean pencoremode, dboolean presetplayers, int32_t delay, dboolean skipprecutscene, dboolean pforcespecialstage)
 {
 	static char buf[1+1+1+1+2+2+4];
 	static char *buf_p = buf;
@@ -3698,7 +3873,7 @@ void D_MapChange(mapnum_t mapnum, INT32 newgametype, boolean pencoremode, boolea
 
 	if (delay != 2)
 	{
-		UINT8 flags = 0;
+		uint8_t flags = 0;
 		//I_Assert(W_CheckNumForName(mapname) != LUMPERROR);
 		buf_p = buf;
 		if (pencoremode)
@@ -3746,18 +3921,25 @@ void D_MapChange(mapnum_t mapnum, INT32 newgametype, boolean pencoremode, boolea
 		chmappending++;
 
 		if (netgame)
-			WRITEUINT32(buf_p, M_RandomizedSeed()); // random seed
+		{
+			// random seed
+			initial_seed = M_RandomizedSeed();
+			I_OutputMsg("[D_MapChange] initial seed: %u\n", initial_seed);
+
+			WRITEUINT32(buf_p, initial_seed);
+		}
+
 		SendNetXCmd(XD_MAP, buf, buf_p - buf);
 	}
 }
 
 void D_SetupVote(void)
 {
-	UINT8 buf[13*2]; // twelve UINT16 maps (at twice the width of a UINT8), and two gametypes
-	UINT8 *p = buf;
-	INT32 i;
-	UINT8 gt = (cv_kartgametypepreference.value == -1) ? gametype : cv_kartgametypepreference.value;
-	UINT8 secondgt = G_SometimesGetDifferentGametype(gt);
+	uint8_t buf[13*2]; // twelve uint16_t maps (at twice the width of a uint8_t), and two gametypes
+	uint8_t *p = buf;
+	int32_t i;
+	uint8_t gt = (cv_kartgametypepreference.value == -1) ? gametype : cv_kartgametypepreference.value;
+	uint8_t secondgt = G_SometimesGetDifferentGametype(gt);
 	mapnum_t votebuffer[4] = {NEXTMAP_INVALID,NEXTMAP_INVALID,NEXTMAP_INVALID,0};
 
 	if (cv_kartencore.value && cv_encorevotes.value == 1 && (gametypes[gt]->rules & GTR_CIRCUIT))
@@ -3773,8 +3955,8 @@ void D_SetupVote(void)
 
 	for (i = 0; i < VOTEROWSADDSONE; i++)
 	{
-		UINT16 m;
-		UINT16 hellpick = 0;
+		uint16_t m;
+		uint16_t hellpick = 0;
 
 		hellpick = ((i == ((VOTEROWS) + 1) ) ? 2 : 0);
 
@@ -3795,11 +3977,11 @@ void D_SetupVote(void)
 	SendNetXCmd(XD_SETUPVOTE, buf, p - buf);
 }
 
-void D_ModifyClientVote(UINT8 player, SINT8 voted)
+void D_ModifyClientVote(uint8_t player, int8_t voted)
 {
 	char buf[3];
 	char *p = buf;
-	UINT8 sendPlayer = 0;
+	uint8_t sendPlayer = 0;
 
 	if (player >= MAXPLAYERS)
 	{
@@ -3814,7 +3996,7 @@ void D_ModifyClientVote(UINT8 player, SINT8 voted)
 
 	if (player <= MAXPLAYERS)
 	{
-		INT32 i;
+		int32_t i;
 		for (i = 0; i <= splitscreen; i++)
 		{
 			if (g_localplayers[i] == player)
@@ -3824,7 +4006,7 @@ void D_ModifyClientVote(UINT8 player, SINT8 voted)
 		}
 	}
 
-	WRITESINT8(p, voted);
+	WRITEINT8(p, voted);
 	SendNetXCmdForPlayer(sendPlayer, XD_MODIFYVOTE, &buf, p - buf);
 }
 
@@ -3832,11 +4014,11 @@ void D_PickVote(void)
 {
 	char buf[2];
 	char* p = buf;
-	SINT8 temppicks[MAXPLAYERS];
-	SINT8 templevels[MAXPLAYERS];
-	SINT8 votecompare = VOTE_NOT_PICKED;
-	UINT8 numvotes = 0, key = 0;
-	INT32 i;
+	int8_t temppicks[MAXPLAYERS];
+	int8_t templevels[MAXPLAYERS];
+	int8_t votecompare = VOTE_NOT_PICKED;
+	uint8_t numvotes = 0, key = 0;
+	int32_t i;
 
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
@@ -3855,13 +4037,13 @@ void D_PickVote(void)
 	if (numvotes > 0)
 	{
 		key = M_RandomKey(numvotes);
-		WRITESINT8(p, temppicks[key]);
-		WRITESINT8(p, templevels[key]);
+		WRITEINT8(p, temppicks[key]);
+		WRITEINT8(p, templevels[key]);
 	}
 	else
 	{
-		WRITESINT8(p, VOTE_NOT_PICKED);
-		WRITESINT8(p, 0);
+		WRITEINT8(p, VOTE_NOT_PICKED);
+		WRITEINT8(p, 0);
 	}
 
 	SendNetXCmd(XD_PICKVOTE, &buf, 2);
@@ -3896,7 +4078,8 @@ static char *ConcatCommandArgv (int start, int end)
 
 	for (i = start; i < end; ++i)
 	{
-		p += sprintf(p, "%s ", COM_Argv(i));
+		if (size - (p - final) > 0)
+			p += snprintf(p, size - (p - final), "%s ", COM_Argv(i));
 	}
 
 	/* at this point "end" is actually the last argument's position */
@@ -3912,10 +4095,10 @@ static char *ConcatCommandArgv (int start, int end)
 // Largely rewritten by James.
 //
 
-static INT32 GetGametypeParm(size_t option_gametype)
+static int32_t GetGametypeParm(size_t option_gametype)
 {
 	const char *gametypename;
-	INT32 newgametype;
+	int32_t newgametype;
 
 	if (COM_Argc() < option_gametype + 2)/* no argument after? */
 	{
@@ -3936,7 +4119,7 @@ static INT32 GetGametypeParm(size_t option_gametype)
 		/* Did they give us a gametype number? That's okay too! */
 		if (isdigit(gametypename[0]))
 		{
-			INT16 d = atoi(gametypename);
+			int16_t d = atoi(gametypename);
 			if (d >= 0 && d < numgametypes)
 				newgametype = d;
 			else
@@ -3977,18 +4160,18 @@ static void Command_Map_f(void)
 	size_t option_encore;
 	size_t option_random;
 	size_t option_skill;
-	boolean newresetplayers;
-	boolean newforcespecialstage;
+	dboolean newresetplayers;
+	dboolean newforcespecialstage;
 
-	boolean mustmodifygame;
+	dboolean mustmodifygame;
 
-	INT32 newmapnum;
+	int32_t newmapnum;
 
 	char   *    mapname = NULL;
 	char   *realmapname = NULL;
 
-	INT32 newgametype = gametype;
-	boolean newencoremode = (cv_kartencore.value == 1);
+	int32_t newgametype = gametype;
+	dboolean newencoremode = (cv_kartencore.value == 1);
 
 	if (client && !IsPlayerAdmin(consoleplayer))
 	{
@@ -4049,7 +4232,7 @@ static void Command_Map_f(void)
 		return;
 	}
 
-	boolean getgametypefrommap = false;
+	dboolean getgametypefrommap = false;
 
 	// new gametype value
 	// use current one by default
@@ -4093,12 +4276,12 @@ static void Command_Map_f(void)
 
 	if (option_random)
 	{
-		//UINT8 numPlayers = 0;
-		UINT16 oldmapnum = UINT16_MAX;
+		//uint8_t numPlayers = 0;
+		uint16_t oldmapnum = UINT16_MAX;
 
 		if (Playing())
 		{
-			//UINT8 i;
+			//uint8_t i;
 			/*for (i = 0; i < MAXPLAYERS; ++i)
 			{
 				if (!playeringame[i] || players[i].spectator)
@@ -4212,27 +4395,28 @@ static void Command_Map_f(void)
 				grandprixinfo.gamespeed = (cv_kartspeed.value == KARTSPEED_AUTO ? KARTSPEED_DEFAULT : cv_kartspeed.value);
 				grandprixinfo.masterbots = false;
 				grandprixinfo.lunaticmode = false;
+				grandprixinfo.ranked = (dboolean)(cv_kartraceranks.value);
 
 				if (option_skill)
 				{
 					const char *skillname = COM_Argv(option_skill + 1);
-					INT32 newskill = -1;
-					INT32 j;
+					int32_t newskill = -1;
+					int32_t j;
 
 					for (j = 0; gpdifficulty_cons_t[j].strvalue; j++)
 					{
 						if (!strcasecmp(gpdifficulty_cons_t[j].strvalue, skillname))
 						{
-							newskill = (INT16)gpdifficulty_cons_t[j].value;
+							newskill = (int16_t)gpdifficulty_cons_t[j].value;
 							break;
 						}
 					}
 
 					if (!gpdifficulty_cons_t[j].strvalue) // reached end of the list with no match
 					{
-						INT32 num = atoi(COM_Argv(option_skill + 1)); // assume they gave us a skill number, which is okay too
+						int32_t num = atoi(COM_Argv(option_skill + 1)); // assume they gave us a skill number, which is okay too
 						if (num >= KARTSPEED_EASY && num <= KARTGP_MANIAC)
-							newskill = (INT16)num;
+							newskill = (int16_t)num;
 					}
 
 					if (newskill != -1)
@@ -4275,7 +4459,7 @@ static void Command_Map_f(void)
 
 				if (!Playing())
 				{
-					UINT8 ssplayers = cv_splitplayers.value-1;
+					uint8_t ssplayers = cv_splitplayers.value-1;
 
 					grandprixinfo.cup = NULL;
 					grandprixinfo.initalize = true;
@@ -4313,13 +4497,13 @@ static void Command_Map_f(void)
   *                  ::serverplayer or ::adminplayer.
   * \sa D_MapChange
   */
-static void Got_Mapcmd(UINT8 **cp, INT32 playernum)
+static void Got_Mapcmd(uint8_t **cp, int32_t playernum)
 {
-	UINT8 flags;
-	INT32 presetplayer = 1;
-	UINT8 skipprecutscene, pforcespecialstage;
-	boolean pencoremode, hasroundqueuedata;
-	UINT16 lastgametype;
+	uint8_t flags;
+	int32_t presetplayer = 1;
+	uint8_t skipprecutscene, pforcespecialstage;
+	dboolean pencoremode, hasroundqueuedata;
+	uint16_t lastgametype;
 	mapnum_t mapnumber;
 
 	forceresetplayers = deferencoremode = false;
@@ -4346,9 +4530,9 @@ static void Got_Mapcmd(UINT8 **cp, INT32 playernum)
 
 	if (hasroundqueuedata)
 	{
-		UINT8 position = READUINT8(*cp);
-		UINT8 size = READUINT8(*cp);
-		UINT8 roundnum = READUINT8(*cp);
+		uint8_t position = READUINT8(*cp);
+		uint8_t size = READUINT8(*cp);
+		uint8_t roundnum = READUINT8(*cp);
 
 		if (playernum != serverplayer // Clients, even admin clients, don't have full roundqueue data
 			|| position > size // Sanity check A (intentionally not a >= comparison)
@@ -4404,7 +4588,7 @@ static void Got_Mapcmd(UINT8 **cp, INT32 playernum)
 	// Handle some Grand Prix state.
 	if (grandprixinfo.gp)
 	{
-		boolean caughtretry = (gametype == lastgametype
+		dboolean caughtretry = (gametype == lastgametype
 				&& mapnumber == gamemap);
 		if (pforcespecialstage // Forced.
 			|| (caughtretry && grandprixinfo.eventmode == GPEVENT_SPECIAL) // Catch retries of forced.
@@ -4423,7 +4607,12 @@ static void Got_Mapcmd(UINT8 **cp, INT32 playernum)
 	}
 
 	if (netgame)
-		P_SetRandSeed(READUINT32(*cp));
+	{
+		initial_seed = READUINT32(*cp);
+
+		I_OutputMsg("[Got_Mapcmd] initial seed: %u\n", initial_seed);
+		P_ClearRandom(initial_seed);
+	}
 
 	if (!skipprecutscene)
 	{
@@ -4478,10 +4667,10 @@ static void Command_RestartLevel(void)
 	D_MapChange(gamemap, gametype, encoremode, false, 0, false, false);
 }
 
-static void Handle_MapQueueSend(UINT16 newmapnum, UINT16 newgametype, boolean newencoremode)
+static void Handle_MapQueueSend(uint16_t newmapnum, uint16_t newgametype, dboolean newencoremode)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
-	UINT8 flags = 0;
+	uint8_t flags = 0;
 
 	CONS_Debug(DBG_GAMELOGIC, "Map queue: mapnum=%d newgametype=%d newencoremode=%d\n",
 	           newmapnum, newgametype, newencoremode);
@@ -4512,13 +4701,13 @@ static void Command_QueueMap_f(void)
 	size_t option_show;
 	size_t option_random;
 
-	INT32 newmapnum;
+	int32_t newmapnum;
 
 	char   *    mapname = NULL;
 	char   *realmapname = NULL;
 
-	INT32 newgametype = gametype;
-	boolean newencoremode = (cv_kartencore.value == 1);
+	int32_t newgametype = gametype;
+	dboolean newencoremode = (cv_kartencore.value == 1);
 
 	if (!Playing())
 	{
@@ -4648,12 +4837,12 @@ static void Command_QueueMap_f(void)
 	Z_Free(mapname);
 }
 
-static void Got_MapQueuecmd(UINT8 **cp, INT32 playernum)
+static void Got_MapQueuecmd(uint8_t **cp, int32_t playernum)
 {
-	UINT8 flags, queueposition;
-	boolean setencore;
-	boolean doclear = false;
-	UINT16 setgametype;
+	uint8_t flags, queueposition;
+	dboolean setencore;
+	dboolean doclear = false;
+	uint16_t setgametype;
 
 	flags = READUINT8(*cp);
 
@@ -4708,8 +4897,8 @@ static void Got_MapQueuecmd(UINT8 **cp, INT32 playernum)
 
 static void Command_Pause(void)
 {
-	UINT8 buf[2];
-	UINT8 *cp = buf;
+	uint8_t buf[2];
+	uint8_t *cp = buf;
 
 	if (COM_Argc() > 1)
 		WRITEUINT8(cp, (char)(atoi(COM_Argv(1)) != 0));
@@ -4740,9 +4929,9 @@ static void Command_Pause(void)
 		CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
 }
 
-static void Got_Pause(UINT8 **cp, INT32 playernum)
+static void Got_Pause(uint8_t **cp, int32_t playernum)
 {
-	UINT8 dedicatedpause = false;
+	uint8_t dedicatedpause = false;
 	const char *playername;
 
 	if (netgame && !cv_pause.value && playernum != serverplayer && !IsPlayerAdmin(playernum))
@@ -4822,7 +5011,7 @@ static void Command_ReplayMarker(void)
 	}
 }
 
-static boolean JawzCheck(mobj_t *playermo)
+static dboolean JawzCheck(mobj_t *playermo)
 {
 	mobj_t *mobj, *next;
 
@@ -4851,10 +5040,10 @@ static boolean JawzCheck(mobj_t *playermo)
 }
 
 // Command for stuck characters in netgames, griefing, etc.
-static void HandleRespawnCommand(UINT8 localplayer)
+static void HandleRespawnCommand(uint8_t localplayer)
 {
-	UINT8 buf[1];
-	UINT8 *cp = buf;
+	uint8_t buf[1];
+	uint8_t *cp = buf;
 
 	if (!(gamestate == GS_LEVEL || gamestate == GS_INTERMISSION || gamestate == GS_VOTING))
 	{
@@ -4870,13 +5059,18 @@ static void HandleRespawnCommand(UINT8 localplayer)
 
 	if (players[g_localplayers[localplayer]].mo && (P_PlayerInPain(&players[g_localplayers[localplayer]]) || spbplace == players[g_localplayers[localplayer]].position)) // KART: Nice try, but no, you won't be cheesing spb anymore (x2)
 	{
-		CONS_Printf(M_GetText("Nice try.\n"));
+		// yama: "Nice try" sounds kind of mean, so let's just throw in stupid references
+		if (spbplace == players[g_localplayers[localplayer]].position)
+			CONS_Printf(M_GetText("You may not respawn now, a Self-Propelled Bomb is tailing you.\n"));
+		else
+			CONS_Printf(M_GetText("I've fallen, and I can't get up!\n"));
+
 		return;
 	}
 
 	if (JawzCheck(players[g_localplayers[localplayer]].mo)) // KART: You can't cheese Jawz, Nice try :)
 	{
-		CONS_Printf(M_GetText("Nice try.\n"));
+		CONS_Printf(M_GetText("You may not respawn now, there are monsters nearby.\n"));
 		return;
 	}
 
@@ -4911,9 +5105,9 @@ static void Command_Respawn4(void)
 	HandleRespawnCommand(3);
 }
 
-static void Got_Respawn(UINT8 **cp, INT32 playernum)
+static void Got_Respawn(uint8_t **cp, int32_t playernum)
 {
-	INT32 respawnplayer = READUINT8(*cp);
+	int32_t respawnplayer = READUINT8(*cp);
 
 	// You can't respawn someone else. Nice try, there.
 	// Unless it's a bot. They can respawn whenever they feel like it, if the server says so.
@@ -4957,16 +5151,18 @@ static void Got_Respawn(UINT8 **cp, INT32 playernum)
   * \param playernum Player responsible for the message. Must be ::serverplayer.
   * \author Graue <graue@oceanbase.org>
   */
-static void Got_RandomSeed(UINT8 **cp, INT32 playernum)
+static void Got_RandomSeed(uint8_t **cp, int32_t playernum)
 {
-	UINT32 seed;
+	uint32_t seed;
 
 	seed = READUINT32(*cp);
 
 	if (playernum != serverplayer) // it's not from the server, wtf?
 		return;
 
-	P_SetRandSeed(seed);
+	// Sal: this seems unused, so this is probably fine?
+	// If it needs specific RNG classes, then it should be easy to add.
+	P_ClearRandom(seed);
 }
 
 /** Clears all players' scores in a netgame.
@@ -4992,9 +5188,9 @@ static void Command_Clearscores_f(void)
   * \sa XD_CLEARSCORES, Command_Clearscores_f
   * \author SSNTails <http://www.ssntails.org>
   */
-static void Got_Clearscores(UINT8 **cp, INT32 playernum)
+static void Got_Clearscores(uint8_t **cp, int32_t playernum)
 {
-	INT32 i;
+	int32_t i;
 
 	(void)cp;
 	if (playernum != serverplayer && !IsPlayerAdmin(playernum))
@@ -5029,8 +5225,8 @@ static void Command_ScoreboardAdd(void)
 		size_t i, j = COM_Argc();
 		char message[MAXSERVERDESCRIPTIONLINE+1];
 		char *finalstring;
-		INT32 strlensize = 0;
-		INT32 serverdesclen = 0;
+		int32_t strlensize = 0;
+		int32_t serverdesclen = 0;
 
 		// Steal from the motd code so you don't have to put the string in quotes.
 		strlcpy(message, COM_Argv(1), sizeof message);
@@ -5089,12 +5285,12 @@ static void Command_ScoreboardClear(void)
 }
 
 // Team changing functions
-static void HandleTeamChangeCommand(UINT8 localplayer)
+static void HandleTeamChangeCommand(uint8_t localplayer)
 {
 	const char *commandname = NULL;
 	changeteam_union NetPacket;
-	boolean error = false;
-	UINT16 usvalue;
+	dboolean error = false;
+	uint16_t usvalue;
 	NetPacket.value.l = NetPacket.value.b = 0;
 
 	switch (localplayer)
@@ -5179,7 +5375,7 @@ static void HandleTeamChangeCommand(UINT8 localplayer)
 		return;
 	}
 
-	usvalue = SHORT(NetPacket.value.l|NetPacket.value.b);
+	usvalue = LSBF_SHORT(NetPacket.value.l|NetPacket.value.b);
 	SendNetXCmdForPlayer(localplayer, XD_TEAMCHANGE, &usvalue, sizeof(usvalue));
 }
 
@@ -5206,8 +5402,8 @@ static void Command_Teamchange4_f(void)
 static void Command_ServerTeamChange_f(void)
 {
 	changeteam_union NetPacket;
-	boolean error = false;
-	UINT16 usvalue;
+	dboolean error = false;
+	uint16_t usvalue;
 	NetPacket.value.l = NetPacket.value.b = 0;
 
 	if (!(server || (IsPlayerAdmin(consoleplayer))))
@@ -5298,11 +5494,11 @@ static void Command_ServerTeamChange_f(void)
 
 	NetPacket.packet.verification = true; // This signals that it's a server change
 
-	usvalue = SHORT(NetPacket.value.l|NetPacket.value.b);
+	usvalue = LSBF_SHORT(NetPacket.value.l|NetPacket.value.b);
 	SendNetXCmd(XD_TEAMCHANGE, &usvalue, sizeof(usvalue));
 }
 
-void P_SetPlayerSpectator(INT32 playernum)
+void P_SetPlayerSpectator(int32_t playernum)
 {
 	//Make sure you're in the right gametype.
 	if (!G_GametypeHasTeams() && !G_GametypeHasSpectators())
@@ -5319,10 +5515,10 @@ void P_SetPlayerSpectator(INT32 playernum)
 }
 
 //todo: This and the other teamchange functions are getting too long and messy. Needs cleaning.
-static void Got_Teamchange(UINT8 **cp, INT32 playernum)
+static void Got_Teamchange(uint8_t **cp, int32_t playernum)
 {
 	changeteam_union NetPacket;
-	boolean error = false, wasspectator = false;
+	dboolean error = false, wasspectator = false;
 	NetPacket.value.l = NetPacket.value.b = READINT16(*cp);
 
 	if (!G_GametypeHasTeams() && !G_GametypeHasSpectators()) //Make sure you're in the right gametype.
@@ -5470,7 +5666,7 @@ static void Got_Teamchange(UINT8 **cp, INT32 playernum)
 	{
 		if (NetPacket.packet.newteam)
 		{
-			UINT8 i;
+			uint8_t i;
 			for (i = 0; i <= splitscreen; i++)
 			{
 				if (playernum == g_localplayers[i]) //CTF and Team Match colors.
@@ -5522,7 +5718,7 @@ void D_SetPassword(const char *pw)
 
 void D_ClearPassword(void)
 {
-	UINT32 i;
+	uint32_t i;
 	for (i = 0; i < adminpasscount; i++)
 		Z_Free(adminpass[i]);
 	Z_Free(adminpass);
@@ -5595,12 +5791,12 @@ static void Command_Login_f(void)
 	HSendPacket(servernode, true, 0, 0);
 }
 
-boolean IsPlayerAdmin(INT32 playernum)
+dboolean IsPlayerAdmin(int32_t playernum)
 {
 #if defined (DEVELOP)
 	return playernum != serverplayer;
 #else
-	INT32 i;
+	int32_t i;
 	for (i = 0; i < MAXPLAYERS; i++)
 		if (playernum == adminplayers[i])
 			return true;
@@ -5609,9 +5805,9 @@ boolean IsPlayerAdmin(INT32 playernum)
 #endif
 }
 
-void SetAdminPlayer(INT32 playernum)
+void SetAdminPlayer(int32_t playernum)
 {
-	INT32 i;
+	int32_t i;
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
 		if (playernum == adminplayers[i])
@@ -5630,9 +5826,9 @@ void ClearAdminPlayers(void)
 	memset(adminplayers, -1, sizeof(adminplayers));
 }
 
-void RemoveAdminPlayer(INT32 playernum)
+void RemoveAdminPlayer(int32_t playernum)
 {
-	INT32 i;
+	int32_t i;
 	for (i = 0; i < MAXPLAYERS; i++)
 		if (playernum == adminplayers[i])
 			adminplayers[i] = -1;
@@ -5642,7 +5838,7 @@ static void Command_Verify_f(void)
 {
 	char buf[8]; // Should be plenty
 	char *temp;
-	INT32 playernum;
+	int32_t playernum;
 
 	if (client)
 	{
@@ -5674,9 +5870,9 @@ static void Command_Verify_f(void)
 		SendNetXCmd(XD_VERIFIED, buf, 1);
 }
 
-static void Got_Verification(UINT8 **cp, INT32 playernum)
+static void Got_Verification(uint8_t **cp, int32_t playernum)
 {
-	INT16 num = READUINT8(*cp);
+	int16_t num = READUINT8(*cp);
 
 	if (playernum != serverplayer) // it's not from the server (hacker or bug)
 	{
@@ -5698,7 +5894,7 @@ static void Command_RemoveAdmin_f(void)
 {
 	char buf[8]; // Should be plenty
 	char *temp;
-	INT32 playernum;
+	int32_t playernum;
 
 	if (client)
 	{
@@ -5724,9 +5920,9 @@ static void Command_RemoveAdmin_f(void)
 		SendNetXCmd(XD_DEMOTED, buf, 1);
 }
 
-static void Got_Removal(UINT8 **cp, INT32 playernum)
+static void Got_Removal(uint8_t **cp, int32_t playernum)
 {
-	UINT8 num = READUINT8(*cp);
+	uint8_t num = READUINT8(*cp);
 
 	if (playernum != serverplayer) // it's not from the server (hacker or bug)
 	{
@@ -5828,7 +6024,7 @@ void Schedule_Insert(scheduleTask_t *addTask)
 	schedule_len++;
 }
 
-void Schedule_Add(INT16 basetime, INT16 timeleft, const char *command)
+void Schedule_Add(int16_t basetime, int16_t timeleft, const char *command)
 {
 	scheduleTask_t *task = (scheduleTask_t*) Z_CallocAlign(
 		sizeof(scheduleTask_t),
@@ -6029,7 +6225,7 @@ static void Command_RunSOC(void)
 	SendNetXCmd(XD_RUNSOC, buf, length);
 }
 
-static void Got_RunSOCcmd(UINT8 **cp, INT32 playernum)
+static void Got_RunSOCcmd(uint8_t **cp, int32_t playernum)
 {
 	char filename[256];
 	filestatus_t ncs = FS_NOTCHECKED;
@@ -6073,7 +6269,7 @@ static void Got_RunSOCcmd(UINT8 **cp, INT32 playernum)
 static void Command_Addfilelocal(void)
 {
 	const char *fn;
-	INT32 i;
+	int32_t i;
 	size_t docompat = COM_CheckPartialParm("-c");
 	size_t nocompat = COM_CheckPartialParm("-n");
 	wadcompat_t compat = WC_AUTO;
@@ -6146,10 +6342,10 @@ static void Command_Addfile(void)
 		const char *fn, *p;
 		char buf[256];
 		char *buf_p = buf;
-		INT32 i;
+		int32_t i;
 		size_t ii;
-		int musiconly; // W_VerifyNMUSlumps isn't boolean
-		boolean fileadded = false;
+		int musiconly; // W_VerifyNMUSlumps isn't dboolean
+		dboolean fileadded = false;
 
 		if (curarg == docompat || curarg == nocompat)
 			continue;
@@ -6224,11 +6420,11 @@ static void Command_Addfile(void)
 
 		// calculate and check the hash
 		{
-			UINT64 filehash;
+			uint64_t filehash;
 #ifdef NOFILEHASH
 			filehash = 0;
 #else
-			boolean valid = true;
+			dboolean valid = true;
 			if (!W_MakeFileHash(fn, true, &filehash))
 				continue; // file not found
 
@@ -6261,14 +6457,14 @@ static void Command_Addfile(void)
 	}
 }
 
-static void Got_RequestAddfilecmd(UINT8 **cp, INT32 playernum)
+static void Got_RequestAddfilecmd(uint8_t **cp, int32_t playernum)
 {
 	char filename[241];
 	filestatus_t ncs = FS_NOTCHECKED;
-	UINT64 filehash;
-	boolean kick = false;
-	boolean toomany = false;
-	INT32 i,j;
+	uint64_t filehash;
+	dboolean kick = false;
+	dboolean toomany = false;
+	int32_t i,j;
 
 	READSTRINGN(*cp, filename, 240);
 	filehash = READUINT64(cp);
@@ -6301,13 +6497,13 @@ static void Got_RequestAddfilecmd(UINT8 **cp, INT32 playernum)
 		char message[275];
 
 		if (toomany)
-			sprintf(message, M_GetText("Too many files loaded to add %s\n"), filename);
+			snprintf(message, sizeof(message), M_GetText("Too many files loaded to add %s\n"), filename);
 		else if (ncs == FS_NOTFOUND)
-			sprintf(message, M_GetText("The server doesn't have %s\n"), filename);
+			snprintf(message, sizeof(message), M_GetText("The server doesn't have %s\n"), filename);
 		else if (ncs == FS_BADHASH)
-			sprintf(message, M_GetText("Checksum mismatch on %s\n"), filename);
+			snprintf(message, sizeof(message), M_GetText("Checksum mismatch on %s\n"), filename);
 		else
-			sprintf(message, M_GetText("Unknown error finding wad file (%s)\n"), filename);
+			snprintf(message, sizeof(message), M_GetText("Unknown error finding wad file (%s)\n"), filename);
 
 		CONS_Printf("%s",message);
 
@@ -6321,11 +6517,11 @@ static void Got_RequestAddfilecmd(UINT8 **cp, INT32 playernum)
 	COM_BufAddText(va("addfile %s %s\n", compat == WC_ON ? "-c" : (compat == WC_OFF ? "-n" : ""), filename));
 }
 
-static void Got_Addfilecmd(UINT8 **cp, INT32 playernum)
+static void Got_Addfilecmd(uint8_t **cp, int32_t playernum)
 {
 	char filename[241];
 	filestatus_t ncs = FS_NOTCHECKED;
-	UINT64 filehash;
+	uint64_t filehash;
 
 	READSTRINGN(*cp, filename, 240);
 	filehash = READUINT64(*cp);
@@ -6372,7 +6568,7 @@ static void Got_Addfilecmd(UINT8 **cp, INT32 playernum)
 
 static void Command_ListWADS_f(void)
 {
-	INT32 i = numwadfiles;
+	int32_t i = numwadfiles;
 	char *tempname;
 	CONS_Printf(M_GetText("There are %d wads loaded:\n"),numwadfiles);
 	for (i--; i >= 0; i--)
@@ -6420,11 +6616,11 @@ static void Command_LocateLump_f(void)
 
 static void Command_ListDoomednums_f(void)
 {
-	INT32 i, j, focusstart = 0, focusend = 0;
-	INT32 argc = COM_Argc(), argstart = 0;
-	INT32 table[MAXDOOMEDNUM];
-	boolean nodoubles = false;
-	UINT8 doubles[(MAXDOOMEDNUM+8/8)];
+	int32_t i, j, focusstart = 0, focusend = 0;
+	int32_t argc = COM_Argc(), argstart = 0;
+	int32_t table[MAXDOOMEDNUM];
+	dboolean nodoubles = false;
+	uint8_t doubles[(MAXDOOMEDNUM+8/8)];
 
 	if (argc > 1)
 	{
@@ -6725,9 +6921,9 @@ Lagless_OnChange (void)
 		server_lagless = cv_lagless.value;
 }
 
-UINT32 timelimitintics = 0;
-UINT32 extratimeintics = 0;
-UINT32 secretextratime = 0;
+uint32_t timelimitintics = 0;
+uint32_t extratimeintics = 0;
+uint32_t secretextratime = 0;
 
 /** Deals with a timelimit change by printing the change to the console.
   * If the gametype is single player, cooperative, or race, the timelimit is
@@ -6782,7 +6978,7 @@ static void TimeLimit_OnChange(void)
   * \author Graue <graue@oceanbase.org>
   * \todo Get rid of the hardcoded stuff, ugly stuff, etc.
   */
-void D_GameTypeChanged(INT32 lastgametype)
+void D_GameTypeChanged(int32_t lastgametype)
 {
 	if (netgame)
 	{
@@ -6814,7 +7010,7 @@ void D_GameTypeChanged(INT32 lastgametype)
 	// also, stop any and all forms of team scrambling that might otherwise take place.
 	if (G_GametypeHasTeams())
 	{
-		INT32 i;
+		int32_t i;
 		for (i = 0; i < MAXPLAYERS; i++)
 			if (playeringame[i])
 				players[i].ctfteam = 0;
@@ -6851,7 +7047,7 @@ static void Gravity_OnChange(void)
 
 static void SoundTest_OnChange(void)
 {
-	INT32 sfxfreeint = (INT32)sfxfree;
+	int32_t sfxfreeint = (int32_t)sfxfree;
 	if (cv_soundtest.value < 0)
 	{
 		CV_SetValue(&cv_soundtest, sfxfreeint-1);
@@ -6870,18 +7066,18 @@ static void SoundTest_OnChange(void)
 
 static void AutoBalance_OnChange(void)
 {
-	autobalance = (INT16)cv_autobalance.value;
+	autobalance = (int16_t)cv_autobalance.value;
 }
 
 static void TeamScramble_OnChange(void)
 {
-	INT16 i = 0, j = 0, playercount = 0;
-	boolean repick = true;
-	INT32 blue = 0, red = 0;
-	INT32 maxcomposition = 0;
-	INT16 newteam = 0;
-	INT32 retries = 0;
-	boolean success = false;
+	int16_t i = 0, j = 0, playercount = 0;
+	dboolean repick = true;
+	int32_t blue = 0, red = 0;
+	int32_t maxcomposition = 0;
+	int16_t newteam = 0;
+	int32_t retries = 0;
+	dboolean success = false;
 
 	// Don't trigger outside level or intermission!
 	if (!(gamestate == GS_LEVEL || gamestate == GS_INTERMISSION || gamestate == GS_VOTING))
@@ -6936,7 +7132,7 @@ retryscramble:
 		for (i = 0; i < playercount; i++)
 		{
 			if (repick)
-				newteam = (INT16)((M_RandomByte() % 2) + 1);
+				newteam = (int16_t)((M_RandomByte() % 2) + 1);
 
 			// One team has the most players they can get, assign the rest to the other team.
 			if (red == maxcomposition || blue == maxcomposition)
@@ -6964,7 +7160,7 @@ retryscramble:
 		{
 			for (j = i; j < playercount; j++)
 			{
-				INT16 tempplayer = 0;
+				int16_t tempplayer = 0;
 
 				if ((players[scrambleplayers[i-1]].score > players[scrambleplayers[j]].score))
 				{
@@ -6981,7 +7177,7 @@ retryscramble:
 		{
 			if (repick)
 			{
-				newteam = (INT16)((M_RandomByte() % 2) + 1);
+				newteam = (int16_t)((M_RandomByte() % 2) + 1);
 				repick = false;
 			}
 			// (i != 2) means it does ABBABABA, instead of ABABABAB.
@@ -7018,7 +7214,7 @@ retryscramble:
 	if (cv_teamscramble.value)
 	{
 		scrambletotal = playercount;
-		teamscramble = (INT16)cv_teamscramble.value;
+		teamscramble = (int16_t)cv_teamscramble.value;
 
 		if (!(gamestate == GS_INTERMISSION && cv_scrambleonchange.value))
 			CONS_Printf(M_GetText("Teams will be scrambled next round.\n"));
@@ -7027,13 +7223,13 @@ retryscramble:
 
 static void Command_Showmap_f(void)
 {
-	UINT16 printmap = NEXTMAP_INVALID;
+	uint16_t printmap = NEXTMAP_INVALID;
 
 	size_t first_option;
 	size_t option_random;
 	size_t option_gametype;
 
-	INT32 newgametype = gametype;
+	int32_t newgametype = gametype;
 
 	char   *    mapname = NULL;
 	char   *realmapname = NULL;
@@ -7055,11 +7251,11 @@ static void Command_Showmap_f(void)
 
 	if (option_random)
 	{
-		//UINT8 numPlayers = 0;
-		UINT16 oldmapnum = UINT16_MAX;
+		//uint8_t numPlayers = 0;
+		uint16_t oldmapnum = UINT16_MAX;
 		if (Playing())
 		{
-			/*UINT8 i;
+			/*uint8_t i;
 			for (i = 0; i < MAXPLAYERS; ++i)
 			{
 				if (!playeringame[i] || players[i].spectator)
@@ -7182,7 +7378,7 @@ static void Command_ExitLevel_f(void)
 		SendNetXCmd(XD_EXITLEVEL, NULL, 0);
 }
 
-static void Got_ExitLevelcmd(UINT8 **cp, INT32 playernum)
+static void Got_ExitLevelcmd(uint8_t **cp, int32_t playernum)
 {
 	(void)cp;
 
@@ -7201,11 +7397,11 @@ static void Got_ExitLevelcmd(UINT8 **cp, INT32 playernum)
 	G_FinishExitLevel();
 }
 
-static void Got_SetupVotecmd(UINT8 **cp, INT32 playernum)
+static void Got_SetupVotecmd(uint8_t **cp, int32_t playernum)
 {
-	INT32 i;
-	UINT8 gt, secondgt;
-	INT16 tempvotelevels[12][2];
+	int32_t i;
+	uint8_t gt, secondgt;
+	int16_t tempvotelevels[12][2];
 
 	if (playernum != serverplayer) // admin shouldn't be able to set up vote...
 	{
@@ -7216,8 +7412,8 @@ static void Got_SetupVotecmd(UINT8 **cp, INT32 playernum)
 	}
 
 	// Get gametype data.
-	gt = (UINT8)READUINT8(*cp);
-	secondgt = (UINT8)READUINT8(*cp);
+	gt = (uint8_t)READUINT8(*cp);
+	secondgt = (uint8_t)READUINT8(*cp);
 
 	// Strip illegal Encore flag.
 	if ((gt & VOTEMODIFIER_ENCORE)
@@ -7246,7 +7442,7 @@ static void Got_SetupVotecmd(UINT8 **cp, INT32 playernum)
 
 	for (i = 0; i < VOTEROWSADDSONE; i++)
 	{
-		tempvotelevels[i][0] = (UINT16)READUINT16(*cp);
+		tempvotelevels[i][0] = (uint16_t)READUINT16(*cp);
 		tempvotelevels[i][1] = gt;
 		if (tempvotelevels[i][0] < nummapheaders && mapheaderinfo[tempvotelevels[i][0]])
 			continue;
@@ -7280,10 +7476,10 @@ static void Got_SetupVotecmd(UINT8 **cp, INT32 playernum)
 	Y_StartVote();
 }
 
-static void Got_ModifyVotecmd(UINT8 **cp, INT32 playernum)
+static void Got_ModifyVotecmd(uint8_t **cp, int32_t playernum)
 {
-	UINT8 targetID = READUINT8(*cp);
-	SINT8 vote = READSINT8(*cp);
+	uint8_t targetID = READUINT8(*cp);
+	int8_t vote = READINT8(*cp);
 
 	if (targetID >= MAXPLAYERS)
 	{
@@ -7323,10 +7519,10 @@ fail:
 	}
 }
 
-static void Got_PickVotecmd(UINT8 **cp, INT32 playernum)
+static void Got_PickVotecmd(uint8_t **cp, int32_t playernum)
 {
-	SINT8 pick = READSINT8(*cp);
-	SINT8 level = READSINT8(*cp);
+	int8_t pick = READINT8(*cp);
+	int8_t level = READINT8(*cp);
 
 	if (playernum != serverplayer && !IsPlayerAdmin(playernum))
 	{
@@ -7339,10 +7535,10 @@ static void Got_PickVotecmd(UINT8 **cp, INT32 playernum)
 	Y_SetupVoteFinish(pick, level);
 }
 
-static void Got_ScheduleTaskcmd(UINT8 **cp, INT32 playernum)
+static void Got_ScheduleTaskcmd(uint8_t **cp, int32_t playernum)
 {
 	char command[MAXTEXTCMD];
-	INT16 seconds;
+	int16_t seconds;
 
 	seconds = READINT16(*cp);
 	READSTRING(*cp, command);
@@ -7369,7 +7565,7 @@ static void Got_ScheduleTaskcmd(UINT8 **cp, INT32 playernum)
 	}
 }
 
-static void Got_ScheduleClearcmd(UINT8 **cp, INT32 playernum)
+static void Got_ScheduleClearcmd(uint8_t **cp, int32_t playernum)
 {
 	(void)cp;
 
@@ -7391,9 +7587,9 @@ static void Got_ScheduleClearcmd(UINT8 **cp, INT32 playernum)
 	}
 }
 
-static void Got_Automatecmd(UINT8 **cp, INT32 playernum)
+static void Got_Automatecmd(uint8_t **cp, int32_t playernum)
 {
-	UINT8 eventID;
+	uint8_t eventID;
 	char command[MAXTEXTCMD];
 
 	eventID = READUINT8(*cp);
@@ -7434,7 +7630,7 @@ static void Got_Automatecmd(UINT8 **cp, INT32 playernum)
 	}
 }
 // Consistent print about cheaters in multiplayer.
-static void CV_CheaterWarning(UINT8 playerID, const char *command)
+static void CV_CheaterWarning(uint8_t playerID, const char *command)
 {
 	if (netgame)
 	{
@@ -7442,9 +7638,9 @@ static void CV_CheaterWarning(UINT8 playerID, const char *command)
 	}
 }
 
-static void Got_Cheat(UINT8 **cp, INT32 playernum)
+static void Got_Cheat(uint8_t **cp, int32_t playernum)
 {
-	UINT8 targetPlayer = READUINT8(*cp);
+	uint8_t targetPlayer = READUINT8(*cp);
 	cheat_t cheat = READUINT8(*cp);
 
 	player_t *player;
@@ -7505,7 +7701,7 @@ static void Got_Cheat(UINT8 **cp, INT32 playernum)
 		}
 
 		case CHEAT_RINGS: {
-			SINT8 rings = READSINT8(*cp);
+			int8_t rings = READINT8(*cp);
 
 			// P_GivePlayerRings does value clamping
 			player->rings = 0;
@@ -7516,7 +7712,7 @@ static void Got_Cheat(UINT8 **cp, INT32 playernum)
 		}
 
 		case CHEAT_LIVES: {
-			SINT8 lives = READSINT8(*cp);
+			int8_t lives = READINT8(*cp);
 
 			// P_GivePlayerLives does value clamping
 			player->lives = 0;
@@ -7556,14 +7752,17 @@ static void Got_Cheat(UINT8 **cp, INT32 playernum)
 		}
 
 		case CHEAT_HURT: {
-			INT32 damage = READINT32(*cp);
+			int32_t damage = READINT32(*cp);
 
 			if (!P_MobjWasRemoved(player->mo))
 			{
-				P_DamageMobj(player->mo, NULL, NULL, damage, DMG_NORMAL);
+				if (damage >= DMG_INSTAKILL)
+					P_KillMobj(player->mo, NULL, NULL, (uint8_t)damage);
+				else
+					P_DamageMobj(player->mo, NULL, NULL, 1, (uint8_t)damage);
 			}
 
-			CV_CheaterWarning(targetPlayer, va("%d damage to me", damage));
+			CV_CheaterWarning(targetPlayer, va("damage (flags=%d) to me", damage));
 			break;
 		}
 
@@ -7615,15 +7814,15 @@ static void Got_Cheat(UINT8 **cp, INT32 playernum)
 		}
 
 		case CHEAT_DEVMODE: {
-			UINT32 flags = READUINT32(*cp);
+			uint32_t flags = READUINT32(*cp);
 			cht_debug = flags;
 			CV_CheaterWarning(targetPlayer, va("devmode %x", flags));
 			break;
 		}
 
 		case CHEAT_GIVEITEM: {
-			UINT8 item = READUINT8(*cp);
-			UINT8 amt = READUINT8(*cp);
+			uint8_t item = READUINT8(*cp);
+			uint8_t amt = READUINT8(*cp);
 
 			item = min(item, numkartitems - 1);
 
@@ -7641,7 +7840,7 @@ static void Got_Cheat(UINT8 **cp, INT32 playernum)
 			}
 			else
 			{
-				K_AddItemRollToList((INT32)(player - players), item, amt);
+				K_AddItemRollToList((int32_t)(player - players), item, amt);
 
 				CV_CheaterWarning(playernum, va("give item %s x%d", DEH_KartItemName(item), amt));
 			}
@@ -7649,7 +7848,7 @@ static void Got_Cheat(UINT8 **cp, INT32 playernum)
 		}
 
 		case CHEAT_SCORE: {
-			UINT32 score = READUINT32(*cp);
+			uint32_t score = READUINT32(*cp);
 
 			player->roundscore = score;
 
@@ -7672,9 +7871,9 @@ static void Got_Cheat(UINT8 **cp, INT32 playernum)
 	}
 }
 
-static void Got_PlaySound(UINT8 **cp, INT32 playernum)
+static void Got_PlaySound(uint8_t **cp, int32_t playernum)
 {
-	INT32 sound_id = READINT32(*cp);
+	int32_t sound_id = READINT32(*cp);
 
 	if (playernum != serverplayer && !IsPlayerAdmin(playernum)) // hacked client, or disasterous bug
 	{
@@ -7693,9 +7892,9 @@ static void Got_PlaySound(UINT8 **cp, INT32 playernum)
 	S_StartSound(NULL, sound_id);
 }
 
-static void HandleClantagSetCommand(UINT8 localplayer)
+static void HandleClantagSetCommand(uint8_t localplayer)
 {
-	char buf[sizeof(UINT8)+MAXCLANTAG];
+	char buf[sizeof(uint8_t)+MAXCLANTAG];
 	char *cp = buf;
 	char temp[MAXCLANTAG*4];
 	char clantag[MAXCLANTAG];
@@ -7769,10 +7968,10 @@ static void Command_ClantagSet4(void)
 	HandleClantagSetCommand(3);
 }
 
-static void Got_ClanTagSet(UINT8 **cp, INT32 playernum)
+static void Got_ClanTagSet(uint8_t **cp, int32_t playernum)
 {
 	char clantag[MAXCLANTAG];
-	UINT8 targetPlayer = READUINT8(*cp);
+	uint8_t targetPlayer = READUINT8(*cp);
 	READSTRINGN(*cp, clantag, MAXCLANTAG);
 
 	if (targetPlayer >= MAXPLAYERS
@@ -7792,7 +7991,7 @@ static void Got_ClanTagSet(UINT8 **cp, INT32 playernum)
 	strncpy(players[targetPlayer].clan, clantag, MAXCLANTAG);
 }
 
-static void HandleClantagClearCommand(UINT8 localplayer)
+static void HandleClantagClearCommand(uint8_t localplayer)
 {
 	char buf[1];
 	char *cp = buf;
@@ -7833,9 +8032,9 @@ static void Command_ClantagClear4(void)
 	HandleClantagClearCommand(3);
 }
 
-static void Got_ClanTagClear(UINT8 **cp, INT32 playernum)
+static void Got_ClanTagClear(uint8_t **cp, int32_t playernum)
 {
-	UINT8 targetPlayer = READUINT8(*cp);
+	uint8_t targetPlayer = READUINT8(*cp);
 
 	if (targetPlayer >= MAXPLAYERS || playernode[targetPlayer] != playernode[playernum])
 	{
@@ -7934,7 +8133,7 @@ static void Command_Displayplayer_f(void)
   */
 void Command_ExitGame_f(void)
 {
-	INT32 i;
+	int32_t i;
 
 	if (dedicated)
 	{
@@ -8051,7 +8250,7 @@ static void Command_Togglemodified_f(void)
 static void Command_Archivetest_f(void)
 {
 	savebuffer_t save = {0};
-	UINT32 i, wrote;
+	uint32_t i, wrote;
 	thinker_t *th;
 	if (gamestate != GS_LEVEL)
 	{
@@ -8077,7 +8276,7 @@ static void Command_Archivetest_f(void)
 	save.write = true;
 	LUA_Sync(&save, true, false);
 	WRITEUINT8(save.p, 0x7F);
-	wrote = (UINT32)(save.p - save.buffer);
+	wrote = (uint32_t)(save.p - save.buffer);
 
 	// clear Lua state, so we can really see what happens!
 	CONS_Printf("Clearing state!\n");
@@ -8089,9 +8288,9 @@ static void Command_Archivetest_f(void)
 	CONS_Printf("LUA_Sync Unarchive...\n");
 	LUA_Sync(&save, true, false);
 	i = READUINT8(save.p);
-	if (i != 0x7F || wrote != (UINT32)(save.p - save.buffer))
+	if (i != 0x7F || wrote != (uint32_t)(save.p - save.buffer))
 	{
-		CONS_Printf("Savegame corrupted. (write %u, read %u)\n", wrote, (UINT32)(save.p - save.buffer));
+		CONS_Printf("Savegame corrupted. (write %u, read %u)\n", wrote, (uint32_t)(save.p - save.buffer));
 	}
 
 	// free buffer
@@ -8104,11 +8303,11 @@ static void Command_Archivetest_f(void)
 
 static void Command_KartGiveItem_f(void)
 {
-	UINT8 localplayer = g_localplayers[consoleplayer];
+	uint8_t localplayer = g_localplayers[consoleplayer];
 
 	int           ac;
 	const char *name;
-	INT32       item;
+	int32_t       item;
 
 	int i;
 
@@ -8150,7 +8349,7 @@ static void Command_KartGiveItem_f(void)
 
 		if (item < numkartitems)
 		{
-			INT32 amt;
+			int32_t amt;
 
 			if (ac > 2)
 				amt = atoi(COM_Argv(2));
@@ -8170,11 +8369,11 @@ static void Command_KartGiveItem_f(void)
 
 static void Command_Schedule_Add(void)
 {
-	UINT8 buf[MAXTEXTCMD];
-	UINT8 *buf_p = buf;
+	uint8_t buf[MAXTEXTCMD];
+	uint8_t *buf_p = buf;
 
 	size_t ac;
-	INT16 seconds;
+	int16_t seconds;
 	const char *command;
 
 	if (!(server || IsPlayerAdmin(consoleplayer)))
@@ -8250,8 +8449,8 @@ static void Command_Schedule_List(void)
 
 static void Command_Automate_Set(void)
 {
-	UINT8 buf[MAXTEXTCMD];
-	UINT8 *buf_p = buf;
+	uint8_t buf[MAXTEXTCMD];
+	uint8_t *buf_p = buf;
 
 	size_t ac;
 
@@ -8302,8 +8501,8 @@ static void Command_PlaySound(void)
 	const char *sound;
 	const size_t argc = COM_Argc();
 	sfxenum_t sfx = NUMSFX;
-	UINT8 buf[4];
-	UINT8 *buf_p = buf;
+	uint8_t buf[4];
+	uint8_t *buf_p = buf;
 
 	if (argc < 2)
 	{
@@ -8389,7 +8588,7 @@ ROUNDQUEUE_MAX
 
 	for (i = 1; i < COM_Argc(); ++i)
 	{
-		INT32 map = G_MapNumber(COM_Argv(i));
+		int32_t map = G_MapNumber(COM_Argv(i));
 
 		if (map < 0 || map >= nummapheaders)
 		{
@@ -8400,7 +8599,7 @@ ROUNDQUEUE_MAX
 			return;
 		}
 
-		INT32 gt = G_GuessGametypeByTOL(mapheaderinfo[map]->typeoflevel);
+		int32_t gt = G_GuessGametypeByTOL(mapheaderinfo[map]->typeoflevel);
 
 		G_MapIntoRoundQueue(map, gt != -1 ? gt : GT_RACE, false, false);
 	}
@@ -8492,7 +8691,7 @@ static void Name4_OnChange(void)
 static void Follower_OnChange(void)
 {
 	char str[SKINNAMESIZE+1], cpy[SKINNAMESIZE+1];
-	INT32 num;
+	int32_t num;
 
 	// there is a slight chance that we will actually use a string instead so...
 	// let's investigate the string...
@@ -8545,7 +8744,7 @@ static void Followercolor_OnChange(void)
 static void Follower2_OnChange(void)
 {
 	char str[SKINNAMESIZE+1], cpy[SKINNAMESIZE+1];
-	INT32 num;
+	int32_t num;
 
 	// there is a slight chance that we will actually use a string instead so...
 	// let's investigate the string...
@@ -8595,7 +8794,7 @@ static void Followercolor2_OnChange(void)
 static void Follower3_OnChange(void)
 {
 	char str[SKINNAMESIZE+1], cpy[SKINNAMESIZE+1];
-	INT32 num;
+	int32_t num;
 
 	// there is a slight chance that we will actually use a string instead so...
 	// let's investigate the string...
@@ -8645,7 +8844,7 @@ static void Followercolor3_OnChange(void)
 static void Follower4_OnChange(void)
 {
 	char str[SKINNAMESIZE+1], cpy[SKINNAMESIZE+1];
-	INT32 num;
+	int32_t num;
 
 	// there is a slight chance that we will actually use a string instead so...
 	// let's investigate the string...
@@ -8706,7 +8905,7 @@ static void Skin_OnChange(void)
 	if (!(cht_debug || devparm) && !(multiplayer || netgame) // In single player.
 		&& (gamestate != GS_WAITINGPLAYERS)) // allows command line -warp x +skin y
 	{
-		CV_StealthSet(&cv_skin[0], skins[players[consoleplayer].skin].name);
+		CV_StealthSet(&cv_skin[0], skins[players[consoleplayer].skin]->name);
 		return;
 	}
 
@@ -8715,7 +8914,7 @@ static void Skin_OnChange(void)
 	else
 	{
 		CONS_Alert(CONS_NOTICE, M_GetText("You can't change your skin at the moment.\n"));
-		CV_StealthSet(&cv_skin[0], skins[players[consoleplayer].skin].name);
+		CV_StealthSet(&cv_skin[0], skins[players[consoleplayer].skin]->name);
 	}
 }
 
@@ -8736,7 +8935,7 @@ static void Skin2_OnChange(void)
 	else
 	{
 		CONS_Alert(CONS_NOTICE, M_GetText("You can't change your skin at the moment.\n"));
-		CV_StealthSet(&cv_skin[1], skins[players[g_localplayers[1]].skin].name);
+		CV_StealthSet(&cv_skin[1], skins[players[g_localplayers[1]].skin]->name);
 	}
 }
 
@@ -8752,7 +8951,7 @@ static void Skin3_OnChange(void)
 	else
 	{
 		CONS_Alert(CONS_NOTICE, M_GetText("You can't change your skin at the moment.\n"));
-		CV_StealthSet(&cv_skin[2], skins[players[g_localplayers[2]].skin].name);
+		CV_StealthSet(&cv_skin[2], skins[players[g_localplayers[2]].skin]->name);
 	}
 }
 
@@ -8768,7 +8967,7 @@ static void Skin4_OnChange(void)
 	else
 	{
 		CONS_Alert(CONS_NOTICE, M_GetText("You can't change your skin at the moment.\n"));
-		CV_StealthSet(&cv_skin[3], skins[players[g_localplayers[3]].skin].name);
+		CV_StealthSet(&cv_skin[3], skins[players[g_localplayers[3]].skin]->name);
 	}
 }
 
@@ -8811,7 +9010,7 @@ static void Command_ListSkins(void)
 	for (i = page * 10; i < numskins && i < (page + 1) * 10; i++)
 	{
 		int length;
-		skin_t *skin = &skins[i];
+		skin_t *skin = skins[i];
 
 		if ((length = strlen(skin->name)) > longest_name)
 			longest_name = length;
@@ -8819,17 +9018,17 @@ static void Command_ListSkins(void)
 
 	for (i = page * 10; i < numskins && i < (page + 1) * 10; i++)
 	{
-		skin_t *skin = &skins[i];
-		UINT16 chatcolor = skincolors[skin->prefcolor].chatcolor;
+		skin_t *skin = skins[i];
+		uint16_t chatcolor = skincolors[skin->prefcolor].chatcolor;
 		char color_prefix[2];
 
 		if (chatcolor > V_TANMAP)
 		{
-			sprintf(color_prefix, "%c", '\x80');
+			snprintf(color_prefix, sizeof(color_prefix), "%c", '\x80');
 		}
 		else
 		{
-			sprintf(color_prefix, "%c", '\x80' + (chatcolor >> V_CHARCOLORSHIFT));
+			snprintf(color_prefix, sizeof(color_prefix), "%c", '\x80' + (chatcolor >> V_CHARCOLORSHIFT));
 		}
 
 		CONS_Printf(
@@ -8853,27 +9052,27 @@ static void Command_ListSkins(void)
 static void Command_SkinSearch(void)
 {
 	size_t i;
-	UINT16 s;
-	UINT16 ic = 0;
+	uint16_t s;
+	uint16_t ic = 0;
 
 	for (i = 1; i < COM_Argc(); i++)
 	{
 		for (s = 0; s < numskins; s++)
 		{
-			skin_t *skininput = &skins[s];
+			skin_t *skininput = skins[s];
 
 			if (strcasestr(skininput->realname, COM_Argv(i)))
 			{
-				UINT16 chatcolor = skincolors[skininput->prefcolor].chatcolor;
+				uint16_t chatcolor = skincolors[skininput->prefcolor].chatcolor;
 				char color_prefix[2];
 
 				if (chatcolor > V_TANMAP)
 				{
-					sprintf(color_prefix, "%c", '\x80');
+					snprintf(color_prefix, sizeof(color_prefix), "%c", '\x80');
 				}
 				else
 				{
-					sprintf(color_prefix, "%c", '\x80' + (chatcolor >> V_CHARCOLORSHIFT));
+					snprintf(color_prefix, sizeof(color_prefix), "%c", '\x80' + (chatcolor >> V_CHARCOLORSHIFT));
 				}
 
 				ic++;
@@ -8885,11 +9084,11 @@ static void Command_SkinSearch(void)
 	CONS_Printf("Total %d skins.\n", ic);
 }
 
-static void __voice_cmd_func(INT32 pid, UINT8 pnum)
+static void __voice_cmd_func(int32_t pid, uint8_t pnum)
 {
 	int vo_id = 0;
 	int skin_id = 0;
-	boolean ingame = false;
+	dboolean ingame = false;
 
 	if (!numskins)
 	{
@@ -8902,7 +9101,7 @@ static void __voice_cmd_func(INT32 pid, UINT8 pnum)
 	if (!myvoice)
 	{
 		// ...how?!
-		myvoice = &skins[players[pid].skin].voices[0];
+		myvoice = &skins[players[pid].skin]->voices[0];
 	}
 
 	if (Playing() && (pnum < 1 || splitscreen))
@@ -8969,21 +9168,21 @@ static void __voice_cmd_func(INT32 pid, UINT8 pnum)
 		if (sscanf(COM_Argv(2), " %d", &vo_id) == 0)
 		{
 			// Assume the player is searching by voice name instead
-			vo_id = R_FindIDForVoice(&skins[skin_id], COM_Argv(2));
+			vo_id = R_FindIDForVoice(skins[skin_id], COM_Argv(2));
 
 			if (vo_id == MAXSKINVOICES)
 			{
 				// Found nothing. Make sure we're not playing as this skin, or at
 				// least not playing yet!
 				if (!ingame ||
-				    !fasticmp(skins[skin_id].name, skins[players[pid].skin].name))
+				    !fasticmp(skins[skin_id]->name, skins[players[pid].skin]->name))
 				{
 					// Okay, good, we're not, Set a preference.
 					CONS_Printf(
 					    "Set local player %d's preferred voice for skin \"%s\" "
 					    "to %s.\n",
 					    pnum + 1,
-					    skins[skin_id].name,
+					    skins[skin_id]->name,
 					    COM_Argv(2));
 				}
 				else
@@ -8995,13 +9194,13 @@ static void __voice_cmd_func(INT32 pid, UINT8 pnum)
 						      "%s. A preference has been set "
 						      "instead.\n(TIP: Type \"listvoices %s\" in "
 						      "the console to see this skin's voices!)\n"),
-					    skins[skin_id].name,
+					    skins[skin_id]->name,
 					    COM_Argv(2),
-					    skins[skin_id].name);
+					    skins[skin_id]->name);
 				}
 
 				R_SetLocalPreferredVoiceForSkin(
-				    pnum, skins[skin_id].name, va("%s", COM_Argv(2)));
+				    pnum, skins[skin_id]->name, va("%s", COM_Argv(2)));
 				return;
 			}
 		}
@@ -9010,41 +9209,41 @@ static void __voice_cmd_func(INT32 pid, UINT8 pnum)
 			CONS_Alert(CONS_NOTICE, M_GetText("Voice ID cannot be negative.\n"));
 			return;
 		}
-		else if (vo_id >= skins[skin_id].numvoices)
+		else if (vo_id >= skins[skin_id]->numvoices)
 		{
 			// Make sure the ID isn't invalid
 			CONS_Alert(CONS_NOTICE,
 				   M_GetText("Voice ID is out of range (0 to %d).\n"),
-				   skins[skin_id].numvoices - 1);
+				   skins[skin_id]->numvoices - 1);
 			return;
 		}
 
 		// Check if we're PLAYING AS the skin we're about to set a voice for
-		if (!fasticmp(skins[skin_id].name, skins[players[pid].skin].name))
+		if (!fasticmp(skins[skin_id]->name, skins[players[pid].skin]->name))
 		{
 			// No? Well, at least set a preference for the voice we want...
 			R_SetLocalPreferredVoiceForSkin(
-			    pnum, skins[skin_id].name, skins[skin_id].voices[vo_id].name);
+			    pnum, skins[skin_id]->name, skins[skin_id]->voices[vo_id].name);
 
 			CONS_Printf(
 			    "Set local player %d's preferred voice for skin \"%s\" to %s.\n",
 			    pnum + 1,
-			    skins[skin_id].name,
-			    skins[skin_id].voices[vo_id].name);
+			    skins[skin_id]->name,
+			    skins[skin_id]->voices[vo_id].name);
 			return;
 		}
 
 		// Yes? Even still, set a preference!
 		R_SetLocalPreferredVoiceForSkin(
-		    pnum, skins[skin_id].name, skins[skin_id].voices[vo_id].name);
+		    pnum, skins[skin_id]->name, skins[skin_id]->voices[vo_id].name);
 
 		// FINALLY... set the damn voice, and send it over the network
-		setVoiceDataByName(pnum, skins[skin_id].voices[vo_id].name);
+		setVoiceDataByName(pnum, skins[skin_id]->voices[vo_id].name);
 		SendNameAndColor(pnum);
 	}
 	else if (COM_Argc() > 1)  // More standard, "cvar-like" behavior
 	{
-		skin_t* set_skin = &skins[players[pid].skin];
+		skin_t* set_skin = skins[players[pid].skin];
 
 		if (sscanf(COM_Argv(1), " %d", &vo_id) != 0)
 		{
@@ -9052,10 +9251,10 @@ static void __voice_cmd_func(INT32 pid, UINT8 pnum)
 			{
 				// Not in a game, and certainly not playing. Use what
 				// the player's cvar has
-				set_skin = &skins[cv_skin[pnum].value];
+				set_skin = skins[cv_skin[pnum].value];
 
 				if (!set_skin)
-					set_skin = &skins[0];
+					set_skin = skins[0];
 			}
 			// Setting our voice by ID
 			if (vo_id < 0)
@@ -9199,15 +9398,15 @@ __attribute__((used)) static void outputVoicesForSkin(skin_t * skin)
 	const int voice_num = skin->numvoices;
 	const int voice_lastiter = (voice_num - 1);
 
-	UINT16 chatcolor = skincolors[skin->prefcolor].chatcolor;
+	uint16_t chatcolor = skincolors[skin->prefcolor].chatcolor;
 
 	if (chatcolor > V_TANMAP)
 	{
-		sprintf(color_prefix, "%c", '\x80');
+		snprintf(color_prefix, sizeof(color_prefix), "%c", '\x80');
 	}
 	else
 	{
-		sprintf(color_prefix, "%c", '\x80' + (chatcolor >> V_CHARCOLORSHIFT));
+		snprintf(color_prefix, sizeof(color_prefix), "%c", '\x80' + (chatcolor >> V_CHARCOLORSHIFT));
 	}
 
 	color_prefix[1] = 0;
@@ -9264,8 +9463,8 @@ static void Command_ListVoices(void)
 	int pid = 0;
 	int page = 0;
 	int longest_name = 0;
-	boolean searchedskin = false;
-	boolean searchallskins = false;
+	dboolean searchedskin = false;
+	dboolean searchallskins = false;
 
 	if (COM_Argc() > 1)
 	{
@@ -9280,7 +9479,7 @@ static void Command_ListVoices(void)
 				return;
 			}
 			// Assume the player is searching by skin name instead.
-			INT32 j = R_SkinAvailable(COM_Argv(1));
+			int32_t j = R_SkinAvailable(COM_Argv(1));
 
 			if (j == -1)
 			{
@@ -9351,7 +9550,7 @@ static void Command_ListVoices(void)
 	if (sid == -1)
 		return;
 
-	skin_t* source_skin = &skins[sid];
+	skin_t* source_skin = skins[sid];
 
 	int numpages = source_skin->numvoices / 10 + (source_skin->numvoices % 10 ? 1 : 0);
 
@@ -9440,8 +9639,8 @@ char prefvoiceliststr[PREFLISTSIZE] = {0};
 
 static void Command_ListVoicePrefs(void)
 {
-	INT32 pnum = 0;
-	INT32 page = 1;
+	int32_t pnum = 0;
+	int32_t page = 1;
 
 	if (COM_Argc() == 2)
 	{
@@ -9522,7 +9721,7 @@ static void Command_ListVoicePrefs(void)
 		return;
 	}
 
-	INT32 str_size = R_MakePreferredVoicesList(pnum, prefvoiceliststr, PREFLISTSIZE, page);
+	int32_t str_size = R_MakePreferredVoicesList(pnum, prefvoiceliststr, PREFLISTSIZE, page);
 
 	if (str_size <= 0)
 	{
@@ -9553,7 +9752,7 @@ static void Color_OnChange(void)
 	{
 		if (!(cht_debug || devparm) && !(multiplayer || netgame)) // In single player.
 		{
-			CV_StealthSet(&cv_skin[0], skins[players[consoleplayer].skin].name);
+			CV_StealthSet(&cv_skin[0], skins[players[consoleplayer].skin]->name);
 			return;
 		}
 
@@ -9692,7 +9891,7 @@ static void DummyConsvar_OnChange(void)
 
 static void Command_ShowScores_f(void)
 {
-	UINT8 i;
+	uint8_t i;
 
 	if (!(netgame || multiplayer))
 	{
@@ -9765,7 +9964,7 @@ static void KartFrantic_OnChange(void)
 	if (gamestate == GS_LEVEL && leveltime < starttime)
 	{
 		CONS_Printf(M_GetText("Frantic items has been set to %s.\n"), cv_kartfrantic.value ? M_GetText("on") : M_GetText("off"));
-		franticitems = (boolean)cv_kartfrantic.value;
+		franticitems = (dboolean)cv_kartfrantic.value;
 	}
 	else
 	{
@@ -9783,7 +9982,7 @@ static void KartSpeed_OnChange(void)
 	if (gamestate == GS_LEVEL && leveltime < starttime && cv_kartspeed.value != KARTSPEED_AUTO)
 	{
 		CONS_Printf(M_GetText("Race speed has been changed to \"%s\".\n"), cv_kartspeed.string);
-		gamespeed = (UINT8)cv_kartspeed.value;
+		gamespeed = (uint8_t)cv_kartspeed.value;
 	}
 	else
 	{
@@ -9808,7 +10007,7 @@ static void KartBattleSpeed_OnChange(void)
 	if (leveltime < starttime && cv_kartbattlespeed.value != KARTSPEED_AUTO)
 	{
 		CONS_Printf(M_GetText("Battle speed has been changed to \"%s\".\n"), cv_kartbattlespeed.string);
-		gamespeed = (UINT8)cv_kartbattlespeed.value;
+		gamespeed = (uint8_t)cv_kartbattlespeed.value;
 	}
 	else
 	{
@@ -9836,7 +10035,7 @@ static void KartComeback_OnChange(void)
 	if (leveltime < starttime)
 	{
 		CONS_Printf(M_GetText("Karma Comeback has been turned %s.\n"), cv_kartcomeback.value ? M_GetText("on") : M_GetText("off"));
-		comeback = (boolean)cv_kartcomeback.value;
+		comeback = (dboolean)cv_kartcomeback.value;
 	}
 	else
 	{
@@ -10074,7 +10273,7 @@ static void KartAirDrop_OnChange(void)
 	if (leveltime < starttime)
 	{
 		CONS_Printf(M_GetText("Air Drop has been set to \"%s\".\n"), cv_kartairdrop.string);
-		airdropactive = (UINT8)cv_kartairdrop.value;
+		airdropactive = (uint8_t)cv_kartairdrop.value;
 	}
 	else
 	{
@@ -10324,7 +10523,7 @@ static void KartBumpSpark_OnChange(void)
 	if (leveltime < starttime)
 	{
 		CONS_Printf(M_GetText("Bump spark type has been changed to \"%s\".\n"), cv_kartbumpspark.string);
-		bumpsparkactive = (UINT8)cv_kartbumpspark.value;
+		bumpsparkactive = (uint8_t)cv_kartbumpspark.value;
 	}
 	else
 	{
@@ -10398,6 +10597,138 @@ static void KartTrailSlow_OnChange(void)
 	}
 }
 
+static void KartRaceRanks_OnChange(void)
+{
+	if (K_CanChangeRules(false) == false)
+	{
+		return;
+	}
+
+	if (!K_RankingsActive() && cv_kartraceranks.value)
+	{
+		if (leveltime < starttime)
+		{
+			rankingactive = true;
+			CONS_Printf(M_GetText("Player performance will be ranked.\n"));
+		}
+		else
+		{
+			CONS_Printf(M_GetText("Player performance will be ranked next round.\n"));
+		}
+	}
+	else if (K_RankingsActive() && !cv_kartraceranks.value)
+	{
+		if (leveltime < starttime)
+		{
+			rankingactive = false;
+			CONS_Printf(M_GetText("Player performance will not be ranked.\n"));
+		}
+		else
+		{
+			CONS_Printf(M_GetText("Player performance will not be ranked next round.\n"));
+		}
+	}
+}
+
+static void KartRankPenalties_OnChange(void)
+{
+	if (K_CanChangeRules(false) == false)
+	{
+		return;
+	}
+
+	if (!K_RankPenaltiesActive() && cv_kartrankpenalties.value)
+	{
+		if (leveltime < starttime)
+		{
+			ranking_penaltyactive = true;
+			CONS_Printf(M_GetText("Penalties will be applied to ranks.\n"));
+		}
+		else
+		{
+			CONS_Printf(M_GetText("Penalties will be applied to ranks next round.\n"));
+		}
+	}
+	else if (K_RankPenaltiesActive() && !cv_kartrankpenalties.value)
+	{
+		if (leveltime < starttime)
+		{
+			ranking_penaltyactive = false;
+			CONS_Printf(M_GetText("Penalties will not be applied to ranks.\n"));
+		}
+		else
+		{
+			CONS_Printf(M_GetText("Penalties will not be applied to ranks next round.\n"));
+		}
+	}
+}
+
+static void KartRankDriftBonus_OnChange(void)
+{
+	if (K_CanChangeRules(false) == false)
+	{
+		return;
+	}
+
+	if (!K_RankDriftBonusActive() && cv_kartrank_driftbonus.value)
+	{
+		if (leveltime < starttime)
+		{
+			ranking_driftbonusactive = true;
+			CONS_Printf(M_GetText("Players will now earn points for drifts.\n"));
+		}
+		else
+		{
+			CONS_Printf(M_GetText("Players will earn points for drifts next round.\n"));
+		}
+	}
+	else if (K_RankDriftBonusActive() && !cv_kartrank_driftbonus.value)
+	{
+		if (leveltime < starttime)
+		{
+			ranking_driftbonusactive = false;
+			CONS_Printf(M_GetText("Players will no longer earn points for drifts.\n"));
+		}
+		else
+		{
+			CONS_Printf(M_GetText("Players will no longer earn points for drifts next round.\n"));
+		}
+	}
+}
+
+static void KartRankHitBonus_OnChange(void)
+{
+	if (K_CanChangeRules(false) == false)
+	{
+		return;
+	}
+
+	if (!K_RankHitBonusActive() && cv_kartrank_hitbonus.value)
+	{
+		if (leveltime < starttime)
+		{
+			ranking_hitbonusactive = true;
+			CONS_Printf(M_GetText("Players will now earn points for item hits.\n"));
+		}
+		else
+		{
+			CONS_Printf(M_GetText("Players will earn points for item hits next round.\n"));
+		}
+	}
+	else if (K_RankHitBonusActive() && !cv_kartrank_hitbonus.value)
+	{
+		if (leveltime < starttime)
+		{
+			ranking_hitbonusactive = false;
+			CONS_Printf(M_GetText("Players will no longer earn points for item hits.\n"));
+		}
+		else
+		{
+			CONS_Printf(M_GetText("Players will no longer earn points for item hits next round.\n"));
+		}
+	}
+}
+
 static void PlayerBump_OnChange(void)
 {
 	if (K_CanChangeRules(false) == false)
@@ -10440,7 +10771,7 @@ static void Schedule_OnChange(void)
 
 
 
-void Got_DiscordInfo(UINT8 **p, INT32 playernum)
+void Got_DiscordInfo(uint8_t **p, int32_t playernum)
 {
 	if (playernum != serverplayer /*&& !IsPlayerAdmin(playernum)*/)
 	{
@@ -10454,8 +10785,8 @@ void Got_DiscordInfo(UINT8 **p, INT32 playernum)
 	// Don't do anything with the information if we don't have Discord RP support
 #ifdef HAVE_DISCORDRPC
 	discordInfo.maxPlayers = READUINT8(*p);
-	discordInfo.joinsAllowed = (boolean)READUINT8(*p);
-	discordInfo.everyoneCanInvite = (boolean)READUINT8(*p);
+	discordInfo.joinsAllowed = (dboolean)READUINT8(*p);
+	discordInfo.everyoneCanInvite = (dboolean)READUINT8(*p);
 
 	DRPC_UpdatePresence();
 #else
@@ -10465,3 +10796,177 @@ void Got_DiscordInfo(UINT8 **p, INT32 playernum)
 
 #undef VOTEROWS
 #undef VOTEROWSADDSONE
+
+
+static void HandleLevelHide(mapnum_t mapnum, dboolean hide, dboolean hell, dboolean notify)
+{
+	const char *mapname = G_BuildMapName(mapnum);
+
+	if (hell)
+	{
+		if (hide == 1)
+		{
+			mapheaderinfo[mapnum-1]->menuflags |= LF2_HIDEINMENU;
+			if (notify)
+			{
+				CONS_Alert(CONS_NOTICE, "%s has been sent to hell.\n", mapname);
+			}
+		}
+		else
+		{
+			mapheaderinfo[mapnum-1]->menuflags &= ~LF2_HIDEINMENU;
+			if (notify)
+			{
+				CONS_Alert(CONS_NOTICE, "%s has been freed from hell.\n", mapname);
+			}
+		}
+	}
+	else
+	{
+		if (hide == 1)
+		{
+			mapheaderinfo[mapnum-1]->menuflags |= LF2_HIDEINVOTE;
+			if (notify)
+			{
+				CONS_Alert(CONS_NOTICE, "%s has been hidden.\n", mapname);
+			}
+		}
+		else
+		{
+			mapheaderinfo[mapnum-1]->menuflags &= ~LF2_HIDEINVOTE;
+			if (notify)
+			{
+				CONS_Alert(CONS_NOTICE, "%s has been unhidden.\n", mapname);
+			}
+		}
+	}
+
+	M_UpdatePlatterList();
+}
+
+static void HandleLiveSOC(dboolean hide, dboolean hell)
+{
+	if (client && !IsPlayerAdmin(consoleplayer))
+	{
+		CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
+		return;
+	}
+
+	char buf[8];
+	char *p = buf;
+
+	size_t first_option = 0;
+	size_t option_hidenotification = 0;
+	mapnum_t mapnum = NEXTMAP_INVALID;
+	char *mapname = NULL;
+	char *realmapname = NULL;
+
+	option_hidenotification = COM_CheckPartialParm("-h");
+
+	if (!(first_option = COM_FirstOption()))
+		first_option = COM_Argc();
+
+	if (first_option < 2)
+	{
+		if (hell)
+		{
+			CONS_Printf("%s <name / number> [-hide]:\n", hide ? "hellmap" : "unhellmap");
+			CONS_Printf("%s a map, by its name, two character code, with optional \"MAP\" prefix, or by its number (though why would you).\n", hide ? "Hell" : "Unhell");
+		}
+		else
+		{
+			CONS_Printf("%s <name / number> [-hide]:\n", hide ? "hidemap" : "unhidemap");
+			CONS_Printf("%s a map, by its name, two character code, with optional \"MAP\" prefix, or by its number (though why would you).\n", hide ? "Hide" : "Unhide");
+		}
+
+		return;
+	}
+
+	mapname = ConcatCommandArgv(1, first_option);
+
+	mapnum = G_FindMapByNameOrCode(mapname, &realmapname);
+
+	if (mapnum == 0)
+	{
+		CONS_Alert(CONS_ERROR, M_GetText("Could not find any map described as '%s'.\n"), mapname);
+		Z_Free(mapname);
+		Z_Free(realmapname);
+		return;
+	}
+
+	if (!mapheaderinfo[mapnum-1] || mapheaderinfo[mapnum-1] == NULL || mapheaderinfo[mapnum-1]->lumpnum == LUMPERROR)
+	{
+		CONS_Alert(CONS_WARNING, M_GetText("Invalid mapheaderinfo for Course %s (%s)\n"), realmapname, G_BuildMapName(mapnum));
+		Z_Free(realmapname);
+		Z_Free(mapname);
+		return;
+	}
+
+	Z_Free(realmapname);
+	Z_Free(mapname);
+
+	if (!Playing())
+	{
+		// Not in a netgame? Do it instantly.
+		HandleLevelHide(mapnum, hide, hell, option_hidenotification ? false : true);
+		return;
+	}
+
+	WRITEUINT16(p, mapnum);
+	WRITEUINT8(p, hide);
+	WRITEUINT8(p, hell);
+	WRITEUINT8(p, option_hidenotification ? false : true);
+
+	SendNetXCmd(XD_LIVESOC, buf, p - buf);
+}
+
+static void Command_HideMap_f(void)
+{
+	HandleLiveSOC(true, false);
+}
+
+static void Command_UnhideMap_f(void)
+{
+	HandleLiveSOC(false, false);
+}
+
+static void Command_HellMap_f(void)
+{
+	HandleLiveSOC(true, true);
+}
+
+static void Command_UnhellMap_f(void)
+{
+	HandleLiveSOC(false, true);
+}
+
+static void Got_LiveSoc(uint8_t **cp, int32_t playernum)
+{
+	mapnum_t mapnum = READUINT16(*cp);
+	dboolean hide = READUINT8(*cp);
+	dboolean hell = READUINT8(*cp);
+	dboolean notify = READUINT8(*cp);
+
+
+	if (playernum != serverplayer && !IsPlayerAdmin(playernum))
+	{
+		CONS_Alert(CONS_WARNING,
+				M_GetText ("Illegal LiveSoc received from %s\n"),
+				player_names[playernum]);
+		if (server)
+			SendKick(playernum, KICK_MSG_CON_FAIL);
+		return;
+	}
+
+	if (!mapheaderinfo[mapnum-1] || mapheaderinfo[mapnum-1] == NULL || mapheaderinfo[mapnum-1]->lumpnum == LUMPERROR)
+	{
+		CONS_Alert(CONS_WARNING,
+				   M_GetText ("Illegal LiveSoc map received from %s\n"),
+				   player_names[playernum]);
+		if (server)
+			SendKick(playernum, KICK_MSG_CON_FAIL);
+		return;
+	}
+
+	HandleLevelHide(mapnum, hide, hell, notify);
+}

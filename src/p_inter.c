@@ -42,8 +42,11 @@
 #include "p_spec.h"
 #include "k_objects.h"
 #include "k_items.h"
+#include "k_waypoint.h"
 #include "acs/interface.h"
 #include "k_itemlist.hpp"
+
+#include "radio_feed.h"
 
 // CTF player names
 #define CTFTEAMCODE(pl) pl->ctfteam ? (pl->ctfteam == 1 ? "\x85" : "\x84") : ""
@@ -58,9 +61,9 @@
 //
 // Returns true if the player is in a state where they can pick up items.
 //
-boolean P_CanPickupItem(player_t *player, UINT8 weapon)
+dboolean P_CanPickupItem(player_t *player, uint8_t weapon)
 {
-	boolean force = false;
+	dboolean force = false;
 
 	if (LUA_HookCanPickupItem(player, weapon, &force))
 		return false;
@@ -106,7 +109,7 @@ boolean P_CanPickupItem(player_t *player, UINT8 weapon)
 				if (player->stealingtimer || player->stolentimer
 					|| player->rocketsneakertimer
 					|| player->eggmanexplode
-					|| (K_SMonitorSlotHogging(player))
+					|| (K_SMonitorSlotHogging(player) && player->subitemamount > 0)
 					|| (player->growshrinktimer > 0)
 					|| player->flametimer)
 					return false;
@@ -114,9 +117,10 @@ boolean P_CanPickupItem(player_t *player, UINT8 weapon)
 				// Item slot already taken up
 				if (player->itemroulette
 					|| (weapon != PICKUPITEM_FLOATING && player->itemamount)
+					|| (weapon == PICKUPITEM_ITEM && player->subitemtype == KITEM_BONUSITEMROLL)
 					|| (player->itemflags & IF_ITEMOUT))
 					return false;
-
+				
 				if (weapon == PICKUPITEM_FLOATING && K_GetShieldFromPlayer(player) != KSHIELD_NONE)
 					return false; // No stacking shields!
 			}
@@ -145,7 +149,7 @@ static void P_DoNightsScore(player_t *player)
 
 	/*if (G_IsSpecialStage(gamemap)) // Global link count? Maybe not a good idea...
 	{
-		INT32 i;
+		int32_t i;
 		for (i = 0; i < MAXPLAYERS; i++)
 			if (playeringame[i])
 			{
@@ -211,10 +215,10 @@ static void P_DoNightsScore(player_t *player)
   * \param heightcheck Whether or not to make sure the player and the object
   *                    are actually touching.
   */
-void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, boolean heightcheck)
+void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, dboolean heightcheck)
 {
 	player_t *player;
-	INT32 i;
+	int32_t i;
 
 	if (objectplacing)
 		return;
@@ -301,18 +305,25 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, boolean heightcheck)
 			if ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0)
 				return;
 
-			player->itemtype = special->threshold;
-			if ((UINT16)(player->itemamount) + special->movecount > 255)
-				player->itemamount = 255;
-			else
-				player->itemamount += special->movecount;
-
-			// Add the pickup to our roll list
-			if (itemlistactive)
+			if (K_SMonitorSlotHogging(player) && (player->subitemtype == KITEM_NONE || player->subitemtype == special->threshold))
 			{
-				K_AddItemRollToList((INT32)(player - players),
-						    player->itemtype,
-						    player->itemamount);
+				K_AddPlayerSubItem(player, special->threshold, special->movecount);
+			}
+			else
+			{
+				player->itemtype = special->threshold;
+				if ((uint16_t)(player->itemamount) + special->movecount > 255)
+					player->itemamount = 255;
+				else
+					player->itemamount += special->movecount;
+	
+				// Add the pickup to our roll list
+				if (itemlistactive)
+				{
+					K_AddItemRollToList((int32_t)(player - players),
+								player->itemtype,
+								player->itemamount);
+				}
 			}
 
 			S_StartSound(special, special->info->deathsound);
@@ -326,32 +337,18 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, boolean heightcheck)
 			return;
 		case MT_RANDOMITEM:
 			if (!itembreaker && !P_CanPickupItem(player, PICKUPITEM_ITEM))
+				return;
+
+			if ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0)
 			{
-				if (K_SMonitorSlotHogging(player) && player->itemreserveamount == 0)
-				{
-					special->momx = special->momy = special->momz = 0;
-					// P_SetTarget(&special->target, toucher);
-					P_KillMobj(special, toucher, NULL, DMG_NORMAL);
-					K_AddPlayerReserveItem(player, KITEM_BONUSITEMROLL, 1);
-				}
-				else
-				{
+				if (player->karmamode || player->karmadelay)
 					return;
-				}
+				player->karmamode = KARMAMODE_ITEM;
 			}
-			else
-			{
-				if ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0)
-				{
-					if (player->karmamode || player->karmadelay)
-						return;
-					player->karmamode = KARMAMODE_ITEM;
-				}
-	
-				special->momx = special->momy = special->momz = 0;
-				P_SetTarget(&special->target, toucher);
-				P_KillMobj(special, toucher, toucher, DMG_NORMAL);
-			}
+
+			special->momx = special->momy = special->momz = 0;
+			P_SetTarget(&special->target, toucher);
+			P_KillMobj(special, toucher, toucher, DMG_NORMAL);
 			break;
 		case MT_ITEMCAPSULE:
 			if ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0)
@@ -428,8 +425,8 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, boolean heightcheck)
 					firework->momx = (special->target->momx + toucher->momx) / 2;
 					firework->momy = (special->target->momy + toucher->momy) / 2;
 					firework->momz = (special->target->momz + toucher->momz) / 2;
-					P_Thrust(firework, FixedAngle((72*i)<<FRACBITS), P_RandomRange(1,8)*special->scale);
-					P_SetObjectMomZ(firework, P_RandomRange(1,8)*special->scale, false);
+					P_Thrust(firework, FixedAngle((72*i)<<FRACBITS), P_RandomRange(PR_DECORATION,1,8)*special->scale);
+					P_SetObjectMomZ(firework, P_RandomRange(PR_DECORATION,1,8)*special->scale, false);
 					firework->color = special->target->color;
 				}
 
@@ -448,13 +445,13 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, boolean heightcheck)
 			else if (special->target->player->karmamode == KARMAMODE_EGGMAN && P_CanPickupItem(player, PICKUPITEM_EGGMAN))
 			{
 				mobj_t *poof = P_SpawnMobj(special->x, special->y, special->z, MT_EXPLODE);
-				UINT8 ptadd = 1; // No WANTED bonus for tricking
+				uint8_t ptadd = 1; // No WANTED bonus for tricking
 
 				S_StartSound(poof, special->info->seesound);
 
 				if (player->bumper == 1) // If you have only one bumper left, and see if it's a 1v1
 				{
-					INT32 numingame = 0;
+					int32_t numingame = 0;
 
 					for (i = 0; i < MAXPLAYERS; i++)
 					{
@@ -584,8 +581,8 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, boolean heightcheck)
 				firework->momx = toucher->momx;
 				firework->momy = toucher->momy;
 				firework->momz = toucher->momz;
-				P_Thrust(firework, FixedAngle((72*i)<<FRACBITS), P_RandomRange(1,8)*special->scale);
-				P_SetObjectMomZ(firework, P_RandomRange(1,8)*special->scale, false);
+				P_Thrust(firework, FixedAngle((72*i)<<FRACBITS), P_RandomRange(PR_DECORATION, 1,8)*special->scale);
+				P_SetObjectMomZ(firework, P_RandomRange(PR_DECORATION, 1,8)*special->scale, false);
 				firework->color = toucher->color;
 			}
 
@@ -603,7 +600,7 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, boolean heightcheck)
 		case MT_TUMBLEGEM:
 		case MT_TUMBLECOIN:
 			{
-				SINT8 flip = P_MobjFlip(special);
+				int8_t flip = P_MobjFlip(special);
 				if ((toucher->momx || toucher->momy) && (flip * special->momz <= 0))
 				{
 					special->momx = toucher->momx;
@@ -633,6 +630,12 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, boolean heightcheck)
 			if (special->extravalue3)
 				return; // Popped bubbles should not be run into EVER
 
+			if ((statenum_t)(special->state-states) == S_TRAPBUBBLE_SPAWN)
+			{
+				if ((special->frame & FF_FRAMEMASK) < 5)
+					return; // Neither should spawning bubbles!
+			}
+
 			fixed_t extrarise = 0;
 			extrarise = (fixed_t)(special->script_args[1]);
 
@@ -655,6 +658,9 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, boolean heightcheck)
 			special->x = toucher->x;
 			special->y = toucher->y;
 			special->z = toucher->z;
+
+			// Swap to the "floating" state...
+			P_SetMobjState(special, S_TRAPBUBBLE_FLOAT);
 
 			S_StartSound(toucher, sfx_s1b2);
 			return;
@@ -864,7 +870,7 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, boolean heightcheck)
 				special->momz = 0;
 				special->flags |= MF_NOGRAVITY;
 				P_SetMobjState (special, special->info->deathstate);
-				S_StartSound (special, special->info->deathsound+(P_RandomKey(special->info->mass)));
+				S_StartSound (special, special->info->deathsound+(P_RandomKey(PR_SFX, special->info->mass)));
 			}
 			return;
 
@@ -946,7 +952,7 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, boolean heightcheck)
   * \param player The player that should receive the checkpoint
   * \param snaptopost If true, the respawn point will use the star post's position, otherwise player x/y and star post z
   */
-void P_TouchStarPost(mobj_t *post, player_t *player, boolean snaptopost)
+void P_TouchStarPost(mobj_t *post, player_t *player, dboolean snaptopost)
 {
 	mobj_t *toucher = player->mo;
 
@@ -986,6 +992,7 @@ void P_TouchStarPost(mobj_t *post, player_t *player, boolean snaptopost)
 		return; // Already hit this post
 
 	// Handles Respawning related things on maps wtih starposts
+	if ((K_UsingPatchedMap() && K_UsingLegacyCheckpoints()) || !K_UsingPatchedMap())
 	{
 		// Save the player's time and position.
 		player->starposttime = player->realtime; //this makes race mode's timers work correctly whilst not affecting sp -x
@@ -999,6 +1006,9 @@ void P_TouchStarPost(mobj_t *post, player_t *player, boolean snaptopost)
 
 	player->grieftime = 0;
 	player->starpostnum = post->health;
+
+	if (waypointcap == NULL)
+		K_UpdateProgressThroughCourse(player);
 }
 
 /** Checks if the level timer is over the timelimit and the round should end,
@@ -1009,7 +1019,7 @@ void P_TouchStarPost(mobj_t *post, player_t *player, boolean snaptopost)
   */
 void P_CheckTimeLimit(void)
 {
-	INT32 i, k;
+	int32_t i, k;
 
 	if (exitcountdown)
 		return;
@@ -1024,7 +1034,7 @@ void P_CheckTimeLimit(void)
 		return;
 	}
 
-	INT32 timeleft = timelimitintics + starttime - leveltime;
+	int32_t timeleft = timelimitintics + starttime - leveltime;
 	if (timeleft > 0)
 	{
 		if (secretextratime)
@@ -1079,10 +1089,10 @@ void P_CheckTimeLimit(void)
 
 	if (!itembreaker && !grandprixinfo.gp && cv_overtime.value)
 	{
-		INT32 playerarray[MAXPLAYERS];
-		INT32 tempplayer = 0;
-		INT32 spectators = 0;
-		INT32 playercount = 0;
+		int32_t playerarray[MAXPLAYERS];
+		int32_t tempplayer = 0;
+		int32_t spectators = 0;
+		int32_t playercount = 0;
 
 		//Figure out if we have enough participating players to care.
 		for (i = 0; i < MAXPLAYERS; i++)
@@ -1170,7 +1180,7 @@ overtimesound:
   */
 void P_CheckPointLimit(void)
 {
-	INT32 i;
+	int32_t i;
 
 	if (exitcountdown)
 		return;
@@ -1191,7 +1201,7 @@ void P_CheckPointLimit(void)
 	if (G_GametypeHasTeams())
 	{
 		// Just check both teams
-		if ((UINT32)cv_pointlimit.value <= redscore || (UINT32)cv_pointlimit.value <= bluescore)
+		if ((uint32_t)cv_pointlimit.value <= redscore || (uint32_t)cv_pointlimit.value <= bluescore)
 		{
 			if (server)
 				SendNetXCmd(XD_EXITLEVEL, NULL, 0);
@@ -1204,7 +1214,7 @@ void P_CheckPointLimit(void)
 			if (!playeringame[i] || players[i].spectator)
 				continue;
 
-			if ((UINT32)cv_pointlimit.value <= players[i].roundscore)
+			if ((uint32_t)cv_pointlimit.value <= players[i].roundscore)
 			{
 				P_DoAllPlayersExit(0, false);
 
@@ -1217,20 +1227,20 @@ void P_CheckPointLimit(void)
 }
 
 // Checks whether or not to end a race netgame.
-boolean P_CheckRacers(void)
+dboolean P_CheckRacers(void)
 {
-	const boolean griefed = (spectateGriefed > 0);
+	const dboolean griefed = (spectateGriefed > 0);
 
-	boolean eliminateLast = (!K_CanChangeRules(true) || (cv_karteliminatelast.value != 0));
-	boolean allHumansDone = true;
-	//boolean allBotsDone = true;
+	dboolean eliminateLast = (!K_CanChangeRules(true) || (cv_karteliminatelast.value != 0));
+	dboolean allHumansDone = true;
+	//dboolean allBotsDone = true;
 
-	UINT8 numPlaying = 0;
-	UINT8 numExiting = 0;
-	UINT8 numHumans = 0;
-	UINT8 numBots = 0;
+	uint8_t numPlaying = 0;
+	uint8_t numExiting = 0;
+	uint8_t numHumans = 0;
+	//uint8_t numBots = 0;
 
-	UINT8 i;
+	uint8_t i;
 
 	// Check if all the players in the race have finished. If so, end the level.
 	for (i = 0; i < MAXPLAYERS; i++)
@@ -1245,7 +1255,7 @@ boolean P_CheckRacers(void)
 
 		if (players[i].bot)
 		{
-			numBots++;
+			//numBots++;
 		}
 		else
 		{
@@ -1329,7 +1339,7 @@ boolean P_CheckRacers(void)
 	if (racecountdown == 0)
 	{
 		// If the winners are all done, then start the death timer.
-		UINT8 winningPos = max(1, numPlaying / 2);
+		uint8_t winningPos = max(1, numPlaying / 2);
 
 		if (numPlaying % 2) // Any remainder? Then round up.
 		{
@@ -1373,7 +1383,7 @@ boolean P_CheckRacers(void)
   * \todo Cleanup, refactor, split up.
   * \sa P_DamageMobj
   */
-void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damagetype)
+void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, uint8_t damagetype)
 {
 	mobj_t *mo;
 
@@ -1427,7 +1437,7 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 			kartitemequip_e equipstyle = K_GetItemEquipStyle(target->target->player->equippeditem);
 			if (equipstyle == KITEMEQUIP_TRAIL)
 			{
-				if (target->movedir != 0 && target->movedir < (UINT16)target->target->player->itemamount)
+				if (target->movedir != 0 && target->movedir < (uint16_t)target->target->player->itemamount)
 				{
 					if (target->target->hnext)
 						K_KillBananaChain(target->target->hnext, inflictor, source);
@@ -1510,7 +1520,7 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 	// if a player avatar dies...
 	if (target->player)
 	{
-		UINT8 i;
+		uint8_t i;
 
 		target->flags &= ~(MF_SOLID|MF_SHOOTABLE); // does not block
 		P_UnsetThingPosition(target);
@@ -1581,7 +1591,7 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 		case MT_EGGMOBILE3:
 			{
 				thinker_t *th;
-				UINT32 i = 0; // to check how many clones we've removed
+				uint32_t i = 0; // to check how many clones we've removed
 
 				// scan the thinkers to make sure all the old pinch dummies are gone on death
 				for (th = thlist[THINK_MOBJ].next; th != &thlist[THINK_MOBJ]; th = th->next)
@@ -1630,14 +1640,14 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 			if (damagetype == DMG_SPECTATOR)
 				break;
 
-			const boolean nocontest = (damagetype == DMG_TIMEOVER);
+			const dboolean nocontest = (damagetype == DMG_TIMEOVER);
 
-			const boolean despawnme = (cv_kartdeathbounces.value == 0) || ((!nocontest) || (nocontest && (target->renderflags & RF_DONTDRAW)));
+			const dboolean despawnme = (cv_kartdeathbounces.value == 0) || ((!nocontest) || (nocontest && (target->renderflags & RF_DONTDRAW)));
 
 			fixed_t playerspeed = K_Momentum2D(target);
 
 			// Comically launch the player out the kart and make them pinball around
-			boolean flatout2 = false;
+			dboolean flatout2 = false;
 
 			if (despawnme)
 			{
@@ -1652,7 +1662,7 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 			{
 				target->fuse = -1;
 
-				const INT32 numbounces = (cv_kartdeathbounces.value > 0) ? cv_kartdeathbounces.value - 1 : cv_kartdeathbounces.value;
+				const int32_t numbounces = (cv_kartdeathbounces.value > 0) ? cv_kartdeathbounces.value - 1 : cv_kartdeathbounces.value;
 				target->player->deadbounces = numbounces; // FIXME: Customizable bounce lengths...
 				flatout2 = true;
 			}
@@ -1661,19 +1671,20 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 			P_SetObjectMomZ(target, 14*FRACUNIT, false);
 			P_PlayDeathSound(target);
 
-			if (target->player == NULL || skins[target->player->skin].flags & SF_OLDDEATH)
+			if (target->player == NULL || skins[target->player->skin]->flags & SF_OLDDEATH)
 				break;
 
 			target->player->extendeddeath = false;
 
 			angle_t flingangle = (flatout2) ? target->angle : target->angle + ANGLE_180;
-			fixed_t angleoffset = P_RandomRange(20, 40)*FRACUNIT;
+			fixed_t angleoffset = P_RandomRange(PR_DEADFLING, 20, 40)*FRACUNIT;
+
 			if (angleoffset < 30*FRACUNIT)
 				angleoffset -= 60*FRACUNIT;
 
 			if (target->player->pflags & PF_NOCONTEST)
 			{
-				UINT32 bounceflags = (flatout2) ? MF_NOCLIP : 0;
+				uint32_t bounceflags = (flatout2) ? MF_NOCLIP : 0;
 				target->flags &= ~(MF_NOCLIPHEIGHT|bounceflags); // do the bounce!
 				target->friction = 4*FRACUNIT/5; // reduce momentum if we die on the ground
 				angleoffset /= 2;
@@ -1789,7 +1800,14 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 					break;
 				}
 
-				K_AwardPlayerItem(player, target->threshold, max(1, target->movecount), true, KITEMBLINK_NORMAL);
+				if (K_SMonitorSlotHogging(player) && (player->subitemtype == KITEM_NONE || player->subitemtype == target->threshold))
+				{
+					K_AddPlayerSubItem(player, target->threshold, max(1, target->movecount));
+				}
+				else
+				{
+					K_AwardPlayerItem(player, target->threshold, max(1, target->movecount), true, KITEMBLINK_NORMAL);
+				}
 			}
 			break;
 		}
@@ -1872,7 +1890,7 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 		const angle_t ang = ((inflictor) ? inflictor->angle : 0) + ANGLE_90;
 		const fixed_t scale = target->scale;
 		const fixed_t xoffs = P_ReturnThrustX(target, ang, 8*scale), yoffs = P_ReturnThrustY(target, ang, 8*scale);
-		const UINT16 flip = (target->eflags & MFE_VERTICALFLIP);
+		const uint16_t flip = (target->eflags & MFE_VERTICALFLIP);
 		mobj_t *chunk;
 		fixed_t momz;
 
@@ -1939,9 +1957,9 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 		const angle_t ang = (/*(inflictor) ? inflictor->angle : */target->angle) + ANGLE_90;
 		const fixed_t scale = target->scale;
 		const fixed_t xoffs = P_ReturnThrustX(target, ang, 8*scale), yoffs = P_ReturnThrustY(target, ang, 8*scale), forwardxoffs = P_ReturnThrustX(target, target->angle, 7*scale), forwardyoffs = P_ReturnThrustY(target, target->angle, 7*scale);
-		const UINT16 flip = (target->eflags & MFE_VERTICALFLIP);
+		const uint16_t flip = (target->eflags & MFE_VERTICALFLIP);
 		mobj_t *chunk;
-		boolean sprflip;
+		dboolean sprflip;
 
 		S_StartSound(target, target->info->deathsound);
 		if (!P_MobjWasRemoved(target->tracer))
@@ -1949,7 +1967,7 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 
 		if (target->info->xdeathstate != S_NULL)
 		{
-			sprflip = P_RandomChance(FRACUNIT/2);
+			sprflip = P_RandomChance(PR_DECORATION, FRACUNIT/2);
 
 #define makechunk(angtweak, xmov, ymov) \
 			chunk = P_SpawnMobjFromMobj(target, 0, 0, 0, MT_WALLSPIKE);\
@@ -1962,7 +1980,7 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 			chunk->y += ymov - forwardyoffs;\
 			P_SetThingPosition(chunk);\
 			P_InstaThrust(chunk, angtweak, 4*scale);\
-			chunk->momz = P_RandomRange(5, 7)*scale;\
+			chunk->momz = P_RandomRange(PR_DECORATION, 5, 7)*scale;\
 			if (flip)\
 				chunk->momz *= -1;\
 			if (sprflip)\
@@ -1975,7 +1993,7 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 #undef makechunk
 		}
 
-		sprflip = P_RandomChance(FRACUNIT/2);
+		sprflip = P_RandomChance(PR_DECORATION, FRACUNIT/2);
 
 		chunk = P_SpawnMobjFromMobj(target, 0, 0, 0, MT_WALLSPIKE);
 
@@ -1988,7 +2006,7 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 		chunk->y += forwardyoffs - yoffs;
 		P_SetThingPosition(chunk);
 		P_InstaThrust(chunk, ang + ANGLE_180, 2*scale);
-		chunk->momz = P_RandomRange(5, 7)*scale;
+		chunk->momz = P_RandomRange(PR_DECORATION, 5, 7)*scale;
 		if (flip)
 			chunk->momz *= -1;
 		if (sprflip)
@@ -2002,7 +2020,7 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 		target->y += forwardyoffs + yoffs;
 		P_SetThingPosition(target);
 		P_InstaThrust(target, ang, 2*scale);
-		target->momz = P_RandomRange(5, 7)*scale;
+		target->momz = P_RandomRange(PR_DECORATION, 5, 7)*scale;
 		if (flip)
 			target->momz *= -1;
 		if (!sprflip)
@@ -2024,7 +2042,7 @@ void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, UINT8 damaget
 	   Graue 12-22-2003 */
 }
 
-static boolean P_PlayerHitsPlayer(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 damage, UINT8 damagetype)
+static dboolean P_PlayerHitsPlayer(mobj_t *target, mobj_t *inflictor, mobj_t *source, int32_t damage, uint8_t damagetype)
 {
 	(void)inflictor;
 	(void)damage;
@@ -2047,7 +2065,7 @@ static boolean P_PlayerHitsPlayer(mobj_t *target, mobj_t *inflictor, mobj_t *sou
 	return true;
 }
 
-static boolean P_KillPlayer(player_t *player, mobj_t *inflictor, mobj_t *source, UINT8 type)
+static dboolean P_KillPlayer(player_t *player, mobj_t *inflictor, mobj_t *source, uint8_t type)
 {
 	(void)source;
 	(void)inflictor;
@@ -2086,6 +2104,16 @@ static boolean P_KillPlayer(player_t *player, mobj_t *inflictor, mobj_t *source,
 
 	P_ResetPlayer(player);
 
+	if (!RR_PushPlayerDeathToFeed(source, player->mo, inflictor))
+	{
+		if (player->pitblame > -1)
+		{
+			K_TryHurtSoundExchange(player->mo, players[player->pitblame].mo);
+			RR_PushPlayerInteractionToFeed(players[player->pitblame].mo, player->mo, ATTACK_PITFALL, KITEM_NONE);
+			player->pitblame = -1;
+		}
+	}
+
 	if (player->spectator == false)
 	{
 		player->mo->renderflags &= ~RF_DONTDRAW;
@@ -2102,7 +2130,7 @@ static boolean P_KillPlayer(player_t *player, mobj_t *inflictor, mobj_t *source,
 			boom->angle = player->mo->angle;
 			P_SetTarget(&boom->target, player->mo);
 
-			if (skins[player->skin].flags & SF_OLDDEATH)
+			if (skins[player->skin]->flags & SF_OLDDEATH)
 			{
 				player->mo->flags |= (MF_NOGRAVITY|MF_NOCLIP);
 				player->mo->renderflags |= RF_DONTDRAW;
@@ -2117,12 +2145,12 @@ static boolean P_KillPlayer(player_t *player, mobj_t *inflictor, mobj_t *source,
 }
 
 // Determines what ShouldX Hook's status should be used.
-static UINT8 P_ShouldHookDamage(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 damage, UINT8 damagetype)
+static uint8_t P_ShouldHookDamage(mobj_t *target, mobj_t *inflictor, mobj_t *source, int32_t damage, uint8_t damagetype)
 {
-	boolean targetisplayer = false;
-	const boolean killer = (damagetype & DMG_DEATHMASK);
-	const boolean specdamage = (damagetype == DMG_SPECTATOR);
-	INT32 use_damage = damage;
+	dboolean targetisplayer = false;
+	const dboolean killer = (damagetype & DMG_DEATHMASK);
+	const dboolean specdamage = (damagetype == DMG_SPECTATOR);
+	int32_t use_damage = damage;
 
 	if (target && (!P_MobjWasRemoved(target)) && target->player)
 	{
@@ -2140,12 +2168,12 @@ static UINT8 P_ShouldHookDamage(mobj_t *target, mobj_t *inflictor, mobj_t *sourc
 		use_damage = 10000;
 	}
 
-	UINT8 shouldDamage = LUA_HookShouldDamage(target, inflictor, source, use_damage, damagetype);
-	UINT8 shouldSpin = LUA_HookShouldSpin(target, inflictor, source, use_damage, damagetype);
-	UINT8 shouldExplode = LUA_HookShouldExplode(target, inflictor, source, use_damage, damagetype);
-	UINT8 shouldSquish = LUA_HookShouldSquish(target, inflictor, source, use_damage, damagetype);
-	UINT8 status;
-	const UINT8 type = (damagetype & DMG_TYPEMASK);
+	uint8_t shouldDamage = LUA_HookShouldDamage(target, inflictor, source, use_damage, damagetype);
+	uint8_t shouldSpin = LUA_HookShouldSpin(target, inflictor, source, use_damage, damagetype);
+	uint8_t shouldExplode = LUA_HookShouldExplode(target, inflictor, source, use_damage, damagetype);
+	uint8_t shouldSquish = LUA_HookShouldSquish(target, inflictor, source, use_damage, damagetype);
+	uint8_t status;
+	const uint8_t type = (damagetype & DMG_TYPEMASK);
 	status = shouldDamage;
 
 	if (!killer && !specdamage)
@@ -2179,12 +2207,13 @@ static UINT8 P_ShouldHookDamage(mobj_t *target, mobj_t *inflictor, mobj_t *sourc
   * \sa P_KillMobj
   */
 
-boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 damage, UINT8 damagetype)
+dboolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, int32_t damage, uint8_t damagetype)
 {
 	player_t *player;
-	boolean force = false;
-	boolean spbpop = false;
-	boolean painsound = false;
+	dboolean force = false;
+	dboolean spbpop = false;
+	dboolean painsound = false;
+	dboolean hithazard = false;
 
 	if (objectplacing)
 		return false;
@@ -2215,7 +2244,7 @@ boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 da
 	// Everything above here can't be forced.
 	if (!metalrecording)
 	{
-		UINT8 shouldForce = P_ShouldHookDamage(target, inflictor, source, damage, damagetype);
+		uint8_t shouldForce = P_ShouldHookDamage(target, inflictor, source, damage, damagetype);
 		if (P_MobjWasRemoved(target))
 			return (shouldForce == 1); // mobj was removed
 		if (shouldForce == 1)
@@ -2276,7 +2305,29 @@ boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 da
 		if ((damagetype & DMG_DEATHMASK))
 		{
 			if (!P_KillPlayer(player, inflictor, source, damagetype))
+			{
 				return false;
+			}
+			else if (((player->postspawnsectordamage == SD_DEATHPIT) || (player->postspawnsectordamage == SD_INSTAKILL)) && (waypointcap != NULL) && (damagetype != DMG_TIMEOVER))
+			{
+				// Died from an instant-kill sector right after spawning; this is a bad waypoint!
+				if (player->currentwaypoint)
+				{
+					K_MarkAndNotifyBadWaypoint(player->currentwaypoint);
+
+					// We need a new waypoint RIGHT NOW, so search for the next waypoint once we've flagged this one
+					K_SetRespawnAtNextWaypoint(player);
+				}
+			}
+			else
+			{
+				//I_OutputMsg("[%s] respawn/death logged\n", player_names[player - players]);
+				
+				// DON'T let sinks be a free rank-grief!
+				// Don't penalize the player for getting hit off the map, either!
+				if (!(inflictor && !P_MobjWasRemoved(inflictor) && inflictor->type == MT_SINK) && !player->ranklog.ijustgothitasshole)
+					player->ranklog.numrespawns++; // Log a respawn
+			}
 		}
 		else if (LUA_HookMobjDamage(target, inflictor, source, damage, damagetype))
 		{
@@ -2284,13 +2335,13 @@ boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 da
 		}
 		else
 		{
-			const UINT8 type = (damagetype & DMG_TYPEMASK);
+			const uint8_t type = (damagetype & DMG_TYPEMASK);
 
-			const boolean explosioncombo = type == DMG_EXPLODE // This damage type can do evil stuff like ALWAYS combo
+			const dboolean explosioncombo = type == DMG_EXPLODE // This damage type can do evil stuff like ALWAYS combo
 			                               && player->bubbleboost == 0; // ...but popping a Bubble Shield protects you!
 
 			// An Arrow Bullet player ran into a player with a stronger power item. Damage them!
-			const boolean intercept = ((!P_MobjWasRemoved(inflictor)) && inflictor->player && K_InterceptArrowBullet(inflictor->player));
+			const dboolean intercept = ((!P_MobjWasRemoved(inflictor)) && inflictor->player && K_InterceptArrowBullet(inflictor->player));
 
 			// Check if the player is allowed to be damaged!
 			// If not, then spawn the instashield effect instead.
@@ -2330,6 +2381,10 @@ boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 da
 				{
 					// Post-hit invincibility
 					K_DoInstashield(player);
+					return false;
+				}
+				else if (target->eflags & MFE_ALREADYHIT) // do not deal extra damage in the same tic
+				{
 					return false;
 				}
 
@@ -2381,11 +2436,38 @@ boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 da
 					}
 				}
 
+				// Update the ranklog
+				//I_OutputMsg("[%s] hitconfirm\n", player_names[source->player - players]);
+				source->player->ranklog.numhitconfirms++;
+
+				// Some post-hit mercy
+				player->ranklog.ijustgothitasshole = 7 * TICRATE;
+
 				K_TryHurtSoundExchange(target, source);
 			}
 			else
 			{
 				K_DestroyBumpers(player, 1);
+			}
+
+			if ((!inflictor) || (!source))
+			{
+				// Must be some stray hazard
+				hithazard = true;
+			}
+
+			if (source && source == player->mo)
+			{
+				// Self hit; not a hazard
+				hithazard = false;
+			}
+
+			if (source && source != player->mo && source->player)
+			{
+				if (damagetype != DMG_DEATHPIT)
+				{
+					player->pitblame = source->player - players;
+				}
 			}
 
 			if (type == DMG_EXPLODE || type == DMG_KARMA || type == DMG_SQUISH ||
@@ -2405,6 +2487,7 @@ boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 da
 			player->airdriftspeed = 0;
 			player->ringboost = 0;
 			player->glanceDir = 0;
+			player->attractionattack = 0;
 			player->pflags &= ~PF_GAINAX;
 
 			if (gametypes[gametype]->rules & GTR_BUMPERS)
@@ -2421,7 +2504,7 @@ boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 da
 				}
 			}
 
-			INT16 ringburst = 3;
+			int16_t ringburst = 3;
 
 			// Handle ringloss based on hittype.
 			if (inflictor)
@@ -2512,12 +2595,16 @@ boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 da
 					K_KartPainEnergyFling(player);
 					break;
 				case DMG_VOLTAGE:
+					RR_PushPlayerInteractionToFeed(source, target, ATTACK_THUNDER_SHIELD, KITEM_NONE);
+				/* FALLTHRU */
 				case DMG_NORMAL:
 				default:
 					K_SpinPlayer(player, inflictor, source, KSPIN_SPINOUT);
 					LUA_HookPlayerSpin(target, inflictor, source, damage, damagetype);
 					break;
 			}
+
+			RR_PushPlayerDamageToFeed(source, target, inflictor);
 
 			// Have a shield? You get hit, but don't lose your rings!
 			if (K_GetShieldFromPlayer(player) != KSHIELD_NONE)
@@ -2562,6 +2649,13 @@ boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 da
 				K_PlayPainSound(target, source);
 			}
 
+			if (hithazard)
+			{
+				// Log a hazard hit
+				//I_OutputMsg("[%s] damaged by hazard\n", player_names[player - players]);
+				player->ranklog.hitdamagingsector++;
+			}
+
 			if ((explosioncombo == true) || (cv_kartdebughuddrop.value && !modeattacking))
 			{
 				K_DropItems(player);
@@ -2572,6 +2666,9 @@ boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 da
 			}
 
 			player->instashield = 15;
+
+			if (type == DMG_EXPLODE)
+				target->eflags |= MFE_ALREADYHIT;
 
 			return true;
 		}
@@ -2592,7 +2689,7 @@ boolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, INT32 da
 		target->health -= damage;
 
 	if (source && source->player && target)
-		G_GhostAddHit((INT32) (source->player - players), target);
+		G_GhostAddHit((int32_t) (source->player - players), target);
 
 	if (target->health <= 0)
 	{
@@ -2624,7 +2721,7 @@ static void P_FlingBurst
 		mobjtype_t objType,
 		tic_t objFuse,
 		fixed_t objScale,
-		INT32 i)
+		int32_t i)
 {
 	mobj_t *mo = P_SpawnMobjFromMobj(player->mo, 0, 0, 0, objType);
 	P_SetTarget(&mo->target, player->mo);
@@ -2647,7 +2744,7 @@ static void P_FlingBurst
 	angle_t offset = ANGLE_90 / (RING_LAYER_SIDE_SIZE + 2);
 	angle_t fp = offset + (((i / 2) % RING_LAYER_SIDE_SIZE) * (offset * 3 >> 1));
 
-	const UINT8 layer = i / RING_LAYER_SIZE;
+	const uint8_t layer = i / RING_LAYER_SIZE;
 	const fixed_t thrust = (13 * mo->scale) + (7 * mo->scale * layer);
 	mo->momx = (player->mo->momx / 2) + FixedMul(FixedMul(thrust, FINECOSINE(fp >> ANGLETOFINESHIFT)), FINECOSINE(fa >> ANGLETOFINESHIFT));
 	mo->momy = (player->mo->momy / 2) + FixedMul(FixedMul(thrust, FINECOSINE(fp >> ANGLETOFINESHIFT)), FINESINE(fa >> ANGLETOFINESHIFT));
@@ -2661,10 +2758,10 @@ static void P_FlingBurst
   *                  spawned.
   * \sa P_PlayerFlagBurst
   */
-void P_PlayerRingBurst(player_t *player, INT32 num_rings)
+void P_PlayerRingBurst(player_t *player, int32_t num_rings)
 {
-	INT32 spill_total, num_fling_rings;
-	INT32 i;
+	int32_t spill_total, num_fling_rings;
+	int32_t i;
 	angle_t fa;
 
 	// Rings need to be enabled!
@@ -2689,7 +2786,7 @@ void P_PlayerRingBurst(player_t *player, INT32 num_rings)
 	num_fling_rings = spill_total + min(0, player->rings);
 
 	// determine first angle
-	fa = player->mo->angle + ((P_RandomByte() & 1) ? -ANGLE_90 : ANGLE_90);
+	fa = player->mo->angle + ((P_RandomByte(PR_ITEM_RINGS) & 1) ? -ANGLE_90 : ANGLE_90);
 
 	for (i = 0; i < num_fling_rings; i++)
 	{

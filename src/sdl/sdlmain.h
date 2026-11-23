@@ -51,27 +51,27 @@ typedef struct SDLJoyInfo_s
 	/// name of controller
 	//const char *name;
 	/// scale of axises
-	INT32 scale;
+	int32_t scale;
 
 	// Rumble Support
-	boolean hasrumble;
+	dboolean hasrumble;
 	// Mono LED Support
-	boolean hasmonoled;
+	dboolean hasmonoled;
 	// RGB LED Support
-	boolean hasrgbled;
+	dboolean hasrgbled;
 	// Player LED Support
-	boolean hasplayerled;
+	dboolean hasplayerled;
 
 	// Accelerometer Support
-	boolean hasaccelerometer;
+	dboolean hasaccelerometer;
 	// Gyroscope Support
-	boolean hasgyro;
+	dboolean hasgyro;
 
 	// you can pry my nintendo button layout out of my cold dead hands, SDL3
-	boolean flipbuttons;
+	dboolean flipbuttons;
 	// >swapping X and B
 	// ?????????????????????????????
-	boolean flipgc;
+	dboolean flipgc;
 } controllerinfo_t;
 
 /**	\brief SDL info about controllers
@@ -81,10 +81,10 @@ extern controllerinfo_t controllerInfo[MAXSPLITSCREENPLAYERS];
 void I_ShutdownControllerSystem(void);
 
 // So we can call this from i_video event loop
-void I_ShutdownController(UINT8 index);
+void I_ShutdownController(uint8_t index);
 
 // Cheat to get the device index for a game controller handle
-INT32 I_GetControllerID(SDL_Gamepad *dev);
+int32_t I_GetControllerID(SDL_Gamepad *dev);
 
 void I_UpdateControllerList(void);
 
@@ -95,6 +95,18 @@ void SDLforceUngrabMouse(void);
 
 // Needed for some WIN32 functions
 extern SDL_Window *window;
+
+// Imgui stuff
+void Impl_ImGui_CreateContext(void);
+void Impl_ImGui_DestroyContext(void);
+void Impl_ImGui_Frame(void);
+void Impl_ImGui_InitSoftware(SDL_Window *window, SDL_Renderer *renderer);
+void Impl_ImGui_InitOpenGL(SDL_Window *window, SDL_GLContext *sdlglcontext);
+void Impl_ImGui_SoftwareRenderDrawData(SDL_Renderer *renderer);
+void Impl_ImGui_OpenGLRenderDrawData(void);
+bool Impl_ImGui_HandleEvent(SDL_Event *event);
+void Impl_ImGui_HandleWindow(void);
+void Impl_ImGui_HandleRender(void);
 
 #ifdef __cplusplus
 } // extern "C"

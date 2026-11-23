@@ -1,4 +1,4 @@
-// SONIC ROBO BLAST 2
+// BLANKART
 //-----------------------------------------------------------------------------
 // Copyright (C) 2020-2023 by Sonic Team Junior.
 //
@@ -25,7 +25,7 @@ typedef struct
 {
 	union {
 		precise_t p;
-		INT32 i;
+		int32_t i;
 	} value;
 	void *history;
 } ps_metric_t;
@@ -50,6 +50,7 @@ struct ps_hookinfo_t
 #define PS_START_TIMING(metric) metric.value.p = I_GetPreciseTime()
 #define PS_STOP_TIMING(metric) metric.value.p = I_GetPreciseTime() - metric.value.p
 
+extern ps_metric_t ps_prevtictime;
 extern ps_metric_t ps_tictime;
 
 extern ps_metric_t ps_playerthink_time;
@@ -74,7 +75,7 @@ void PS_SetPostThinkFrameHookInfo(int index, precise_t time_taken, char* short_s
 
 struct ps_botinfo_t
 {
-	boolean isBot;
+	dboolean isBot;
 	precise_t total;
 	precise_t prediction; // K_CreateBotPrediction
 	precise_t nudge; // K_NudgePredictionTowardsObjects

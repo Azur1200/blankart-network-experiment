@@ -80,26 +80,25 @@
 #endif
 
 // maximum number of windowed modes (see windowedModes[][])
-#define MAXWINMODES (22)
+#define MAXWINMODES (19)
 
 rendermode_t rendermode = render_soft;
 rendermode_t chosenrendermode = render_none; // set by command line arguments
 
 static CV_PossibleValue_t keyboardlayout_cons_t[] = {{1,"Default US"}, {2, "Native"}, {0, NULL}};
-consvar_t cv_keyboardlayout = CVAR_INIT ("keyboardlayout", "Default US", CV_SAVE, keyboardlayout_cons_t, NULL);
+consvar_t cv_keyboardlayout = CVAR_INIT ("keyboardlayout", "Native", CV_SAVE, keyboardlayout_cons_t, NULL);
 
-boolean highcolor = false;
-
+dboolean highcolor = false;
 
 // synchronize page flipping with screen refresh
 consvar_t cv_vidwait = CVAR_INIT ("vid_wait", "On", CV_SAVE, CV_OnOff, NULL);
 static consvar_t cv_stretch = CVAR_INIT ("stretch", "Off", CV_SAVE|CV_NOSHOWHELP, CV_OnOff, NULL);
 static consvar_t cv_alwaysgrabmouse = CVAR_INIT ("alwaysgrabmouse", "Off", CV_SAVE, CV_OnOff, NULL);
 
-UINT8 graphics_started = 0; // Is used in console.c and screen.c
+uint8_t graphics_started = 0; // Is used in console.c and screen.c
 
 // To disable fullscreen at startup; is set in VID_PrepareModeList
-boolean allow_fullscreen = false;
+dboolean allow_fullscreen = false;
 static bool disable_fullscreen = false;
 
 // hack to avoid resolution being forced back to 320x200 on entering fullscreen
@@ -113,10 +112,10 @@ static bool disable_mouse = false;
 #define MOUSEBUTTONS_MAX MOUSEBUTTONS
 
 // Total mouse motion X/Y offsets
-static      INT32        mousemovex = 0, mousemovey = 0;
+static      int32_t        mousemovex = 0, mousemovey = 0;
 
 // SDL vars
-static      UINT32    localPalette[256];
+static      uint32_t    localPalette[256];
 static      bool    wrapmouseok = false;
 #define HalfWarpMouse(x,y) if (wrapmouseok) SDL_WarpMouseInWindow(window, (Uint16)(x/2),(Uint16)(y/2))
 static       bool    usesdlsoft = false;
@@ -127,9 +126,9 @@ SDL_Renderer *renderer = NULL;
 static SDL_Texture  *texture = NULL;
 static bool      havefocus = true;
 
-static UINT32 refresh_rate;
+static uint32_t refresh_rate;
 
-static boolean video_init = false;
+static dboolean video_init = false;
 
 static SDL_Window *Impl_CreateWindow(void);
 
@@ -147,7 +146,7 @@ static SDL_Surface *icoSurface = NULL;
 #endif
 
 // windowed video modes from which to choose from.
-static INT32 windowedModes[MAXWINMODES][2] =
+static int32_t windowedModes[MAXWINMODES][2] =
 {
 	{2560,1440}, // 1.66
 	{1920,1200}, // 1.60,6.00
@@ -168,14 +167,11 @@ static INT32 windowedModes[MAXWINMODES][2] =
 	{ 735, 415}, // 1.33,2.50
 	{ 640, 480}, // 1.33,2.00
 	{ 640, 400}, // 1.60,2.00
-	{ 500, 300}, // 1.33
-	{ 320, 240}, // 1.33,1.00
-	{ 320, 200}, // 1.60,1.00
 };
 
 #define CUSTOMMODENUM 9999
-static INT32 custom_width = 0;
-static INT32 custom_height = 0;
+static int32_t custom_width = 0;
+static int32_t custom_height = 0;
 
 static char vidModeName[MAXWINMODES][32];
 static const char *fallback_resolution_name = "Fallback";
@@ -191,6 +187,8 @@ static bool Impl_RenderContextCreate(void)
 {
 	SDL_GL_ResetAttributes();
 	SDL_SetHint("SDL_HINT_OPENGL_FORCE_SRGB_FRAMEBUFFER", "0");
+
+	Impl_ImGui_CreateContext();
 
 	if (rendermode != render_opengl)
 	{
@@ -218,6 +216,8 @@ static bool Impl_RenderContextCreate(void)
 			VIDEO_INIT_ERROR("Couldn't create rendering context: %s");
 			return false;
 		}
+
+		Impl_ImGui_InitSoftware(window, renderer);
 	}
 
 #ifdef HWRENDER
@@ -232,6 +232,8 @@ static bool Impl_RenderContextCreate(void)
 				VIDEO_INIT_ERROR("Couldn't create OpenGL context: %s");
 				return false;
 			}
+
+			// Impl_ImGui_InitOpenGL Moved from here to Impl_RenderContextReset to fix issues during render switch....
 		}
 	}
 #endif
@@ -241,6 +243,8 @@ static bool Impl_RenderContextCreate(void)
 
 static bool Impl_RenderContextReset(void)
 {
+	Impl_ImGui_DestroyContext();
+
 	if (renderer)
 	{
 		SDL_DestroyRenderer(renderer);
@@ -260,6 +264,7 @@ static bool Impl_RenderContextReset(void)
 
 		OglSdlSurface(vid.width, vid.height);
 		HWR_Startup();
+		Impl_ImGui_InitOpenGL(window, &sdlglcontext);
 	}
 	else
 #endif
@@ -275,13 +280,11 @@ static bool Impl_RenderContextReset(void)
 static void Impl_SetSoftwareVsync(int vsync)
 {
 	static int oldvsync = 0;
-#if SDL_VERSION_ATLEAST(2,0,18)
 	if (oldvsync != vsync)
 	{
 		SDL_SetRenderVSync(renderer, vsync);
 	}
 	oldvsync = vsync;
-#endif
 }
 
 static void Impl_VideoSetupSurfaces(int width, int height)
@@ -293,7 +296,7 @@ static void Impl_VideoSetupSurfaces(int width, int height)
 
 static SDL_FRect src_rect = { 0, 0, 0, 0 };
 
-static bool SDLSetMode(INT32 width, INT32 height, bool fullscreen, bool reposition)
+static bool SDLSetMode(int32_t width, int32_t height, bool fullscreen, bool reposition)
 {
 	static bool wasfullscreen = false;
 	int fullscreen_type = SDL_WINDOW_FULLSCREEN;
@@ -347,7 +350,7 @@ static bool SDLSetMode(INT32 width, INT32 height, bool fullscreen, bool repositi
 	return true;
 }
 
-static UINT32 VID_GetRefreshRate(void)
+static uint32_t VID_GetRefreshRate(void)
 {
 	int index = SDL_GetDisplayForWindow(window);
 	const SDL_DisplayMode *m;
@@ -368,7 +371,7 @@ static UINT32 VID_GetRefreshRate(void)
 	return m->refresh_rate;
 }
 
-static INT32 Impl_SDL_Scancode_To_Keycode(SDL_Scancode code)
+static int32_t Impl_SDL_Scancode_To_Keycode(SDL_Scancode code)
 {
 	if (code >= SDL_SCANCODE_A && code <= SDL_SCANCODE_Z)
 	{
@@ -458,7 +461,7 @@ static INT32 Impl_SDL_Scancode_To_Keycode(SDL_Scancode code)
 	return 0;
 }
 
-static boolean IgnoreMouse(void)
+static dboolean IgnoreMouse(void)
 {
 	if (cv_alwaysgrabmouse.value)
 		return false;
@@ -521,13 +524,13 @@ static void VID_Command_NumModes_f (void)
 
 static void VID_Command_ModeList_f(void)
 {
-	for (INT32 i = 0; i < MAXWINMODES; i++)
+	for (int32_t i = 0; i < MAXWINMODES; i++)
 		CONS_Printf("%2d: %dx%d\n", i, windowedModes[i][0], windowedModes[i][1]);
 }
 
 static void VID_Command_Mode_f (void)
 {
-	INT32 modenum;
+	int32_t modenum;
 
 	if (COM_Argc()!= 2)
 	{
@@ -545,7 +548,7 @@ static void VID_Command_Mode_f (void)
 	}
 }
 
-static void Impl_SetFocused(boolean focused)
+static void Impl_SetFocused(dboolean focused)
 {
 	window_notinfocus = !focused;
 
@@ -564,10 +567,10 @@ static void Impl_SetFocused(boolean focused)
 	}
 }
 
-static INT32 SDLJoyAxis(const Sint16 axis, UINT8 pid)
+static int32_t SDLJoyAxis(const Sint16 axis, uint8_t pid)
 {
 	// -32768 to 32767
-	INT32 raxis = axis / 32;
+	int32_t raxis = axis / 32;
 
 	if (Joystick[pid].bGamepadStyle)
 	{
@@ -642,7 +645,7 @@ static void Impl_HandleWindowEvent(SDL_WindowEvent evt)
 	}
 }
 
-static INT32 Impl_SDL_Keysym_To_Keycode(SDL_KeyboardEvent evt)
+static int32_t Impl_SDL_Keysym_To_Keycode(SDL_KeyboardEvent evt)
 {
 	SDL_Keycode keycode = evt.key;
 	SDL_Scancode scancode = evt.scancode;
@@ -720,15 +723,15 @@ static INT32 Impl_SDL_Keysym_To_Keycode(SDL_KeyboardEvent evt)
 	return Impl_SDL_Scancode_To_Keycode(scancode);
 }
 
-static boolean native_input_active = false;
+static dboolean native_input_active = false;
 
 // used to supress the games shift/alt handling
-boolean I_UseNativeKeyboard(void)
+dboolean I_UseNativeKeyboard(void)
 {
 	return (cv_keyboardlayout.value == 2 && native_input_active);
 }
 
-void I_SetTextInput(boolean enable)
+void I_SetTextInput(dboolean enable)
 {
 	if (!window)
 		return;
@@ -746,7 +749,7 @@ void I_SetTextInput(boolean enable)
 }
 
 // Get the equivalent ASCII (Unicode?) character for a keypress.
-static INT32 GetTypedChar(SDL_KeyboardEvent evt)
+static int32_t GetTypedChar(SDL_KeyboardEvent evt)
 {
 	SDL_Event next_event;
 	SDL_Keycode keycode = evt.key;
@@ -817,7 +820,7 @@ static void Impl_HandleKeyboardEvent(SDL_KeyboardEvent evt, Uint32 type)
 
 static void Impl_HandleMouseMotionEvent(SDL_MouseMotionEvent evt)
 {
-	static boolean firstmove = true;
+	static dboolean firstmove = true;
 
 	if (USE_MOUSEINPUT)
 	{
@@ -1005,11 +1008,11 @@ static void Impl_HandleControllerButtonEvent(SDL_GamepadButtonEvent evt, Uint32 
 		return;
 	}
 
-	UINT8 button = evt.button;
+	uint8_t button = evt.button;
 	if (button >= JOYBUTTONS)
 		return;
 
-	for (INT32 i = 0; i < MAXSPLITSCREENPLAYERS; i++)
+	for (int32_t i = 0; i < MAXSPLITSCREENPLAYERS; i++)
 	{
 		if (controllerInfo[i].dev == NULL || controllerInfo[i].id != evt.which)
 			continue;
@@ -1088,7 +1091,7 @@ static void Impl_HandleControllerSensorEvent(SDL_GamepadSensorEvent evt)
 
 static void Impl_HandleControllerAddEvent(SDL_Event evt)
 {
-	UINT8 i;
+	uint8_t i;
 	SDL_JoystickID joystick_id = evt.gdevice.which;
 
 	if (joystick_id == 0)
@@ -1113,7 +1116,7 @@ static void Impl_HandleControllerAddEvent(SDL_Event evt)
 
 static void Impl_HandleControllerRemoveEvent(SDL_Event evt)
 {
-	UINT8 i;
+	uint8_t i;
 	SDL_JoystickID joystick_id = evt.gdevice.which;
 
 	if (joystick_id == 0)
@@ -1142,12 +1145,20 @@ void I_GetEvent(void)
 	SDL_Event evt;
 	const char* dropped_filedir;
 
-	UINT8 i;
+	uint8_t i;
 
 	mousemovex = mousemovey = 0;
 
 	while (SDL_PollEvent(&evt))
 	{
+		if (renderer)
+		{
+			SDL_ConvertEventToRenderCoordinates(renderer, &evt);
+		}
+
+		if (Impl_ImGui_HandleEvent(&evt))
+			continue;
+
 		switch (evt.type)
 		{
 			// TODO: Move input code out of this file, desperately
@@ -1206,8 +1217,8 @@ void I_GetEvent(void)
 		event.type = ev_mouse;
 		event.device = 0; // TODO device
 		event.data1 = 0;
-		event.data2 = (INT32)lround(mousemovex * ((float)wwidth / (float)vid.width));
-		event.data3 = (INT32)lround(mousemovey * ((float)wheight / (float)vid.height));
+		event.data2 = (int32_t)lround(mousemovex * ((float)wwidth / (float)vid.width));
+		event.data3 = (int32_t)lround(mousemovey * ((float)wheight / (float)vid.height));
 		D_PostEvent(&event);
 	}
 
@@ -1282,7 +1293,7 @@ void I_UpdateNoBlit(void)
 //
 // Returns true if it thinks we can afford to skip this frame
 // from PrBoom's src/SDL/i_video.c
-static inline boolean I_SkipFrame(void)
+static inline dboolean I_SkipFrame(void)
 {
 #if 1
 	// While I fixed the FPS counter bugging out with this,
@@ -1291,7 +1302,7 @@ static inline boolean I_SkipFrame(void)
 	// without game logic changes.
 	return false;
 #else
-	static boolean skip = false;
+	static dboolean skip = false;
 
 	skip = !skip;
 
@@ -1367,18 +1378,24 @@ void I_FinishUpdate(void)
 		ST_AskToJoinEnvelope();
 #endif
 
+	// Process Imgui Frame
+	Impl_ImGui_Frame();
+
+	Impl_ImGui_HandleWindow();
+
 	if (rendermode == render_soft && vid.screens[0])
 	{
+		Impl_ImGui_HandleRender();
 		void *pixels;
 		int pitch;
 		SDL_LockTexture(texture, NULL, &pixels, &pitch);
 		int step = pitch / 4 - vid.width;
-		UINT32 *restrict dst = (UINT32*)pixels;
-		UINT8 *restrict src = vid.screens[0];
-		UINT32 *restrict palette = localPalette;
+		uint32_t *restrict dst = (uint32_t*)pixels;
+		uint8_t *restrict src = vid.screens[0];
+		uint32_t *restrict palette = localPalette;
 		for (int32_t y = 0; y < vid.height; y++)
 		{
-			UINT8 *restrict end = src + vid.width;
+			uint8_t *restrict end = src + vid.width;
 			do *dst++ = palette[*src++];
 			while (src < end);
 			dst += step;
@@ -1387,12 +1404,15 @@ void I_FinishUpdate(void)
 
 		SDL_RenderClear(renderer);
 		SDL_RenderTexture(renderer, texture, &src_rect, NULL);
+		Impl_ImGui_SoftwareRenderDrawData(renderer);
 		SDL_RenderPresent(renderer);
 		Impl_SetSoftwareVsync(cv_vidwait.value);
 	}
 #ifdef HWRENDER
 	else if (rendermode == render_opengl)
 	{
+		Impl_ImGui_HandleRender();
+
 		// Final postprocess step of palette rendering, after everything else has been drawn.
 		if (HWR_ShouldUsePaletteRendering())
 		{
@@ -1411,7 +1431,7 @@ void I_FinishUpdate(void)
 //
 void I_UpdateNoVsync(void)
 {
-	INT32 real_vidwait = cv_vidwait.value;
+	int32_t real_vidwait = cv_vidwait.value;
 	cv_vidwait.value = 0;
 	I_FinishUpdate();
 	cv_vidwait.value = real_vidwait;
@@ -1420,7 +1440,7 @@ void I_UpdateNoVsync(void)
 //
 // I_ReadScreen
 //
-void I_ReadScreen(UINT8 * restrict scr, INT32 scale)
+void I_ReadScreen(uint8_t * restrict scr, int32_t scale)
 {
 	if (rendermode != render_soft)
 		I_Error ("I_ReadScreen: called while in non-software mode");
@@ -1430,10 +1450,10 @@ void I_ReadScreen(UINT8 * restrict scr, INT32 scale)
 			vid.rowbytes, vid.rowbytes);
 	else
 	{
-		UINT8 * restrict source = vid.screens[0];
+		uint8_t * restrict source = vid.screens[0];
 		uintptr_t w = vid.width/scale*scale, h = vid.height/scale*scale;
 
-		// size_t saves a lea + movsxd over INT32. mind your types!
+		// size_t saves a lea + movsxd over int32_t. mind your types!
 		// uintptr_t is even better since it's guaranteed to be the size of a pointer
 		for (uintptr_t y = 0; y < h; y += scale)
 			for (uintptr_t x = 0; x < w; x += scale)
@@ -1457,12 +1477,12 @@ void I_SetPalette(RGBA_t *palette)
 }
 
 // return number of fullscreen + X11 modes
-INT32 VID_NumModes(void)
+int32_t VID_NumModes(void)
 {
 	return MAXWINMODES;
 }
 
-const char *VID_GetModeName(INT32 modeNum)
+const char *VID_GetModeName(int32_t modeNum)
 {
 
 	if (modeNum == -1)
@@ -1474,7 +1494,7 @@ const char *VID_GetModeName(INT32 modeNum)
 	return &vidModeName[modeNum][0];
 }
 
-INT32 VID_GetModeForSize(INT32 w, INT32 h)
+int32_t VID_GetModeForSize(int32_t w, int32_t h)
 {
 	int i;
 	for (i = 0; i < MAXWINMODES; i++)
@@ -1487,7 +1507,7 @@ INT32 VID_GetModeForSize(INT32 w, INT32 h)
 	// did not find mode from list, make custom resolution if the values somewhat make sense
 	// opengl mode does not mind about max resolution defined in screen.h
 	// if not using opengl, check against the maximum as well
-	if ((w >= BASEVIDWIDTH && h >= BASEVIDHEIGHT) &&
+	if ((w >= MINVIDWIDTH && h >= MINVIDHEIGHT) &&
 		(rendermode != render_none || (w <= MAXVIDWIDTH && h <= MAXVIDHEIGHT)))
 	{
 		custom_width = w;
@@ -1521,9 +1541,9 @@ void VID_CheckGLLoaded(rendermode_t oldrender)
 #endif
 }
 
-boolean VID_CheckRenderer(void)
+dboolean VID_CheckRenderer(void)
 {
-	boolean rendererchanged = false;
+	dboolean rendererchanged = false;
 
 #ifdef HWRENDER
 	rendermode_t oldrenderer = rendermode;
@@ -1590,7 +1610,7 @@ boolean VID_CheckRenderer(void)
 	return rendererchanged;
 }
 
-INT32 VID_SetMode(INT32 modeNum)
+int32_t VID_SetMode(int32_t modeNum)
 {
 	SDLdoUngrabMouse();
 
@@ -1668,7 +1688,7 @@ static SDL_Window *Impl_CreateWindow(void)
 #ifdef COMMITVERSION
 	{
 		char versionstring[256];
-		sprintf(versionstring, "BlanKart Indev %s", comprevision);
+		snprintf(versionstring, sizeof(versionstring), "BlanKart Indev %s", comprevision);
 
 		win = SDL_CreateWindow(versionstring, vid.width, vid.height, flags);
 	}
@@ -1682,7 +1702,7 @@ static SDL_Window *Impl_CreateWindow(void)
 		return NULL;
 	}
 
-	SDL_SetWindowMinimumSize(win, BASEVIDWIDTH, BASEVIDHEIGHT);
+	SDL_SetWindowMinimumSize(win, MINVIDWIDTH, MINVIDHEIGHT);
 	SDL_SetWindowMaximumSize(win, MAXVIDWIDTH, MAXVIDHEIGHT);
 
 #ifdef USE_WINDOW_ICON
@@ -1769,7 +1789,7 @@ void I_StartupGraphics(void)
 	// Takes priority over the config.
 	if (M_CheckParm("-renderer"))
 	{
-		INT32 i = 0;
+		int32_t i = 0;
 		CV_PossibleValue_t *renderer_list = cv_renderer_t;
 		const char *modeparm = M_GetNextParm();
 		while (renderer_list[i].strvalue)
@@ -1823,8 +1843,8 @@ void I_StartupGraphics(void)
 
 	// Create window
 	// Default size for startup
-	vid.width = BASEVIDWIDTH;
-	vid.height = BASEVIDHEIGHT;
+	vid.width = MINVIDWIDTH;
+	vid.height = MINVIDHEIGHT;
 
 	VID_SetMode(VID_GetModeForSize(vid.width, vid.height));
 
@@ -1861,6 +1881,8 @@ static void Impl_InitOpenGL(void)
 
 void I_ShutdownGraphics(void)
 {
+	Impl_ImGui_DestroyContext();
+
 #ifdef USE_WINDOW_ICON
 	if (icoSurface)
 		SDL_DestroySurface(icoSurface);
@@ -1889,9 +1911,11 @@ void I_ShutdownGraphics(void)
 	if (SDL_WasInit(SDL_INIT_VIDEO) == SDL_INIT_VIDEO)
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 	framebuffer = false;
+
+
 }
 
-UINT32 I_GetRefreshRate(void)
+uint32_t I_GetRefreshRate(void)
 {
 	// Moved to VID_GetRefreshRate.
 	// Precalculating it like that won't work as

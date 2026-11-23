@@ -17,36 +17,34 @@
 #include "p_local.h"
 #include "k_waypoint.h" // lol
 
-enum waypointvars {
-	waypointvars_valid = 0,
-	waypointvars_mobj,
-	waypointvars_x,
-	waypointvars_y,
-	waypointvars_z,
-	waypointvars_onaline,
-	waypointvars_nextwaypoints,
-	waypointvars_prevwaypoints,
-	waypointvars_nextwaypointdistances,
-	waypointvars_prevwaypointdistances,
-	waypointvars_numnextwaypoints,
-	waypointvars_numprevwaypoints,
+// waypointvars_ fields
+#define WAYPOINTVARSFIELDS(X) \
+	X(valid) \
+	X(mobj) \
+	X(x) \
+	X(y) \
+	X(z) \
+	X(onaline) \
+	X(nextwaypoints) \
+	X(prevwaypoints) \
+	X(nextwaypointdistances) \
+	X(prevwaypointdistances) \
+	X(numnextwaypoints) \
+	X(numprevwaypoints)
+
+enum waypointvars
+{
+#define ENUMITEM(name) waypointvars_##name,
+	WAYPOINTVARSFIELDS(ENUMITEM)
 };
 
 static const char *const waypointvars_opt[] = {
-	"valid",
-	"mobj",
-	"x",
-	"y",
-	"z",
-	"onaline",
-	"nextwaypoints",
-	"prevwaypoints",
-	"nextwaypointdistances",
-	"prevwaypointdistances",
-	"numnextwaypoints",
-	"numprevwaypoints",
-	NULL
+#define ENUMITEMNAME(name) #name,
+	WAYPOINTVARSFIELDS(ENUMITEMNAME)
+	NULL,
 };
+#undef ENUMITEM
+#undef ENUMITEMNAME
 
 #define RNOFIELD luaL_error(L, LUA_QL("waypoint_t") " has no field named " LUA_QS, field)
 #define RNOSET luaL_error(L, LUA_QL("waypoint_t") " field " LUA_QS " cannot be set.", field)
@@ -64,7 +62,7 @@ static int waypoint_get(lua_State *L)
 		switch (field)
 		{
 			case waypointvars_valid:
-				lua_pushboolean(L, false);
+				lua_pushdboolean(L, false);
 				return 1;
 			default:
 				return LUA_ErrInvalid(L, "waypoint_t");
@@ -81,7 +79,7 @@ static int waypoint_get(lua_State *L)
 	switch (field)
 	{
 		case waypointvars_valid:
-			lua_pushboolean(L, true);
+			lua_pushdboolean(L, true);
 			break;
 		case waypointvars_mobj:
 			return RNOGET;
@@ -104,7 +102,7 @@ static int waypoint_get(lua_State *L)
 				lua_pushnil(L);
 			break;
 		case waypointvars_onaline:
-			lua_pushboolean(L, waypoint->onaline);
+			lua_pushdboolean(L, waypoint->onaline);
 			break;
 		case waypointvars_nextwaypoints:
 			lua_createtable(L, waypoint->numnextwaypoints, 0);

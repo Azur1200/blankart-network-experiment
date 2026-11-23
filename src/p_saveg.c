@@ -50,11 +50,13 @@
 #include "k_itemlist.hpp"
 #include "k_vote.h"
 
+#include "cvector.h"
+
 #include <tracy/tracy/TracyC.h>
 
 savedata_t savedata;
 
-static UINT8 P_SyncUINT8(savebuffer_t *save, UINT8 v)
+static uint8_t P_SyncUINT8(savebuffer_t *save, uint8_t v)
 {
 	if (save->write)
 	{
@@ -65,18 +67,18 @@ static UINT8 P_SyncUINT8(savebuffer_t *save, UINT8 v)
 		return READUINT8(save->p);
 }
 
-static SINT8 P_SyncSINT8(savebuffer_t *save, SINT8 v)
+static int8_t P_SyncSINT8(savebuffer_t *save, int8_t v)
 {
 	if (save->write)
 	{
-		WRITESINT8(save->p,v);
+		WRITEINT8(save->p,v);
 		return v;
 	}
 	else
-		return READSINT8(save->p);
+		return READINT8(save->p);
 }
 
-static UINT16 P_SyncUINT16(savebuffer_t *save, UINT16 v)
+static uint16_t P_SyncUINT16(savebuffer_t *save, uint16_t v)
 {
 	if (save->write)
 	{
@@ -87,7 +89,7 @@ static UINT16 P_SyncUINT16(savebuffer_t *save, UINT16 v)
 		return READUINT16(save->p);
 }
 
-static INT16 P_SyncINT16(savebuffer_t *save, INT16 v)
+static int16_t P_SyncINT16(savebuffer_t *save, int16_t v)
 {
 	if (save->write)
 	{
@@ -98,7 +100,7 @@ static INT16 P_SyncINT16(savebuffer_t *save, INT16 v)
 		return READINT16(save->p);
 }
 
-static UINT32 P_SyncUINT32(savebuffer_t *save, UINT32 v)
+static uint32_t P_SyncUINT32(savebuffer_t *save, uint32_t v)
 {
 	if (save->write)
 	{
@@ -109,7 +111,7 @@ static UINT32 P_SyncUINT32(savebuffer_t *save, UINT32 v)
 		return READUINT32(save->p);
 }
 
-static INT32 P_SyncINT32(savebuffer_t *save, INT32 v)
+static int32_t P_SyncINT32(savebuffer_t *save, int32_t v)
 {
 	if (save->write)
 	{
@@ -120,7 +122,7 @@ static INT32 P_SyncINT32(savebuffer_t *save, INT32 v)
 		return READINT32(save->p);
 }
 
-static UINT64 P_SyncUINT64(savebuffer_t *save, UINT32 v)
+static uint64_t P_SyncUINT64(savebuffer_t *save, uint32_t v)
 {
 	if (save->write)
 	{
@@ -131,7 +133,7 @@ static UINT64 P_SyncUINT64(savebuffer_t *save, UINT32 v)
 		return READUINT64(save->p);
 }
 
-static INT64 P_SyncINT64(savebuffer_t *save, INT32 v)
+static int64_t P_SyncINT64(savebuffer_t *save, int32_t v)
 {
 	if (save->write)
 	{
@@ -213,7 +215,7 @@ static void P_SyncMem(savebuffer_t *save, void *s, size_t n)
 
 static player_t *P_SyncPlayer(savebuffer_t *save, player_t *player)
 {
-	UINT8 playernum = P_SyncUINT8(save, player != NULL ? player - players : UINT8_MAX);
+	uint8_t playernum = P_SyncUINT8(save, player != NULL ? player - players : UINT8_MAX);
 
 	if (save->write)
 		return player;
@@ -228,7 +230,7 @@ static player_t *P_SyncPlayer(savebuffer_t *save, player_t *player)
 
 static state_t *P_SyncState(savebuffer_t *save, state_t *state)
 {
-	UINT16 statenum = P_SyncUINT16(save, state != NULL ? state - states : UINT16_MAX);
+	uint16_t statenum = P_SyncUINT16(save, state != NULL ? state - states : UINT16_MAX);
 
 	if (save->write)
 		return state;
@@ -243,7 +245,7 @@ static state_t *P_SyncState(savebuffer_t *save, state_t *state)
 
 static line_t *P_SyncLine(savebuffer_t *save, line_t *line)
 {
-	UINT32 linenum = P_SyncUINT32(save, line != NULL ? line - lines : UINT32_MAX);
+	uint32_t linenum = P_SyncUINT32(save, line != NULL ? line - lines : UINT32_MAX);
 
 	if (save->write)
 		return line;
@@ -258,7 +260,7 @@ static line_t *P_SyncLine(savebuffer_t *save, line_t *line)
 
 static sector_t *P_SyncSector(savebuffer_t *save, sector_t *sector)
 {
-	UINT32 sectornum = P_SyncUINT32(save, sector != NULL ? sector - sectors : UINT32_MAX);
+	uint32_t sectornum = P_SyncUINT32(save, sector != NULL ? sector - sectors : UINT32_MAX);
 
 	if (save->write)
 		return sector;
@@ -273,7 +275,7 @@ static sector_t *P_SyncSector(savebuffer_t *save, sector_t *sector)
 
 static pslope_t *P_SyncSlope(savebuffer_t *save, pslope_t *slope)
 {
-	UINT16 slopeid = P_SyncUINT16(save, slope != NULL ? slope->id : UINT16_MAX);
+	uint16_t slopeid = P_SyncUINT16(save, slope != NULL ? slope->id : UINT16_MAX);
 
 	if (save->write)
 		return slope;
@@ -290,7 +292,7 @@ static pslope_t *P_SyncSlope(savebuffer_t *save, pslope_t *slope)
 static ffloor_t *P_SyncFFloor(savebuffer_t *save, ffloor_t *fof)
 {
 	sector_t *sec = P_SyncSector(save, fof ? fof->target : NULL);
-	UINT16 id = P_SyncUINT16(save, P_GetFFloorID(fof));
+	uint16_t id = P_SyncUINT16(save, P_GetFFloorID(fof));
 
 	if (save->write)
 		return fof;
@@ -306,7 +308,7 @@ static ffloor_t *P_SyncFFloor(savebuffer_t *save, ffloor_t *fof)
 
 static terrain_t *P_SyncTerrain(savebuffer_t *save, terrain_t *terrain)
 {
-	UINT32 terrain_index = P_SyncUINT32(save, terrain != NULL ? K_GetTerrainHeapIndex(terrain) : UINT32_MAX);
+	uint32_t terrain_index = P_SyncUINT32(save, terrain != NULL ? K_GetTerrainHeapIndex(terrain) : UINT32_MAX);
 
 	if (save->write)
 		return terrain;
@@ -336,7 +338,7 @@ static void P_RelinkMobj(savebuffer_t *save, mobj_t **ptr)
 	if (save->write)
 		return;
 
-	UINT32 mobjnum = (UINT32)(uintptr_t)*ptr;
+	uint32_t mobjnum = (uint32_t)(uintptr_t)*ptr;
 	*ptr = NULL;
 
 	if (mobjnum == 0)
@@ -367,7 +369,7 @@ static void P_RelinkWaypoint(savebuffer_t *save, waypoint_t **ptr)
 	if (save->write)
 		return;
 
-	UINT32 index = (UINT32)(uintptr_t)*ptr;
+	uint32_t index = (uint32_t)(uintptr_t)*ptr;
 	*ptr = NULL;
 
 	if (index == UINT32_MAX)
@@ -384,14 +386,14 @@ static void P_RelinkWaypoint(savebuffer_t *save, waypoint_t **ptr)
 // can be used without caveats (assuming world is synced before thinkers)
 
 #define SYNC2(out, in) out = _Generic(in, \
-	SINT8: P_SyncSINT8, \
-	INT16: P_SyncINT16, \
-	INT32: P_SyncINT32, \
-	INT64: P_SyncINT64, \
-	UINT8: P_SyncUINT8, \
-	UINT16: P_SyncUINT16, \
-	UINT32: P_SyncUINT32, \
-	UINT64: P_SyncUINT64, \
+	int8_t: P_SyncSINT8, \
+	int16_t: P_SyncINT16, \
+	int32_t: P_SyncINT32, \
+	int64_t: P_SyncINT64, \
+	uint8_t: P_SyncUINT8, \
+	uint16_t: P_SyncUINT16, \
+	uint32_t: P_SyncUINT32, \
+	uint64_t: P_SyncUINT64, \
 	player_t *: P_SyncPlayer, \
 	state_t *: P_SyncState, \
 	ffloor_t *: P_SyncFFloor, \
@@ -405,7 +407,7 @@ static void P_RelinkWaypoint(savebuffer_t *save, waypoint_t **ptr)
 #define SYNCAS(t, v) SYNC2(v, (t)v)
 
 #define SYNCBOOLEAN(v) v = _Generic(v, \
-	boolean: P_SyncUINT8 \
+	dboolean: P_SyncUINT8 \
 )(save, v)
 
 // SYNC AND RELINK MACROS
@@ -434,29 +436,78 @@ static void P_RelinkWaypoint(savebuffer_t *save, waypoint_t **ptr)
 #define ARCHIVEBLOCK_WAYPOINTS	0x7F46498F
 
 // Specialized netsynch markers
-#define PLYRSYNC_ITEMLIST (1)
+#define PLYRSYNC_TOKEN (0x504C0000) // Upper bytes: "PL"
+#define PLYRSYNC_ITEMLIST (PLYRSYNC_TOKEN|1)
+#define PLYRSYNC_RANKPTLOG (PLYRSYNC_TOKEN|2)
+
+#define WYPTSYNC_TOKEN (0x57500000) // Upper bytes: "WP"
+#define WYPTSYNC_OLDGRADE (WYPTSYNC_TOKEN|1) // legacygradelap
+
+static uint32_t P_SyncRankScoreLog(savebuffer_t* save, int32_t pid)
+{
+	uint32_t buffer_size = 0;
+	uint32_t i = 0;
+
+	if (save->write)
+	{
+		buffer_size = cvector_size(rankscore_tracker[pid]);
+
+		// First, write the size of the buffer we're about to send over.
+		WRITEUINT32(save->p, buffer_size);
+
+		// Then, comb through the list and write every entry in it to the save buffer.
+		for (i = 0; i < buffer_size; i++)
+		{
+			WRITEINT32(save->p, rankscore_tracker[pid][i]);
+		}
+
+		return buffer_size;
+	}
+	else
+	{
+		// Get the buffer size.
+		buffer_size = READUINT32(save->p);
+
+		cvector_resize(rankscore_tracker[pid], buffer_size, 0);
+
+		int32_t this_rankscore = 0;
+
+		for (i = 0; i < buffer_size; i++)
+		{
+			// Loop through the save buffer and write everything we find into the
+			// rankscore tracker.
+			this_rankscore = READUINT32(save->p);
+
+			rankscore_tracker[pid][i] = this_rankscore;
+		}
+
+		return buffer_size;
+	}
+
+	return 0;
+}
 
 static inline void P_ArchivePlayer(savebuffer_t *save)
 {
 	const player_t *player = &players[consoleplayer];
-	INT16 skininfo = player->skin;
-	SINT8 pllives = player->lives;
+	int16_t skininfo = player->skin;
+	int8_t pllives = player->lives;
 	if (pllives < startinglivesbalance[numgameovers]) // Bump up to 3 lives if the player
 		pllives = startinglivesbalance[numgameovers]; // has less than that.
 
 	WRITEUINT16(save->p, skininfo);
 	WRITEUINT8(save->p, numgameovers);
-	WRITESINT8(save->p, pllives);
+	WRITEINT8(save->p, pllives);
 	WRITEUINT32(save->p, player->score);
 }
 
 static inline void P_UnArchivePlayer(savebuffer_t *save)
 {
-	INT16 skininfo = READUINT16(save->p);
+	int16_t skininfo = READUINT16(save->p);
 	savedata.skin = skininfo;
 
 	savedata.numgameovers = READUINT8(save->p);
-	savedata.lives = READSINT8(save->p);
+	savedata.lives = READINT8(save->p);
 	savedata.score = READUINT32(save->p);
 }
 
@@ -464,14 +515,14 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 {
 	TracyCZone(__zone, true);
 
-	INT32 i, j;
+	int32_t i, j;
 
 	if (P_SyncUINT32(save, ARCHIVEBLOCK_PLAYERS) != ARCHIVEBLOCK_PLAYERS)
 		I_Error("Bad $$$.sav at archive block Players");
 
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
-		SYNCAS(SINT8, adminplayers[i]);
+		SYNCAS(int8_t, adminplayers[i]);
 
 		for (j = 0; j < PWRLV_NUMTYPES; j++)
 		{
@@ -521,6 +572,53 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		{
 			SYNC(players[i].availabilities[j]);
 		}
+
+		//////////////////////
+		// Player Rank Data //
+		//////////////////////
+		// Rankscore Trackers
+		if (P_SyncUINT32(save, ((rankscore_tracker[i] != NULL) ? PLYRSYNC_RANKPTLOG : 0)))
+		{
+			P_SyncRankScoreLog(save, i);
+		}
+		// Ranklog
+		SYNC(players[i].ranklog.numhitconfirms);
+		// Not using a loop for driftboostcount for micro-optimization reasons
+		SYNC(players[i].ranklog.driftboostcount[0]);
+		SYNC(players[i].ranklog.driftboostcount[1]);
+		SYNC(players[i].ranklog.driftboostcount[2]);
+		SYNC(players[i].ranklog.driftboostcount[3]);
+		SYNC(players[i].ranklog.leaderscore);
+		SYNC(players[i].ranklog.potentialbestscore);
+		SYNC(players[i].ranklog.realvspotential);
+		SYNC(players[i].ranklog.spbattack);
+		SYNC(players[i].ranklog.startboostgrading);
+		SYNC(players[i].ranklog.posgrading);
+		SYNC(players[i].ranklog.gaining);
+		SYNC(players[i].ranklog.timeoffroadcurrent);
+		SYNC(players[i].ranklog.timeoffroadtotal);
+		SYNC(players[i].ranklog.wallbonks);
+		SYNC(players[i].ranklog.hitdamagingsector);
+		SYNC(players[i].ranklog.numrespawns);
+		SYNC(players[i].ranklog.ijustgothitasshole);
+		SYNC(players[i].ranklog.numlapgrades);
+		SYNCBOOLEAN(players[i].ranklog.lapwasgraded);
+		SYNCBOOLEAN(players[i].ranklog.prankeligible);
+		// Rankscore Factor
+		SYNC(players[i].rankscorefactor.posgradescore);
+		SYNC(players[i].rankscorefactor.finishgrading);
+		SYNC(players[i].rankscorefactor.hitbonus);
+		SYNC(players[i].rankscorefactor.driftbonus);
+		SYNC(players[i].rankscorefactor.spbattackbonus);
+		SYNC(players[i].rankscorefactor.offroadpenalty);
+		SYNC(players[i].rankscorefactor.wallpenalty);
+		SYNC(players[i].rankscorefactor.hazardpenalty);
+		SYNC(players[i].rankscorefactor.respawnpenalty);
+		SYNC(players[i].rankscorefactor.potential);
+		// Rankscores and Final Rank
+		SYNC(players[i].rankscore);
+		SYNC(players[i].realrankscore);
+		SYNC(players[i].ranktier);
 
 		SYNC(players[i].score);
 		SYNC(players[i].lives);
@@ -620,6 +718,9 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		RSYNC(players[i].nextwaypoint);
 		SYNCBOOLEAN(players[i].onbadwaypoint);
 		SYNC(players[i].bigwaypointgap);
+		SYNC(players[i].progressthrumap);
+		SYNC(players[i].progressdelta);
+		SYNCBOOLEAN(players[i].progressupdate);
 		SYNC(players[i].airtime);
 		SYNC(players[i].startboost);
 
@@ -636,6 +737,9 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].flipovertimer);
 		SYNC(players[i].flipoverangle);
 		SYNC(players[i].squishedtimer);
+		SYNC(players[i].forceoldsquish);
+		SYNC(players[i].incontrol);
+		SYNC(players[i].pitblame);
 		SYNC(players[i].crash_state);
 		SYNC(players[i].crash_rot);
 		SYNC(players[i].crash_yaw);
@@ -646,10 +750,12 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].crash_zoffset_lerp);
 		SYNC(players[i].crash_side);
 		SYNCBOOLEAN(players[i].crash_bumpme);
+		SYNC(players[i].crash_speed);
 		SYNC(players[i].crashtimer);
 		SYNC(players[i].instashield);
 		SYNC(players[i].wipeoutslow);
 		SYNC(players[i].justbumped);
+		SYNC(players[i].justshoved);
 		SYNCBOOLEAN(players[i].noclip);
 
 		SYNC(players[i].driftmode);
@@ -672,6 +778,7 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].recoverydashcharge);
 		SYNC(players[i].recoverydash);
 
+		SYNCBOOLEAN(players[i].cansliptide);
 		SYNC(players[i].aizdriftstrat);
 		SYNC(players[i].aizdrifttilt);
 		SYNC(players[i].aizdriftturn);
@@ -776,6 +883,7 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].realsneakertimer);
 		SYNC(players[i].floorboost);
 		SYNC(players[i].chaintimer);
+		SYNC(players[i].panelgraze);
 
 		SYNC(players[i].boostcharge);
 
@@ -904,10 +1012,13 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].keepstuff.growshrinktimer);
 		SYNC(players[i].keepstuff.flametimer);
 
-		SYNC(players[i].itemreservetype);
-		SYNC(players[i].itemreserveamount);
+		SYNC(players[i].subitemtype);
+		SYNC(players[i].subitemamount);
 
 		SYNC(players[i].dashareapower);
+
+		SYNC(players[i].postspawnsectordamage);
+		SYNCBOOLEAN(players[i].accelprompt);
 	}
 	TracyCZoneEnd(__zone);
 }
@@ -916,8 +1027,8 @@ static void P_NetSyncParties(savebuffer_t *save)
 {
 	TracyCZone(__zone, true);
 
-	INT32 i, k;
-	UINT8 partySize;
+	int32_t i, k;
+	uint8_t partySize;
 
 	if (P_SyncUINT32(save, ARCHIVEBLOCK_PARTIES) != ARCHIVEBLOCK_PARTIES)
 		I_Error("Bad $$$.sav at archive block Parties");
@@ -972,7 +1083,7 @@ static void P_NetSyncParties(savebuffer_t *save)
 
 static void P_NetSyncRoundQueue(savebuffer_t *save)
 {
-	UINT8 i;
+	uint8_t i;
 
 	if (P_SyncUINT32(save, ARCHIVEBLOCK_ROUNDQUEUE) != ARCHIVEBLOCK_ROUNDQUEUE)
 		I_Error("Bad $$$.sav at archive block RoundQueue");
@@ -1003,15 +1114,15 @@ static void P_NetSyncRoundQueue(savebuffer_t *save)
 ///
 
 static extracolormap_t *net_colormaps = NULL;
-static UINT32 num_net_colormaps = 0;
-static UINT32 num_ffloors = 0; // for loading
+static uint32_t num_net_colormaps = 0;
+static uint32_t num_ffloors = 0; // for loading
 
 // Copypasta from r_data.c AddColormapToList
 // But also check for equality and return the matching index
-static UINT32 CheckAddNetColormapToList(extracolormap_t *extra_colormap)
+static uint32_t CheckAddNetColormapToList(extracolormap_t *extra_colormap)
 {
 	extracolormap_t *exc, *exc_prev = NULL;
-	UINT32 i = 0;
+	uint32_t i = 0;
 
 	if (!net_colormaps)
 	{
@@ -1037,7 +1148,7 @@ static UINT32 CheckAddNetColormapToList(extracolormap_t *extra_colormap)
 	return i;
 }
 
-static extracolormap_t *GetNetColormapFromList(UINT32 index)
+static extracolormap_t *GetNetColormapFromList(uint32_t index)
 {
 	// For loading, we have to be tricky:
 	// We load the sectors BEFORE knowing the colormap values
@@ -1046,7 +1157,7 @@ static extracolormap_t *GetNetColormapFromList(UINT32 index)
 	// Then when we load the color data, we set up the dummy colormaps
 
 	extracolormap_t *exc, *last_exc = NULL;
-	UINT32 i = 0;
+	uint32_t i = 0;
 
 	if (!net_colormaps) // initialize our list
 		net_colormaps = R_CreateDefaultColormap(false);
@@ -1064,7 +1175,7 @@ static extracolormap_t *GetNetColormapFromList(UINT32 index)
 	if (index >= numsectors*3 + num_ffloors)
 		// if every sector had a unique colormap change AND a fade color thinker which has two colormap entries
 		// AND every ffloor had a fade FOF thinker with one colormap entry
-		I_Error("Colormap %d from server is too high for sectors %d", index, (UINT32)numsectors);
+		I_Error("Colormap %d from server is too high for sectors %d", index, (uint32_t)numsectors);
 
 	// our index doesn't exist, so just make the entry
 	for (; i <= index; i++)
@@ -1103,7 +1214,7 @@ static void P_NetSyncColormaps(savebuffer_t *save)
 	// dummy colormaps. Now that we are loading the color data,
 	// set up the dummies.
 	extracolormap_t *exc, *existing_exc = NULL, *exc_next = NULL;
-	UINT32 i = 0;
+	uint32_t i = 0;
 
 	SYNC(num_net_colormaps);
 
@@ -1133,8 +1244,8 @@ static void P_NetSyncColormaps(savebuffer_t *save)
 		}
 		else
 		{
-			UINT8 fadestart, fadeend, flags;
-			INT32 rgba, fadergba;
+			uint8_t fadestart, fadeend, flags;
+			int32_t rgba, fadergba;
 #ifdef EXTRACOLORMAPLUMPS
 			char lumpname[9];
 #endif
@@ -1282,9 +1393,9 @@ enum ffloordiff_e
 	FD_ALPHA,
 };
 
-static boolean P_SectorArgsEqual(const sector_t *sc, const sector_t *spawnsc)
+static dboolean P_SectorArgsEqual(const sector_t *sc, const sector_t *spawnsc)
 {
-	UINT8 i;
+	uint8_t i;
 	for (i = 0; i < NUM_SCRIPT_ARGS; i++)
 		if (sc->args[i] != spawnsc->args[i])
 			return false;
@@ -1292,16 +1403,21 @@ static boolean P_SectorArgsEqual(const sector_t *sc, const sector_t *spawnsc)
 	return true;
 }
 
-static boolean P_SectorStringArgsEqual(const sector_t *sc, const sector_t *spawnsc)
+static dboolean P_SectorStringArgsEqual(const sector_t *sc, const sector_t *spawnsc)
 {
-	UINT8 i;
+	uint8_t i;
 	for (i = 0; i < NUM_SCRIPT_STRINGARGS; i++)
 	{
-		if (!sc->stringargs[i])
-			return !spawnsc->stringargs[i];
-
-		if (!fastcmp(sc->stringargs[i], spawnsc->stringargs[i]))
-			return false;
+		if (sc->stringargs[i] == NULL || spawnsc->stringargs[i] == NULL)
+		{
+			if (sc->stringargs[i] != spawnsc->stringargs[i])
+				return false;
+		}
+		else
+		{
+			if (strcmp(sc->stringargs[i], spawnsc->stringargs[i]))
+				return false;
+		}
 	}
 
 	return true;
@@ -1346,9 +1462,9 @@ enum linediff_e
 // if diff includes b, sync v, else if in read mode, set v to d(efault)
 #define SYNCDEF(b, v, d) (GETB(b) ? SYNC(v) : !save->write ? (v = d) : (void)0)
 
-static boolean P_LineArgsEqual(const line_t *li, const line_t *spawnli)
+static dboolean P_LineArgsEqual(const line_t *li, const line_t *spawnli)
 {
-	UINT8 i;
+	uint8_t i;
 	for (i = 0; i < NUM_SCRIPT_ARGS; i++)
 		if (li->args[i] != spawnli->args[i])
 			return false;
@@ -1356,23 +1472,28 @@ static boolean P_LineArgsEqual(const line_t *li, const line_t *spawnli)
 	return true;
 }
 
-static boolean P_LineStringArgsEqual(const line_t *li, const line_t *spawnli)
+static dboolean P_LineStringArgsEqual(const line_t *li, const line_t *spawnli)
 {
-	UINT8 i;
+	uint8_t i;
 	for (i = 0; i < NUM_SCRIPT_STRINGARGS; i++)
 	{
-		if (!li->stringargs[i])
-			return !spawnli->stringargs[i];
-
-		if (!fastcmp(li->stringargs[i], spawnli->stringargs[i]))
-			return false;
+		if (li->stringargs[i] == NULL || spawnli->stringargs[i] == NULL)
+		{
+			if (li->stringargs[i] != spawnli->stringargs[i])
+				return false;
+		}
+		else
+		{
+			if (strcmp(li->stringargs[i], spawnli->stringargs[i]))
+				return false;
+		}
 	}
 
 	return true;
 }
 
 // Check if any of the sector's FOFs differ from how they spawned
-static boolean CheckFFloorDiff(const sector_t *ss)
+static dboolean CheckFFloorDiff(const sector_t *ss)
 {
 	ffloor_t *rover;
 
@@ -1394,8 +1515,8 @@ static void SyncFFloors(savebuffer_t *save, const sector_t *ss)
 {
 	size_t j = 0; // ss->ffloors is saved as ffloor #0, ss->ffloors->next is #1, etc
 	ffloor_t *rover;
-	UINT16 fflr_i; // saved ffloor "number" of next modified ffloor
-	UINT8 diff[1];
+	uint16_t fflr_i; // saved ffloor "number" of next modified ffloor
+	uint8_t diff[1];
 
 	if (!save->write)
 		fflr_i = READUINT16(save->p); // get first modified ffloor's number ready
@@ -1435,7 +1556,7 @@ static void SyncFFloors(savebuffer_t *save, const sector_t *ss)
 		WRITEUINT16(save->p, 0xffff);
 }
 
-static void DiffSectors(const sector_t *ss, const sector_t *spawnss, UINT8 diff[])
+static void DiffSectors(const sector_t *ss, const sector_t *spawnss, uint8_t diff[])
 {
 	DIFFNE(ss, floorheight, SD_FLOORHT);
 	DIFFNE(ss, ceilingheight, SD_CEILHT);
@@ -1489,7 +1610,7 @@ static void SyncSectors(savebuffer_t *save)
 {
 	size_t i = 0, j = 0;
 	sector_t *sec;
-	UINT8 diff[(SD__MAX>>3) + 1];
+	uint8_t diff[(SD__MAX>>3) + 1];
 
 	for (i = 0;; i++)
 	{
@@ -1510,7 +1631,7 @@ static void SyncSectors(savebuffer_t *save)
 				continue;
 		}
 
-		SYNCAS(UINT16, i);
+		SYNCAS(uint16_t, i);
 
 		if (i == 0xffff)
 			break;
@@ -1622,38 +1743,21 @@ static void SyncSectors(savebuffer_t *save)
 		{
 			for (j = 0; j < NUM_SCRIPT_STRINGARGS; j++)
 			{
-				if (save->write)
+				size_t len = P_SyncINT32(save, sec->stringargs[j] ? strlen(sec->stringargs[j]) : 0);
+				if (!len)
 				{
-					size_t len, k;
-
-					if (!sec->stringargs[j])
+					if (!save->write)
 					{
-						WRITEINT32(save->p, 0);
-						continue;
+						Z_Free(sec->stringargs[j]);
+						sec->stringargs[j] = NULL;
 					}
-
-					len = strlen(sec->stringargs[j]);
-					WRITEINT32(save->p, len);
-					for (k = 0; k < len; k++)
-						WRITECHAR(save->p, sec->stringargs[j][k]);
+					continue;
 				}
-				else
-				{
-					size_t len = READINT32(save->p);
-					size_t k;
 
-					if (!len)
-					{
-						Z_Free(sectors[i].stringargs[j]);
-						sectors[i].stringargs[j] = NULL;
-						continue;
-					}
-
-					sectors[i].stringargs[j] = Z_Realloc(sectors[i].stringargs[j], len + 1, PU_LEVEL, NULL);
-					for (k = 0; k < len; k++)
-						sectors[i].stringargs[j][k] = READCHAR(save->p);
-					sectors[i].stringargs[j][len] = '\0';
-				}
+				if (!save->write)
+					sec->stringargs[j] = Z_Realloc(sec->stringargs[j], len + 1, PU_LEVEL, NULL);
+				P_SyncMem(save, sec->stringargs[j], len);
+				sec->stringargs[j][len] = '\0';
 			}
 		}
 
@@ -1676,7 +1780,7 @@ static void SyncSectors(savebuffer_t *save)
 	}
 }
 
-static void DiffLines(const line_t *li, const line_t *spawnli, UINT8 diff[])
+static void DiffLines(const line_t *li, const line_t *spawnli, uint8_t diff[])
 {
 	const side_t *si, *spawnsi;
 
@@ -1719,7 +1823,7 @@ static void SyncLines(savebuffer_t *save)
 	size_t i = 0, j = 0;
 	line_t *li;
 	side_t *si;
-	UINT8 diff[(LD__MAX>>3)+1];
+	uint8_t diff[(LD__MAX>>3)+1];
 
 	for (i = 0;; i++)
 	{
@@ -1740,7 +1844,7 @@ static void SyncLines(savebuffer_t *save)
 				continue;
 		}
 
-		SYNCAS(UINT16, i);
+		SYNCAS(uint16_t, i);
 
 		if (i == 0xffff)
 			break;
@@ -1806,43 +1910,23 @@ static void SyncLines(savebuffer_t *save)
 		}
 		if (GETB(LD_STRINGARGS))
 		{
-			if (save->write)
+			for (j = 0; j < NUM_SCRIPT_STRINGARGS; j++)
 			{
-				for (j = 0; j < NUM_SCRIPT_STRINGARGS; j++)
+				size_t len = P_SyncINT32(save, li->stringargs[j] ? strlen(li->stringargs[j]) : 0);
+				if (!len)
 				{
-					size_t len, k;
-
-					if (!li->stringargs[j])
-					{
-						WRITEINT32(save->p, 0);
-						continue;
-					}
-
-					len = strlen(li->stringargs[j]);
-					WRITEINT32(save->p, len);
-					for (k = 0; k < len; k++)
-						WRITECHAR(save->p, li->stringargs[j][k]);
-				}
-			}
-			else
-			{
-				for (j = 0; j < NUM_SCRIPT_STRINGARGS; j++)
-				{
-					size_t len = READINT32(save->p);
-					size_t k;
-
-					if (!len)
+					if (!save->write)
 					{
 						Z_Free(li->stringargs[j]);
 						li->stringargs[j] = NULL;
-						continue;
 					}
-
-					li->stringargs[j] = Z_Realloc(li->stringargs[j], len + 1, PU_LEVEL, NULL);
-					for (k = 0; k < len; k++)
-						li->stringargs[j][k] = READCHAR(save->p);
-					li->stringargs[j][len] = '\0';
+					continue;
 				}
+
+				if (!save->write)
+					li->stringargs[j] = Z_Realloc(li->stringargs[j], len + 1, PU_LEVEL, NULL);
+				P_SyncMem(save, li->stringargs[j], len);
+				li->stringargs[j][len] = '\0';
 			}
 		}
 
@@ -1881,34 +1965,33 @@ static void P_NetSyncWorld(savebuffer_t *save)
 // Thinkers
 //
 
-static boolean P_ThingArgsEqual(const mobj_t *mobj, const mapthing_t *mapthing)
+static dboolean P_ThingArgsEqual(const mobj_t *mobj, const mapthing_t *mapthing)
 {
-	UINT8 i;
+	uint8_t i;
 	for (i = 0; i < NUM_MAPTHING_ARGS; i++)
 		if (mobj->args[i] != mapthing->args[i])
 			return false;
 
-	return true;
-}
-
-static boolean P_ThingStringArgsEqual(const mobj_t *mobj, const mapthing_t *mapthing)
-{
-	UINT8 i;
 	for (i = 0; i < NUM_MAPTHING_STRINGARGS; i++)
 	{
-		if (!mobj->stringargs[i])
-			return !mapthing->stringargs[i];
-
-		if (!fastcmp(mobj->stringargs[i], mapthing->stringargs[i]))
-			return false;
+		if (mobj->stringargs[i] == NULL || mapthing->stringargs[i] == NULL)
+		{
+			if (mobj->stringargs[i] != mapthing->stringargs[i])
+				return false;
+		}
+		else
+		{
+			if (strcmp(mobj->stringargs[i], mapthing->stringargs[i]))
+				return false;
+		}
 	}
 
 	return true;
 }
 
-static boolean P_ThingScriptEqual(const mobj_t *mobj, const mapthing_t *mapthing)
+static dboolean P_ThingScriptEqual(const mobj_t *mobj, const mapthing_t *mapthing)
 {
-	UINT8 i;
+	uint8_t i;
 	if (mobj->special != mapthing->special)
 		return false;
 
@@ -1960,7 +2043,7 @@ enum mobj_diff_t
 	MD_SCALE,
 	MD_DSCALE,
 	MD_ARGS,
-	MD_STRINGARGS,
+	MD__UNUSED,
 
 	MD2_CUSVAL = 1<<5,
 	MD2_CVMEM,
@@ -2000,6 +2083,7 @@ enum mobj_diff_t
 	MD3_EXTVAL3,
 	MD3_LIFETIME,
 	MD3_VOICE,
+	MD3_BUBBLEPLOW,
 
 	MD__MAX
 };
@@ -2019,7 +2103,7 @@ static void CalculateDoomednumToMobjtype(void)
 	}
 }
 
-static void DiffMobj(const mobj_t *mobj, UINT32 diff[])
+static void DiffMobj(const mobj_t *mobj, uint32_t diff[])
 {
 	if (mobj->spawnpoint && mobj->info->doomednum != -1)
 	{
@@ -2035,7 +2119,6 @@ static void DiffMobj(const mobj_t *mobj, UINT32 diff[])
 
 		DIFF(mobj->info->doomednum != mobj->spawnpoint->type, MD_TYPE);
 		DIFF(!P_ThingArgsEqual(mobj, mobj->spawnpoint), MD_ARGS);
-		DIFF(!P_ThingStringArgsEqual(mobj, mobj->spawnpoint), MD_STRINGARGS);
 		DIFF(!P_ThingScriptEqual(mobj, mobj->spawnpoint), MD2_SPECIAL);
 	}
 	else
@@ -2059,7 +2142,7 @@ static void DiffMobj(const mobj_t *mobj, UINT32 diff[])
 		{
 			if (mobj->stringargs[j] != NULL)
 			{
-				SETB(MD_STRINGARGS);
+				SETB(MD_ARGS);
 				break;
 			}
 		}
@@ -2099,7 +2182,7 @@ static void DiffMobj(const mobj_t *mobj, UINT32 diff[])
 	DIFF(mobj->sprite != mobj->state->sprite, MD_SPRITE);
 	DIFF(mobj->sprite == SPR_PLAY && mobj->sprite2 != (mobj->state->frame&FF_FRAMEMASK), MD_SPRITE);
 	DIFF(mobj->frame != mobj->state->frame, MD_FRAME);
-	DIFF(mobj->anim_duration != (UINT16)mobj->state->var2, MD_FRAME);
+	DIFF(mobj->anim_duration != (uint16_t)mobj->state->var2, MD_FRAME);
 	DIFF(mobj->eflags, MD_EFLAGS);
 	DIFF(mobj->player, MD_PLAYER);
 
@@ -2133,10 +2216,10 @@ static void DiffMobj(const mobj_t *mobj, UINT32 diff[])
 	DIFF(mobj->mirrored, MD2_MIRRORED);
 	DIFF(mobj->rollangle, MD2_ROLLANGLE);
 	DIFF(mobj->shadowscale, MD2_SHADOWSCALE);
-	DIFF(mobj->renderflags /*|| mobj->renderflags2*/, MD2_RENDERFLAGS);
+	DIFF(mobj->renderflags || mobj->renderflags2, MD2_RENDERFLAGS);
 	DIFF(mobj->tid != 0, MD2_TID);
-	DIFF(mobj->spritexscale != FRACUNIT || mobj->spriteyscale != FRACUNIT, MD2_SPRITESCALE);
-	DIFF(mobj->spritexoffset || mobj->spriteyoffset || mobj->rollingxoffset || mobj->rollingyoffset, MD2_SPRITEOFFSET);
+	DIFF(mobj->spritexscale != FRACUNIT || mobj->spriteyscale != FRACUNIT || mobj->realxscale != FRACUNIT || mobj->realyscale != FRACUNIT, MD2_SPRITESCALE);
+	DIFF(mobj->spritexoffset || mobj->spriteyoffset || mobj->realxoffset || mobj->realyoffset || mobj->rollingxoffset || mobj->rollingyoffset, MD2_SPRITEOFFSET);
 	DIFF(mobj->sprxoff || mobj->spryoff || mobj->sprzoff, MD2_WORLDOFFSET);
 	if (mobj->floorspriteslope)
 	{
@@ -2162,10 +2245,14 @@ static void DiffMobj(const mobj_t *mobj, UINT32 diff[])
 	DIFF(mobj->bakexoff || mobj->bakeyoff || mobj->bakezoff || mobj->bakexpiv || mobj->bakeypiv || mobj->bakezpiv, MD3_BAKEDOFFSET);
 	DIFF(mobj->extravalue3, MD3_EXTVAL3);
 	DIFF(mobj->mobjlifetime, MD3_LIFETIME);
+
 	DIFF(mobj->voice, MD3_VOICE);
+
+	DIFF(mobj->bubbleplow, MD3_BUBBLEPLOW);
+	DIFF(mobj->bubbleplowforget, MD3_BUBBLEPLOW);
 }
 
-boolean MobjIsNetSynced(mobj_t *mobj)
+dboolean MobjIsNetSynced(mobj_t *mobj)
 {
 	// Ignore stationary hoops - these will be respawned from mapthings.
 	if (mobj->type == MT_HOOP)
@@ -2194,10 +2281,10 @@ boolean MobjIsNetSynced(mobj_t *mobj)
 	return true;
 }
 
-static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	mobj_t *mobj = (mobj_t *)th;
-	UINT32 diff[(MD__MAX>>5)+1] = {0};
+	uint32_t diff[(MD__MAX>>5)+1] = {0};
 	size_t j;
 
 	if (save->write)
@@ -2242,7 +2329,7 @@ static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 		}
 		else
 		{
-			UINT16 spawnpointnum = READUINT16(save->p);
+			uint16_t spawnpointnum = READUINT16(save->p);
 
 			if (mapthings[spawnpointnum].type == 1713) // NiGHTS Hoop special case
 			{
@@ -2332,7 +2419,7 @@ static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 	if (mobj->sprite == SPR_PLAY)
 		SYNCDEF(MD_SPRITE, mobj->sprite2, mobj->state->frame & FF_FRAMEMASK);
 	SYNCDEF(MD_FRAME, mobj->frame, mobj->state->frame);
-	SYNCDEF(MD_FRAME, mobj->anim_duration, (UINT16)mobj->state->var2);
+	SYNCDEF(MD_FRAME, mobj->anim_duration, (uint16_t)mobj->state->var2);
 	SYNCF(MD_EFLAGS, mobj->eflags);
 	if (GETB(MD_PLAYER))
 	{
@@ -2357,9 +2444,7 @@ static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 	{
 		for (j = 0; j < NUM_MAPTHING_ARGS; j++)
 			SYNC(mobj->args[j]);
-	}
-	if (GETB(MD_STRINGARGS))
-	{
+
 		for (j = 0; j < NUM_MAPTHING_STRINGARGS; j++)
 		{
 			size_t len = P_SyncINT32(save, mobj->stringargs[j] ? strlen(mobj->stringargs[j]) : 0);
@@ -2379,15 +2464,19 @@ static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 			mobj->stringargs[j][len] = '\0';
 		}
 	}
+	else if (!save->write && mobj->spawnpoint)
+	{
+		P_CopyMapThingBehaviorFieldsToMobj(mobj->spawnpoint, mobj);
+	}
 
 	SYNCF(MD2_CUSVAL, mobj->cusval);
 	SYNCF(MD2_CVMEM, mobj->cvmem);
 	if (GETB(MD2_SKIN))
 	{
 		if (save->write)
-			WRITEUINT16(save->p, (UINT16)((skin_t *)mobj->skin - skins));
+			WRITEUINT16(save->p, (uint16_t)((skin_t *)mobj->skin)->skinnum);
 		else
-			R_ApplySkin(mobj, &skins[READUINT16(save->p)]);
+			R_ApplySkin(mobj, skins[READUINT16(save->p)]);
 	}
 	SYNCF(MD2_COLOR, mobj->color);
 	SYNCF(MD2_EXTVAL1, mobj->extravalue1);
@@ -2406,8 +2495,8 @@ static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 	{
 		if (save->write)
 		{
-			UINT32 rf = mobj->renderflags;
-			UINT32 q = rf & RF_DONTDRAW;
+			uint32_t rf = mobj->renderflags;
+			uint32_t q = rf & RF_DONTDRAW;
 
 			if (q != RF_DONTDRAW // visible for more than one local player
 			&& q != (RF_DONTDRAWP1|RF_DONTDRAWP2|RF_DONTDRAWP3)
@@ -2423,14 +2512,16 @@ static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 			mobj->renderflags = READUINT32(save->p);
 		}
 	}
-#if 0
 	SYNCF(MD2_RENDERFLAGS, mobj->renderflags2);
-#endif
 	SYNCF(MD2_TID, mobj->tid);
 	SYNCDEF(MD2_SPRITESCALE, mobj->spritexscale, FRACUNIT);
 	SYNCDEF(MD2_SPRITESCALE, mobj->spriteyscale, FRACUNIT);
+	SYNCDEF(MD2_SPRITESCALE, mobj->realxscale, FRACUNIT);
+	SYNCDEF(MD2_SPRITESCALE, mobj->realyscale, FRACUNIT);
 	SYNCF(MD2_SPRITEOFFSET, mobj->spritexoffset);
 	SYNCF(MD2_SPRITEOFFSET, mobj->spriteyoffset);
+	SYNCF(MD2_SPRITEOFFSET, mobj->realxoffset);
+	SYNCF(MD2_SPRITEOFFSET, mobj->realyoffset);
 	SYNCF(MD2_SPRITEOFFSET, mobj->rollingxoffset);
 	SYNCF(MD2_SPRITEOFFSET, mobj->rollingyoffset);
 	SYNCF(MD2_WORLDOFFSET, mobj->sprxoff);
@@ -2462,6 +2553,10 @@ static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 			P_SyncMem(save, mobj->script_stringargs[j], len);
 			mobj->script_stringargs[j][len] = '\0';
 		}
+	}
+	else if (!save->write && mobj->spawnpoint)
+	{
+		P_CopyMapThingSpecialFieldsToMobj(mobj->spawnpoint, mobj);
 	}
 	if (GETB(MD2_FLOORSPRITESLOPE))
 	{
@@ -2506,10 +2601,10 @@ static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 	if (GETB(MD3_VOICE) && mobj->skin)
 	{
 		if (save->write)
-			WRITEUINT16(save->p, (UINT16)(mobj->voice - &((skin_t *)(mobj->skin))->voices[0]));
+			WRITEUINT16(save->p, (uint16_t)(mobj->voice - &((skin_t *)(mobj->skin))->voices[0]));
 		else
 		{
-			UINT16 savedvoice = READUINT16(save->p);
+			uint16_t savedvoice = READUINT16(save->p);
 
 			if (savedvoice > ((skin_t *)(mobj->skin))->numvoices)
 				savedvoice = 0;
@@ -2517,6 +2612,9 @@ static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 			mobj->voice = &((skin_t *)(mobj->skin))->voices[savedvoice];
 		}
 	}
+
+	RSYNCF(MD3_BUBBLEPLOW, mobj->bubbleplow);
+	SYNCF(MD3_BUBBLEPLOW, mobj->bubbleplowforget);
 
 	if (!save->write)
 	{
@@ -2568,7 +2666,7 @@ static thinker_t *SyncMobjThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 	return &mobj->thinker;
 }
 
-static thinker_t *SyncNoEnemiesThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncNoEnemiesThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	noenemies_t *ht = (void *)th;
 	if (save->write)
@@ -2586,7 +2684,7 @@ static thinker_t *SyncNoEnemiesThinker(savebuffer_t *save, actionf_p1 thinker, t
 	return &ht->thinker;
 }
 
-static thinker_t *SyncBounceCheeseThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncBounceCheeseThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	bouncecheese_t *ht = (void *)th;
 	if (save->write)
@@ -2613,7 +2711,7 @@ static thinker_t *SyncBounceCheeseThinker(savebuffer_t *save, actionf_p1 thinker
 	return &ht->thinker;
 }
 
-static thinker_t *SyncContinuousFallThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncContinuousFallThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	continuousfall_t *ht  = (void *)th;
 	if (save->write)
@@ -2642,7 +2740,7 @@ static thinker_t *SyncContinuousFallThinker(savebuffer_t *save, actionf_p1 think
 	return &ht->thinker;
 }
 
-static thinker_t *SyncMarioBlockThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncMarioBlockThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	mariothink_t *ht = (void *)th;
 	if (save->write)
@@ -2671,7 +2769,7 @@ static thinker_t *SyncMarioBlockThinker(savebuffer_t *save, actionf_p1 thinker, 
 	return &ht->thinker;
 }
 
-static thinker_t *SyncMarioCheckThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncMarioCheckThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	mariocheck_t *ht = (void *)th;
 	if (save->write)
@@ -2691,7 +2789,7 @@ static thinker_t *SyncMarioCheckThinker(savebuffer_t *save, actionf_p1 thinker, 
 	return &ht->thinker;
 }
 
-static thinker_t *SyncThwompThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncThwompThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	thwomp_t *ht = (void *)th;
 	if (save->write)
@@ -2725,7 +2823,7 @@ static thinker_t *SyncThwompThinker(savebuffer_t *save, actionf_p1 thinker, thin
 	return &ht->thinker;
 }
 
-static thinker_t *SyncFloatThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncFloatThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	floatthink_t *ht = (void *)th;
 	if (save->write)
@@ -2746,7 +2844,7 @@ static thinker_t *SyncFloatThinker(savebuffer_t *save, actionf_p1 thinker, think
 	return &ht->thinker;
 }
 
-static thinker_t *SyncEachTimeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncEachTimeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	eachtime_t *ht = (void *)th;
 	if (save->write)
@@ -2771,7 +2869,7 @@ static thinker_t *SyncEachTimeThinker(savebuffer_t *save, actionf_p1 thinker, th
 	return &ht->thinker;
 }
 
-static thinker_t *SyncRaiseThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncRaiseThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	raise_t *ht = (void *)th;
 	if (save->write)
@@ -2797,7 +2895,7 @@ static thinker_t *SyncRaiseThinker(savebuffer_t *save, actionf_p1 thinker, think
 	return &ht->thinker;
 }
 
-static thinker_t *SyncCeilingThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncCeilingThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	ceiling_t *ht = (void *)th;
 	if (save->write)
@@ -2832,10 +2930,16 @@ static thinker_t *SyncCeilingThinker(savebuffer_t *save, actionf_p1 thinker, thi
 	if (!save->write && ht->sector)
 		ht->sector->ceilingdata = ht;
 
+	if (!save->write)
+	{
+		// interpolation
+		R_CreateInterpolator_SectorPlane(&ht->thinker, ht->sector, false);
+	}
+
 	return &ht->thinker;
 }
 
-static thinker_t *SyncFloormoveThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncFloormoveThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	floormove_t *ht = (void *)th;
 	if (save->write)
@@ -2866,10 +2970,19 @@ static thinker_t *SyncFloormoveThinker(savebuffer_t *save, actionf_p1 thinker, t
 	SYNC(ht->crushSpeed);
 	SYNC(ht->returnHeight);
 	SYNC(ht->returnSpeed);
+	if (!save->write && ht->sector)
+		ht->sector->floordata = ht;
+
+	if (!save->write)
+	{
+		// interpolation
+		R_CreateInterpolator_SectorPlane(&ht->thinker, ht->sector, false);
+	}
+
 	return &ht->thinker;
 }
 
-static thinker_t *SyncLightflashThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncLightflashThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	lightflash_t *ht = (void *)th;
 	if (save->write)
@@ -2891,7 +3004,7 @@ static thinker_t *SyncLightflashThinker(savebuffer_t *save, actionf_p1 thinker, 
 	return &ht->thinker;
 }
 
-static thinker_t *SyncStrobeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncStrobeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	strobe_t *ht = (void *)th;
 	if (save->write)
@@ -2917,7 +3030,7 @@ static thinker_t *SyncStrobeThinker(savebuffer_t *save, actionf_p1 thinker, thin
 	return &ht->thinker;
 }
 
-static thinker_t *SyncGlowThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncGlowThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	glow_t *ht = (void *)th;
 	if (save->write)
@@ -2942,7 +3055,7 @@ static thinker_t *SyncGlowThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 	return &ht->thinker;
 }
 
-static thinker_t *SyncFireflickerThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncFireflickerThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	fireflicker_t *ht = (void *)th;
 	if (save->write)
@@ -2967,9 +3080,9 @@ static thinker_t *SyncFireflickerThinker(savebuffer_t *save, actionf_p1 thinker,
 	return &ht->thinker;
 }
 
-static thinker_t *SyncElevatorThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncElevatorThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
-	boolean setplanedata = thinker == (actionf_p1)T_MoveElevator;
+	dboolean setplanedata = thinker == (actionf_p1)T_MoveElevator;
 	elevator_t *ht = (void *)th;
 	if (save->write)
 	{
@@ -3004,10 +3117,18 @@ static thinker_t *SyncElevatorThinker(savebuffer_t *save, actionf_p1 thinker, th
 		ht->sector->ceilingdata = ht;
 		ht->sector->floordata = ht;
 	}
+
+	if (!save->write)
+	{
+		// interpolation
+		R_CreateInterpolator_SectorPlane(&ht->thinker, ht->sector, false);
+		R_CreateInterpolator_SectorPlane(&ht->thinker, ht->sector, true);
+	}
+
 	return &ht->thinker;
 }
 
-static thinker_t *SyncCrumbleThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncCrumbleThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	crumble_t *ht = (void *)th;
 	if (save->write)
@@ -3040,7 +3161,7 @@ static thinker_t *SyncCrumbleThinker(savebuffer_t *save, actionf_p1 thinker, thi
 	return &ht->thinker;
 }
 
-static thinker_t *SyncScrollThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncScrollThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	scroll_t *ht = (void *)th;
 	if (save->write)
@@ -3065,10 +3186,30 @@ static thinker_t *SyncScrollThinker(savebuffer_t *save, actionf_p1 thinker, thin
 	SYNC(ht->accel);
 	SYNC(ht->exclusive);
 	SYNC(ht->type);
+
+	if (!save->write)
+	{
+		// interpolation
+		switch (ht->type)
+		{
+			case sc_side:
+				R_CreateInterpolator_SideScroll(&ht->thinker, &sides[ht->affectee]);
+				break;
+			case sc_floor:
+				R_CreateInterpolator_SectorScroll(&ht->thinker, &sectors[ht->affectee], false);
+				break;
+			case sc_ceiling:
+				R_CreateInterpolator_SectorScroll(&ht->thinker, &sectors[ht->affectee], true);
+				break;
+			default:
+				break;
+		}
+	}
+
 	return &ht->thinker;
 }
 
-static thinker_t *SyncFrictionThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncFrictionThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	friction_t *ht = (void *)th;
 	if (save->write)
@@ -3091,7 +3232,7 @@ static thinker_t *SyncFrictionThinker(savebuffer_t *save, actionf_p1 thinker, th
 	return &ht->thinker;
 }
 
-static thinker_t *SyncPusherThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncPusherThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	pusher_t *ht = (void *)th;
 	if (save->write)
@@ -3118,7 +3259,7 @@ static thinker_t *SyncPusherThinker(savebuffer_t *save, actionf_p1 thinker, thin
 	return &ht->thinker;
 }
 
-static thinker_t *SyncLaserThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncLaserThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	laserthink_t *ht = (void *)th;
 	if (save->write)
@@ -3139,7 +3280,7 @@ static thinker_t *SyncLaserThinker(savebuffer_t *save, actionf_p1 thinker, think
 	return &ht->thinker;
 }
 
-static thinker_t *SyncLightlevelThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncLightlevelThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	lightlevel_t *ht = (void *)th;
 	if (save->write)
@@ -3165,7 +3306,7 @@ static thinker_t *SyncLightlevelThinker(savebuffer_t *save, actionf_p1 thinker, 
 	return &ht->thinker;
 }
 
-static thinker_t *SyncExecutorThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncExecutorThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	executor_t *ht = (void *)th;
 	if (save->write)
@@ -3187,7 +3328,7 @@ static thinker_t *SyncExecutorThinker(savebuffer_t *save, actionf_p1 thinker, th
 	return &ht->thinker;
 }
 
-static thinker_t *SyncDisappearThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncDisappearThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	disappear_t *ht = (void *)th;
 	if (save->write)
@@ -3212,7 +3353,7 @@ static thinker_t *SyncDisappearThinker(savebuffer_t *save, actionf_p1 thinker, t
 	return &ht->thinker;
 }
 
-static thinker_t *SyncFadeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncFadeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	fade_t *ht = (void *)th;
 	if (save->write)
@@ -3267,7 +3408,7 @@ static thinker_t *SyncFadeThinker(savebuffer_t *save, actionf_p1 thinker, thinke
 	return &ht->thinker;
 }
 
-static thinker_t *SyncFadeColormapThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncFadeColormapThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	fadecolormap_t *ht = (void *)th;
 	if (save->write)
@@ -3293,7 +3434,7 @@ static thinker_t *SyncFadeColormapThinker(savebuffer_t *save, actionf_p1 thinker
 	return &ht->thinker;
 }
 
-static thinker_t *SyncPlaneDisplaceThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncPlaneDisplaceThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	planedisplace_t *ht = (void *)th;
 	if (save->write)
@@ -3316,7 +3457,7 @@ static thinker_t *SyncPlaneDisplaceThinker(savebuffer_t *save, actionf_p1 thinke
 	return &ht->thinker;
 }
 
-static thinker_t *SyncDynamicLineSlopeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncDynamicLineSlopeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	dynlineplanethink_t *ht = (void *)th;
 	if (save->write)
@@ -3338,7 +3479,7 @@ static thinker_t *SyncDynamicLineSlopeThinker(savebuffer_t *save, actionf_p1 thi
 	return &ht->thinker;
 }
 
-static thinker_t *SyncDynamicVertexSlopeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncDynamicVertexSlopeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	size_t i;
 	dynvertexplanethink_t *ht = (void *)th;
@@ -3364,9 +3505,12 @@ static thinker_t *SyncDynamicVertexSlopeThinker(savebuffer_t *save, actionf_p1 t
 	return &ht->thinker;
 }
 
-static thinker_t *SyncPolyrotatetThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncPolyrotatetThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	polyrotate_t *ht = (void *)th;
+	// interpolation
+	polyobj_t *po;
+
 	if (save->write)
 	{
 		WRITEUINT8(save->p, type);
@@ -3383,12 +3527,27 @@ static thinker_t *SyncPolyrotatetThinker(savebuffer_t *save, actionf_p1 thinker,
 	SYNC(ht->speed);
 	SYNC(ht->distance);
 	SYNC(ht->turnobjs);
+
+	if (!save->write)
+	{
+		if (!(po = Polyobj_GetForNum(ht->polyObjNum)))
+		{
+			CONS_Debug(DBG_POLYOBJ, "EV_DoPolyObjRotate: bad polyobj %d\n", ht->polyObjNum);
+			return NULL;
+		}
+
+		R_CreateInterpolator_Polyobj(&ht->thinker, po);
+	}
+
 	return &ht->thinker;
 }
 
-static thinker_t *SyncPolymoveThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncPolymoveThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	polymove_t *ht = (void *)th;
+	// interpolation
+	polyobj_t *po;
+
 	if (save->write)
 	{
 		WRITEUINT8(save->p, type);
@@ -3407,12 +3566,29 @@ static thinker_t *SyncPolymoveThinker(savebuffer_t *save, actionf_p1 thinker, th
 	SYNC(ht->momy);
 	SYNC(ht->distance);
 	SYNC(ht->angle);
+
+	if (!save->write)
+	{
+		if (!(po = Polyobj_GetForNum(ht->polyObjNum)))
+		{
+			CONS_Debug(DBG_POLYOBJ, "EV_DoPolyObjRotate: bad polyobj %d\n", ht->polyObjNum);
+			return NULL;
+		}
+
+		R_CreateInterpolator_Polyobj(&ht->thinker, po);
+	}
+
 	return &ht->thinker;
 }
 
-static thinker_t *SyncPolywaypointThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncPolywaypointThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	polywaypoint_t *ht = (void *)th;
+	// interpolation
+	polyobj_t *po;
+	polyobj_t *oldpo;
+	int32_t start;
+
 	if (save->write)
 	{
 		WRITEUINT8(save->p, type);
@@ -3433,12 +3609,44 @@ static thinker_t *SyncPolywaypointThinker(savebuffer_t *save, actionf_p1 thinker
 	SYNC(ht->returnbehavior);
 	SYNC(ht->continuous);
 	SYNC(ht->stophere);
+
+	if (!save->write)
+	{
+		if (!(po = Polyobj_GetForNum(ht->polyObjNum)))
+		{
+			CONS_Debug(DBG_POLYOBJ, "EV_DoPolyObjRotate: bad polyobj %d\n", ht->polyObjNum);
+			return NULL;
+		}
+
+		R_CreateInterpolator_Polyobj(&ht->thinker, po);
+		// T_PolyObjWaypoint is the only polyobject movement
+		// that can adjust z, so we add these ones too.
+		R_CreateInterpolator_SectorPlane(&ht->thinker, po->lines[0]->backsector, false);
+		R_CreateInterpolator_SectorPlane(&ht->thinker, po->lines[0]->backsector, true);
+
+		// Most other polyobject functions handle children by recursively
+		// giving each child another thinker. T_PolyObjWaypoint handles
+		// it manually though, which means we need to manually give them
+		// interpolation here instead.
+		start = 0;
+		oldpo = po;
+		while ((po = Polyobj_GetChild(oldpo, &start)))
+		{
+			R_CreateInterpolator_Polyobj(&ht->thinker, po);
+			R_CreateInterpolator_SectorPlane(&ht->thinker, po->lines[0]->backsector, false);
+			R_CreateInterpolator_SectorPlane(&ht->thinker, po->lines[0]->backsector, true);
+		}
+	}
+
 	return &ht->thinker;
 }
 
-static thinker_t *SyncPolyslidedoorThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncPolyslidedoorThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	polyslidedoor_t *ht = (void *)th;
+	// interpolation
+	polyobj_t *po;
+
 	if (save->write)
 	{
 		WRITEUINT8(save->p, type);
@@ -3464,12 +3672,27 @@ static thinker_t *SyncPolyslidedoorThinker(savebuffer_t *save, actionf_p1 thinke
 	SYNC(ht->momx);
 	SYNC(ht->momy);
 	SYNC(ht->closing);
+
+	if (!save->write)
+	{
+		if (!(po = Polyobj_GetForNum(ht->polyObjNum)))
+		{
+			CONS_Debug(DBG_POLYOBJ, "EV_DoPolyObjRotate: bad polyobj %d\n", ht->polyObjNum);
+			return NULL;
+		}
+
+		R_CreateInterpolator_Polyobj(&ht->thinker, po);
+	}
+
 	return &ht->thinker;
 }
 
-static thinker_t *SyncPolyswingdoorThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncPolyswingdoorThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	polyswingdoor_t *ht = (void *)th;
+	// interpolation
+	polyobj_t *po;
+
 	if (save->write)
 	{
 		WRITEUINT8(save->p, type);
@@ -3490,12 +3713,27 @@ static thinker_t *SyncPolyswingdoorThinker(savebuffer_t *save, actionf_p1 thinke
 	SYNC(ht->initDistance);
 	SYNC(ht->distance);
 	SYNC(ht->closing);
+
+	if (!save->write)
+	{
+		if (!(po = Polyobj_GetForNum(ht->polyObjNum)))
+		{
+			CONS_Debug(DBG_POLYOBJ, "EV_DoPolyObjRotate: bad polyobj %d\n", ht->polyObjNum);
+			return NULL;
+		}
+
+		R_CreateInterpolator_Polyobj(&ht->thinker, po);
+	}
+
 	return &ht->thinker;
 }
 
-static thinker_t *SyncPolydisplaceThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncPolydisplaceThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	polydisplace_t *ht = (void *)th;
+	// interpolation
+	polyobj_t *po;
+
 	if (save->write)
 	{
 		WRITEUINT8(save->p, type);
@@ -3513,12 +3751,27 @@ static thinker_t *SyncPolydisplaceThinker(savebuffer_t *save, actionf_p1 thinker
 	SYNC(ht->dx);
 	SYNC(ht->dy);
 	SYNC(ht->oldHeights);
+
+	if (!save->write)
+	{
+		if (!(po = Polyobj_GetForNum(ht->polyObjNum)))
+		{
+			CONS_Debug(DBG_POLYOBJ, "EV_DoPolyObjRotate: bad polyobj %d\n", ht->polyObjNum);
+			return NULL;
+		}
+
+		R_CreateInterpolator_Polyobj(&ht->thinker, po);
+	}
+
 	return &ht->thinker;
 }
 
-static thinker_t *SyncPolyrotdisplaceThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncPolyrotdisplaceThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	polyrotdisplace_t *ht = (void *)th;
+	// interpolation
+	polyobj_t *po;
+
 	if (save->write)
 	{
 		WRITEUINT8(save->p, type);
@@ -3536,10 +3789,22 @@ static thinker_t *SyncPolyrotdisplaceThinker(savebuffer_t *save, actionf_p1 thin
 	SYNC(ht->rotscale);
 	SYNC( ht->turnobjs);
 	SYNC(ht->oldHeights);
+
+	if (!save->write)
+	{
+		if (!(po = Polyobj_GetForNum(ht->polyObjNum)))
+		{
+			CONS_Debug(DBG_POLYOBJ, "EV_DoPolyObjRotate: bad polyobj %d\n", ht->polyObjNum);
+			return NULL;
+		}
+
+		R_CreateInterpolator_Polyobj(&ht->thinker, po);
+	}
+
 	return &ht->thinker;
 }
 
-static thinker_t *SyncPolyfadeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type)
+static thinker_t *SyncPolyfadeThinker(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type)
 {
 	polyfade_t *ht = (void *)th;
 	if (save->write)
@@ -3565,7 +3830,7 @@ static thinker_t *SyncPolyfadeThinker(savebuffer_t *save, actionf_p1 thinker, th
 	return &ht->thinker;
 }
 
-typedef thinker_t *thinkersync_f(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, UINT8 type);
+typedef thinker_t *thinkersync_f(savebuffer_t *save, actionf_p1 thinker, thinker_t *th, uint8_t type);
 
 #define ITER_THINKERS \
 	_(P_MobjThinker,        SyncMobjThinker,               tc_mobj) \
@@ -3631,8 +3896,8 @@ static void P_NetSyncThinkers(savebuffer_t *save)
 
 	thinker_t *currentthinker;
 	thinker_t *next;
-	boolean restoreNum = false;
-	UINT32 i;
+	dboolean restoreNum = false;
+	uint32_t i;
 
 	if (P_SyncUINT32(save, ARCHIVEBLOCK_THINKERS) != ARCHIVEBLOCK_THINKERS)
 		I_Error("Bad $$$.sav at archive block Thinkers");
@@ -3690,7 +3955,7 @@ static void P_NetSyncThinkers(savebuffer_t *save)
 	for (i = 0; i < NUM_THINKERLISTS; i++)
 	{
 		thinker_t* th = &thlist[i];
-		UINT32 numloaded = 0;
+		uint32_t numloaded = 0;
 		for (;;)
 		{
 			actionf_p1 acp;
@@ -3709,7 +3974,7 @@ static void P_NetSyncThinkers(savebuffer_t *save)
 			}
 			else
 			{
-				UINT8 tclass = READUINT8(save->p); // NOTE: this is normally written within the sync functions
+				uint8_t tclass = READUINT8(save->p); // NOTE: this is normally written within the sync functions
 				if (tclass == tc_end)
 					break;
 				else if (tclass > tc_end)
@@ -3766,8 +4031,8 @@ static void P_NetSyncWaypoints(savebuffer_t *save)
 	TracyCZone(__zone, true);
 
 	waypoint_t *waypoint;
-	UINT32 i;
-	UINT32 numWaypoints = K_GetNumWaypoints();
+	uint32_t i;
+	uint32_t numWaypoints = K_GetNumWaypoints();
 
 	if (P_SyncUINT32(save, ARCHIVEBLOCK_WAYPOINTS) != ARCHIVEBLOCK_WAYPOINTS)
 		I_Error("Bad $$$.sav at archive block Waypoints");
@@ -3775,13 +4040,63 @@ static void P_NetSyncWaypoints(savebuffer_t *save)
 	if (P_SyncUINT32(save, numWaypoints) != numWaypoints)
 		I_Error("Bad $$$.sav: More saved waypoints than created!");
 
-	// The only thing we save for each waypoint is the mobj.
-	// Waypoints should NEVER be completely created or destroyed mid-race as a result of this
-	for (i = 0U; i < numWaypoints; i++)
+	if (numWaypoints > 0)
 	{
-		waypoint = K_GetWaypointFromIndex(i);
-		RSYNC(waypoint->mobj);
-		RELINK(&waypoint->mobj);
+		// The only thing we save for each waypoint is the mobj.
+		// Waypoints should NEVER be completely created or destroyed mid-race as a result of this
+		for (i = 0U; i < numWaypoints; i++)
+		{
+			waypoint = K_GetWaypointFromIndex(i);
+			RSYNC(waypoint->mobj);
+			RELINK(&waypoint->mobj);
+		}
+	}
+
+	// If we have a legacygradelap array set up, synch that as well
+	if (P_SyncUINT32(save, ((legacygradelap != NULL) ? WYPTSYNC_OLDGRADE : 0)))
+	{
+		const uint32_t server_gradelapsize = P_SyncUINT32(save, legacygradelap_size);
+
+		if (server_gradelapsize)
+		{
+			// Lap grades do indeed exist; run some checks to synch the data over
+			const size_t arraysize = sizeof(int16_t) * legacygradelap_size;
+
+			if (server_gradelapsize != legacygradelap_size)
+			{
+				I_OutputMsg("WYPTSYNC_OLDGRADE: expected array capacity (%d) doesn't match current (%d); resizing\n", server_gradelapsize, legacygradelap_size);
+				// Our array size doesn't match the server's, so we need to reallocate
+				if (legacygradelap)
+				{
+					legacygradelap = Z_Realloc(legacygradelap, arraysize, PU_STATIC, NULL);
+				}
+				else
+				{
+					// legacygradelap never existed, so let's just initialize it
+					legacygradelap = Z_Malloc(arraysize, PU_STATIC, NULL);
+				}
+
+				// This either goes well, or horribly!
+				memset(legacygradelap, 0, arraysize);
+			}
+
+			legacygradelap_size = server_gradelapsize;
+
+			const size_t iter = (legacygradelap_size / MAXPLAYERS);
+			size_t j = 0;
+			size_t k = 0;
+
+			// Send the actual data over
+			for (j = 0; j < iter; j++)
+			{
+				const size_t idx = (j * MAXPLAYERS);
+
+				for (k = 0; k < MAXPLAYERS; k++)
+				{
+					SYNC(legacygradelap[idx + k]);
+				}
+			}
+		}
 	}
 
 	TracyCZoneEnd(__zone);
@@ -3790,7 +4105,7 @@ static void P_NetSyncWaypoints(savebuffer_t *save)
 static void P_NetSyncTubeWaypoints(savebuffer_t *save)
 {
 	TracyCZone(__zone, true);
-	INT32 i, j;
+	int32_t i, j;
 
 	for (i = 0; i < NUMTUBEWAYPOINTSEQUENCES; i++)
 	{
@@ -3808,7 +4123,7 @@ static void P_NetSyncTubeWaypoints(savebuffer_t *save)
 // relink to this; the savegame contains the old position in the pointer
 // field copyed in the info field temporarily, but finally we just search
 // for the old position and relink to it.
-mobj_t *P_FindNewPosition(UINT32 oldposition)
+mobj_t *P_FindNewPosition(uint32_t oldposition)
 {
 	thinker_t *th;
 	mobj_t *mobj;
@@ -3842,11 +4157,11 @@ enum pobj_diff_t
 
 static inline void P_SynchPolyObj(savebuffer_t *save, polyobj_t *po)
 {
-	INT32 id;
-	UINT32 angle;
+	int32_t id;
+	uint32_t angle;
 	fixed_t x, y;
-	UINT8 diff[(PD__MAX>>3) + 1] = {0};
-	INT32 j = 0;
+	uint8_t diff[(PD__MAX>>3) + 1] = {0};
+	int32_t j = 0;
 
 	if (save->write)
 	{
@@ -3889,7 +4204,7 @@ static inline void P_SynchPolyObj(savebuffer_t *save, polyobj_t *po)
 
 static inline void P_SyncPolyObjects(savebuffer_t *save)
 {
-	INT32 i, numSavedPolys;
+	int32_t i, numSavedPolys;
 
 	if (P_SyncUINT32(save, ARCHIVEBLOCK_POBJS) != ARCHIVEBLOCK_POBJS)
 		I_Error("Bad $$$.sav at archive block Pobjs");
@@ -3907,7 +4222,7 @@ static void P_RelinkPointers(savebuffer_t *save)
 {
 	thinker_t *currentthinker;
 	mobj_t *mobj;
-	UINT32 i;
+	uint32_t i;
 
 	// use info field (value = oldposition) to relink mobjs
 	for (currentthinker = thlist[THINK_MOBJ].next; currentthinker != &thlist[THINK_MOBJ];
@@ -3927,6 +4242,7 @@ static void P_RelinkPointers(savebuffer_t *save)
 		RELINK(&mobj->hprev);
 		RELINK(&mobj->itnext);
 		RELINK(&mobj->terrainOverlay);
+		RELINK(&mobj->bubbleplow);
 	}
 
 	for (i = 0; i < MAXPLAYERS; i++)
@@ -4094,13 +4410,31 @@ static inline void P_UnArchiveSPGame(savebuffer_t *save, mapnum_t mapoverride)
 	TracyCZoneEnd(__zone);
 }
 
-static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
+static void P_NetSyncRNG(savebuffer_t *save)
+{
+	size_t i;
+	uint32_t init = 0;
+	uint32_t seed = 0;
+
+	const dboolean reading_netsave = (!save->write);
+
+	for (i = 0; i < PRNUMCLASS; i++)
+	{
+		init = P_SyncUINT32(save, P_GetInitSeed(i));
+		seed = P_SyncUINT32(save, P_GetRandSeed(i));
+
+		if (reading_netsave)
+			P_SetRandSeedNet(i, init, seed);
+	}
+}
+
+static dboolean P_NetSyncMisc(savebuffer_t *save, dboolean resending)
 {
 	TracyCZone(__zone, true);
 
 	size_t i, j;
 	size_t numTasks;
-	const INT16 prevgamemap = gamemap;
+	const int16_t prevgamemap = gamemap;
 
 	if (P_SyncUINT32(save, ARCHIVEBLOCK_MISC) != ARCHIVEBLOCK_MISC)
 		I_Error("Bad $$$.sav at archive block Misc");
@@ -4139,14 +4473,14 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 
 	if (save->write)
 	{
-		UINT32 pig = 0;
+		uint32_t pig = 0;
 		for (i = 0; i < MAXPLAYERS; i++)
 			pig |= (playeringame[i] != 0)<<i;
 		WRITEUINT32(save->p, pig);
 	}
 	else
 	{
-		UINT32 pig = READUINT32(save->p);
+		uint32_t pig = READUINT32(save->p);
 		for (i = 0; i < MAXPLAYERS; i++)
 		{
 			playeringame[i] = (pig & (1<<i)) != 0;
@@ -4154,15 +4488,20 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 		}
 	}
 
-	P_SetRandSeed(P_SyncUINT32(save, P_GetRandSeed()));
-
 	SYNC(tokenlist);
 
 	SYNCBOOLEAN(encoremode);
+
+	SYNC(initial_seed);
 	SYNC(mapmusrng);
 
 	if (!save->write)
 	{
+		// Regardless of if the RNG has already been initialized or not, initialize
+		// the seeds *right now* to prevent infinite-loops.
+		I_OutputMsg("[NetSyncMisc] initial seed: %u\n", initial_seed);
+		P_ClearRandom(initial_seed);
+
 		// Only reload the level during a gamestate reload
 		// if the map is horribly mismatched somehow. Minor
 		// differences in level state are already handled
@@ -4367,6 +4706,9 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 		}
 	}
 
+	// yama: Sync RNG *diirectly after* the map loads in, to prevent on-spawn desynchs
+	P_NetSyncRNG(save);
+
 	SYNC(leveltime);
 	SYNC(lastmap);
 	SYNC(bossdisabled);
@@ -4385,6 +4727,11 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 	SYNCBOOLEAN(itempushing);
 	SYNCBOOLEAN(itemlistactive);
 	SYNCBOOLEAN(trailslow_active);
+	SYNCBOOLEAN(rankingactive);
+	SYNCBOOLEAN(ranking_penaltyactive);
+	SYNCBOOLEAN(ranking_hitbonusactive);
+	SYNCBOOLEAN(ranking_driftbonusactive);
+	SYNCBOOLEAN(cannotrank);
 	SYNC(airdropactive);
 	SYNC(bumpsparkactive);
 	SYNC(antibumptime);
@@ -4408,7 +4755,7 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 	SYNC(emeralds);
 	if (save->write)
 	{
-		UINT8 globools = 0;
+		uint8_t globools = 0;
 		if (stagefailed)
 			globools |= 1;
 		if (stoppedclock)
@@ -4417,7 +4764,7 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 	}
 	else
 	{
-		UINT8 globools = READUINT8(save->p);
+		uint8_t globools = READUINT8(save->p);
 		stagefailed = !!(globools & 1);
 		stoppedclock = !!(globools & (1<<1));
 	}
@@ -4464,6 +4811,9 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 
 	SYNC(gamespeed);
 	SYNC(numlaps);
+	SYNC(autopartime);
+	SYNC(leaderfinishtime);
+	SYNC(comebackscorecap);
 	SYNCBOOLEAN(franticitems);
 	SYNCBOOLEAN(comeback);
 
@@ -4512,7 +4862,7 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 	SYNC(extratimeintics);
 	SYNC(secretextratime);
 
-	SYNC(paused); // surprisingly not a boolean
+	SYNC(paused); // surprisingly not a dboolean
 
 	if (save->write)
 	{
@@ -4536,8 +4886,8 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 		numTasks = READUINT32(save->p);
 		for (i = 0; i < numTasks; i++)
 		{
-			INT16 basetime;
-			INT16 timer;
+			int16_t basetime;
+			int16_t timer;
 			char command[MAXTEXTCMD];
 
 			basetime = READINT16(save->p);
@@ -4550,6 +4900,83 @@ static boolean P_NetSyncMisc(savebuffer_t *save, boolean resending)
 
 	SYNC(cht_debug);
 
+	// Netsync map hidden/hell status
+	// First hidden from voting
+	if (save->write)
+	{
+		for (i = 0; i < (size_t)nummapheaders; i++)
+		{
+			if (!mapheaderinfo[i] || mapheaderinfo[i] == NULL)
+				continue;
+
+			if (mapheaderinfo[i]->menuflags & LF2_HIDEINVOTE)
+			{
+				WRITEUINT8(save->p, true);
+			}
+			else
+			{
+				WRITEUINT8(save->p, false);
+			}
+		}
+	}
+	else
+	{
+		for (i = 0; i < (size_t)nummapheaders; i++)
+		{
+			if (!mapheaderinfo[i] || mapheaderinfo[i] == NULL)
+				continue;
+
+			dboolean hidden = READUINT8(save->p);
+
+			if (hidden)
+			{
+				mapheaderinfo[i]->menuflags |= LF2_HIDEINVOTE;
+			}
+			else
+			{
+				mapheaderinfo[i]->menuflags &= ~LF2_HIDEINVOTE;
+			}
+		}
+	}
+
+	// Time for hell!
+	if (save->write)
+	{
+		for (i = 0; i < (size_t)nummapheaders; i++)
+		{
+			if (!mapheaderinfo[i] || mapheaderinfo[i] == NULL || mapheaderinfo[i]->lumpnum == LUMPERROR)
+				continue;
+
+			if (mapheaderinfo[i]->menuflags & LF2_HIDEINMENU)
+			{
+				WRITEUINT8(save->p, true);
+			}
+			else
+			{
+				WRITEUINT8(save->p, false);
+			}
+		}
+	}
+	else
+	{
+		for (i = 0; i < (size_t)nummapheaders; i++)
+		{
+			if (!mapheaderinfo[i] || mapheaderinfo[i] == NULL || mapheaderinfo[i]->lumpnum == LUMPERROR)
+				continue;
+
+			dboolean hidden = READUINT8(save->p);
+
+			if (hidden)
+			{
+				mapheaderinfo[i]->menuflags |= LF2_HIDEINMENU;
+			}
+			else
+			{
+				mapheaderinfo[i]->menuflags &= ~LF2_HIDEINMENU;
+			}
+		}
+	}
+
 	TracyCZoneEnd(__zone);
 	return true;
 }
@@ -4558,7 +4985,7 @@ static inline void P_ArchiveLuabanksAndConsistency(savebuffer_t *save)
 {
 	TracyCZone(__zone, true);
 
-	UINT8 i, banksinuse = NUM_LUABANKS;
+	uint8_t i, banksinuse = NUM_LUABANKS;
 
 	while (banksinuse && !luabanks[banksinuse-1])
 		banksinuse--; // get the last used bank
@@ -4576,16 +5003,16 @@ static inline void P_ArchiveLuabanksAndConsistency(savebuffer_t *save)
 	TracyCZoneEnd(__zone);
 }
 
-static inline boolean P_UnArchiveLuabanksAndConsistency(savebuffer_t *save)
+static inline dboolean P_UnArchiveLuabanksAndConsistency(savebuffer_t *save)
 {
 	TracyCZone(__zone, true);
 
-	boolean ret = true;
+	dboolean ret = true;
 	switch (READUINT8(save->p))
 	{
 		case 0xb7: // luabanks marker
 			{
-				UINT8 i, banksinuse = READUINT8(save->p);
+				uint8_t i, banksinuse = READUINT8(save->p);
 				if (banksinuse > NUM_LUABANKS)
 				{
 					CONS_Alert(CONS_ERROR, M_GetText("Corrupt Luabanks! (Too many banks in use)\n"));
@@ -4620,13 +5047,13 @@ void P_SaveGame(savebuffer_t *save, mapnum_t mapnum)
 	P_ArchiveLuabanksAndConsistency(save);
 }
 
-void P_SaveNetGame(savebuffer_t *save, boolean resending)
+void P_SaveNetGame(savebuffer_t *save, dboolean resending)
 {
 	TracyCZone(__zone, true);
 
 	thinker_t *th;
 	mobj_t *mobj;
-	UINT32 i = 1; // don't start from 0, it'd be confused with a blank pointer otherwise
+	uint32_t i = 1; // don't start from 0, it'd be confused with a blank pointer otherwise
 
 	save->write = true;
 
@@ -4671,7 +5098,7 @@ void P_SaveNetGame(savebuffer_t *save, boolean resending)
 	TracyCZoneEnd(__zone);
 }
 
-boolean P_LoadGame(savebuffer_t *save, mapnum_t mapoverride)
+dboolean P_LoadGame(savebuffer_t *save, mapnum_t mapoverride)
 {
 	if (gamestate == GS_INTERMISSION)
 		Y_EndIntermission();
@@ -4692,7 +5119,7 @@ boolean P_LoadGame(savebuffer_t *save, mapnum_t mapoverride)
 	return true;
 }
 
-boolean P_LoadNetGame(savebuffer_t *save, boolean reloading)
+dboolean P_LoadNetGame(savebuffer_t *save, dboolean reloading)
 {
 	TracyCZone(__zone, true);
 
@@ -4720,24 +5147,21 @@ boolean P_LoadNetGame(savebuffer_t *save, boolean reloading)
 	ACS_UnArchive(save);
 	LUA_Sync(save, true, false);
 
-	// This is stupid and hacky, but maybe it'll work!
-	P_SetRandSeed(P_GetInitSeed());
-
 	// The precipitation would normally be spawned in P_SetupLevel, which is called by
 	// P_NetUnArchiveMisc above. However, that would place it up before P_NetUnArchiveThinkers,
 	// so the thinkers would be deleted later. Therefore, P_SetupLevel will *not* spawn
 	// precipitation when loading a netgame save. Instead, precip has to be spawned here.
 	// This is done in P_NetUnArchiveSpecials now.
-	boolean ret = P_UnArchiveLuabanksAndConsistency(save);
+	dboolean ret = P_UnArchiveLuabanksAndConsistency(save);
 
 	TracyCZoneEnd(__zone);
 	return ret;
 }
 
-boolean P_SaveBufferZAlloc(savebuffer_t *save, size_t alloc_size, INT32 tag, void *user)
+dboolean P_SaveBufferZAlloc(savebuffer_t *save, size_t alloc_size, int32_t tag, void *user)
 {
 	I_Assert(save->buffer == NULL);
-	save->buffer = (UINT8 *)Z_Malloc(alloc_size, tag, user);
+	save->buffer = (uint8_t *)Z_Malloc(alloc_size, tag, user);
 
 	if (save->buffer == NULL)
 	{
@@ -4751,7 +5175,7 @@ boolean P_SaveBufferZAlloc(savebuffer_t *save, size_t alloc_size, INT32 tag, voi
 	return true;
 }
 
-boolean P_SaveBufferFromExisting(savebuffer_t *save, UINT8 *existing_buffer, size_t existing_size)
+dboolean P_SaveBufferFromExisting(savebuffer_t *save, uint8_t *existing_buffer, size_t existing_size)
 {
 	I_Assert(save->buffer == NULL);
 
@@ -4769,7 +5193,7 @@ boolean P_SaveBufferFromExisting(savebuffer_t *save, UINT8 *existing_buffer, siz
 	return true;
 }
 
-boolean P_SaveBufferFromLump(savebuffer_t *save, lumpnum_t lump)
+dboolean P_SaveBufferFromLump(savebuffer_t *save, lumpnum_t lump)
 {
 	I_Assert(save->buffer == NULL);
 
@@ -4778,7 +5202,7 @@ boolean P_SaveBufferFromLump(savebuffer_t *save, lumpnum_t lump)
 		return false;
 	}
 
-	save->buffer = (UINT8 *)W_CacheLumpNum(lump, PU_STATIC);
+	save->buffer = (uint8_t *)W_CacheLumpNum(lump, PU_STATIC);
 
 	if (save->buffer == NULL)
 	{

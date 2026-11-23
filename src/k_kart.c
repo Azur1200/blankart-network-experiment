@@ -53,6 +53,7 @@
 #include "p_spec.h"
 #include "m_easing.h"   // Invincibility gradienting
 #include "qs22j.h" // Cluster list sorting
+#include "cvector.h"
 
 #include "k_stats.h"
 #include "k_waypoint.h"
@@ -82,8 +83,18 @@ static CV_PossibleValue_t splash_cons_t[] = {{0, "Old"}, {1, "New"}, {0, NULL}};
 consvar_t cv_kartsplashefx = CVAR_INIT ("kartsplashefx", "New", CV_SAVE, splash_cons_t, NULL);
 static CV_PossibleValue_t driftsparkpulse_cons_t[] = {{0, "MIN"}, {FRACUNIT*3, "MAX"}, {0, NULL}};
 consvar_t cv_driftsparkpulse = CVAR_INIT ("driftsparkpulse", "1.4", CV_SAVE|CV_FLOAT, driftsparkpulse_cons_t, NULL);
-consvar_t cv_saltyhop = CVAR_INIT ("hardcodehop", "Off", CV_SAVE, CV_OnOff, NULL);
 consvar_t cv_karthitemdialog = CVAR_INIT ("karthitemdialog", "On", CV_SAVE, CV_OnOff, NULL);
+
+// funn-E streeetch
+static CV_PossibleValue_t stretchfactor_t[] = {{0, "MIN"}, {FRACUNIT, "MAX"}, {0, NULL}};
+consvar_t cv_gravstretch = CVAR_INIT ("gravstretch", "MIN", CV_SAVE|CV_FLOAT, stretchfactor_t, NULL);
+
+static CV_PossibleValue_t slamsound_t[] = {{0, "Off"}, {1, "On"}, {0, NULL}};
+consvar_t cv_slamsound = CVAR_INIT ("slamsound", "1", CV_SAVE, slamsound_t, NULL);
+
+consvar_t cv_saltyhop = CVAR_INIT ("hardcodehop", "Off", CV_SAVE, CV_OnOff, NULL);
+consvar_t cv_saltyhopsfx = CVAR_INIT ("hardcodehopsfx", "On", CV_SAVE, CV_OnOff, NULL);
+consvar_t cv_saltysquish = CVAR_INIT ("hardcodehopsquish", "On", CV_SAVE, CV_OnOff, NULL);
 
 
 // SOME IMPORTANT VARIABLES DEFINED IN DOOMDEF.H:
@@ -98,8 +109,133 @@ consvar_t cv_karthitemdialog = CVAR_INIT ("karthitemdialog", "On", CV_SAVE, CV_O
 // During a legacy race, this is an actual 3D vector.
 // During a waypointed race, this is simply a storage point for the "cluster distance";
 // the distance to finish with the most active number of players.
-boolean clusterplayer[MAXPLAYERS];
+dboolean clusterplayer[MAXPLAYERS];
 vector3_t clusterpoint, clusterdtf;
+
+cvector(int32_t) rankscore_tracker[MAXPLAYERS] = {NULL};
+
+// Dynamically-allocated array for non-waypointed maps; this keeps track of which lap
+// the player's progress was updated on, so that Position Grading only changes when necessary
+int16_t *legacygradelap = NULL;
+
+// Size of the legacygradelap array
+uint32_t legacygradelap_size = 0;
+
+uint16_t ranksort_positions[MAXPLAYERS] = {0};
+
+void K_InitRankScoreTrackers(void)
+{
+	I_OutputMsg("init rankscore trackers\n");
+
+	int32_t i = 0;
+	for (i = 0; i < MAXPLAYERS; i++)
+	{
+		// Initialize the rankscore trackers for each player by clearing them out
+		// This seems counterproductive... but the cvector allocators will solve the problem
+		// for us!
+		if (rankscore_tracker[i] != NULL)
+		{
+			cvector_free(rankscore_tracker[i]);
+			rankscore_tracker[i] = NULL;
+		}
+	}
+}
+
+void K_AddScoreToTracker(uint16_t pid, int32_t score)
+{
+	if (cannotrank)
+		return;  // Can't rank, don't do this
+
+	cvector_push_back(rankscore_tracker[pid], score);
+}
+
+#define SCORELOG_INTERVAL (5 * TICRATE)
+
+void K_LogPlayerRankScores(void)
+{
+	if (cannotrank)
+		return;  // We can't rank in the first place...
+
+	int32_t elapsed = max(0, (signed)(leveltime) - (signed)(starttime));
+	int32_t elapsed_interval = (elapsed % SCORELOG_INTERVAL);
+
+	dboolean logme = false;
+
+	if (!elapsed)
+		return;  // Race hasn't started yet
+
+	int32_t i = 0;
+	for (i = 0; i < MAXPLAYERS; i++)
+	{
+		logme = false;
+
+		if (!playeringame[i])
+			continue;  // Not in game
+
+		if (players[i].spectator)
+			continue;  // Spectating
+
+		if (P_MobjWasRemoved(players[i].mo))
+			continue;  // No object
+
+		const dboolean playerfinishing = ((players[i].exiting > 0) || (players[i].pflags & PF_NOCONTEST));
+
+		if ((elapsed_interval == 0) && (!playerfinishing))
+			logme = true;
+
+		if (logme)
+			K_AddScoreToTracker(i, players[i].rankscore + LOWESTRANKSCORE_ABS);
+	}
+}
+
+static int compareRankScores(const void* a, const void* b)
+{
+	const uint16_t* a16 = (const uint16_t*)(a);
+	const uint16_t* b16 = (const uint16_t*)(b);
+
+	if (players[*a16].rankscore > players[*b16].rankscore)
+		return -1;
+	else if (players[*a16].rankscore < players[*b16].rankscore)
+		return 1;
+
+	return 0;
+}
+
+void K_GetRankBasedPositions(void)
+{
+	uint16_t sorted_pids[MAXPLAYERS] = {0};
+
+	int32_t i = 0;
+	for (i = 0; i < MAXPLAYERS; i++)
+	{
+		sorted_pids[i] = i;
+		ranksort_positions[i] = MAXPLAYERS;
+	}
+
+	qs22j((void*)(sorted_pids), MAXPLAYERS, sizeof(uint16_t), &compareRankScores);
+
+	// Best rank always lead the pack
+	ranksort_positions[&players[sorted_pids[0]] - players] = 1;
+
+	uint16_t position = 1;
+	for (i = 1; i < MAXPLAYERS; i++)
+	{
+		// We've sorted the players by their rank scores, so it's impossible for a lower
+		// score to be in front of a higher one...hopefully 🥹
+		if (players[sorted_pids[i - 1]].rankscore > players[sorted_pids[i]].rankscore)
+		{
+			position++;
+		}
+
+		// Around 4th place in an 8-player lobby
+		if ((position == max(1, min(4, players_racing / 2))) && (!leaderfinishtime))
+		{
+			comebackscorecap = players[sorted_pids[i]].rankscore;
+		}
+
+		ranksort_positions[&players[sorted_pids[i]] - players] = position;
+	}
+}
 
 void K_TimerReset(void)
 {
@@ -109,9 +245,9 @@ void K_TimerReset(void)
 
 void K_TimerInit(void)
 {
-	UINT8 i;
-	UINT8 numPlayers = 0;
-	boolean domodeattack = ((modeattacking != ATTACKING_NONE)
+	uint8_t i;
+	uint8_t numPlayers = 0;
+	dboolean domodeattack = ((modeattacking != ATTACKING_NONE)
 		|| (grandprixinfo.gp == true && grandprixinfo.eventmode != GPEVENT_NONE));
 
 	if (specialStage.active == true)
@@ -172,9 +308,9 @@ void K_TimerInit(void)
 	}
 }
 
-UINT32 K_GetPlayerDontDrawFlag(player_t *player)
+uint32_t K_GetPlayerDontDrawFlag(player_t *player)
 {
-	UINT32 flag = 0;
+	uint32_t flag = 0;
 
 	if (player == &players[displayplayers[0]])
 		flag = RF_DONTDRAWP1;
@@ -188,11 +324,27 @@ UINT32 K_GetPlayerDontDrawFlag(player_t *player)
 	return flag;
 }
 
+uint32_t K_GetPlayerOnTopFlag(player_t *player)
+{
+	uint32_t flag = 0;
+
+	if (player == &players[displayplayers[0]])
+		flag = RF2_ONTOPONLYP1;
+	else if (r_splitscreen >= 1 && player == &players[displayplayers[1]])
+		flag = RF2_ONTOPONLYP2;
+	else if (r_splitscreen >= 2 && player == &players[displayplayers[2]])
+		flag = RF2_ONTOPONLYP3;
+	else if (r_splitscreen >= 3 && player == &players[displayplayers[3]])
+		flag = RF2_ONTOPONLYP4;
+
+	return flag;
+}
+
 // Angle reflection used by springs & speed pads
 angle_t K_ReflectAngle(angle_t yourangle, angle_t theirangle, fixed_t yourspeed, fixed_t theirspeed)
 {
-	INT32 angoffset;
-	boolean subtract = false;
+	int32_t angoffset;
+	dboolean subtract = false;
 
 	angoffset = yourangle - theirangle;
 
@@ -270,6 +422,7 @@ void K_RegisterKartStuff(void)
 	CV_RegisterVar(&cv_kartdebugdistribution);
 	CV_RegisterVar(&cv_kartdebughuddrop);
 	CV_RegisterVar(&cv_kartdebugwaypoints);
+	CV_RegisterVar(&cv_kartdebugprogress);
 	CV_RegisterVar(&cv_kartdebuglap);
 	CV_RegisterVar(&cv_kartdebugbot);
     CV_RegisterVar(&cv_kartdebugcluster);
@@ -299,6 +452,7 @@ void K_RegisterKartStuff(void)
 	CV_RegisterVar(&cv_kartstacking_speedboostdropoff);
 	CV_RegisterVar(&cv_kartstacking_speedboostdropoff_brake);
 	CV_RegisterVar(&cv_kartstacking_accelstack);
+	CV_RegisterVar(&cv_kartstacking_metabolism);
 	CV_RegisterVar(&cv_kartstacking_colorflame);
 	CV_RegisterVar(&cv_kartstacking_sneakerstacksound);
 
@@ -323,6 +477,8 @@ void K_RegisterKartStuff(void)
 	CV_RegisterVar(&cv_kartstacking_smonitor_fastestspeed);
 	CV_RegisterVar(&cv_kartstacking_smonitor_accelboost);
 	CV_RegisterVar(&cv_kartstacking_smonitor_handleboost);
+	CV_RegisterVar(&cv_kartstacking_smonitor_gripboost_min);
+	CV_RegisterVar(&cv_kartstacking_smonitor_gripboost_max);
 	CV_RegisterVar(&cv_kartstacking_smonitor_stackable);
 
 	CV_RegisterVar(&cv_kartstacking_grow_speedboost);
@@ -450,6 +606,7 @@ void K_RegisterKartStuff(void)
 
 	CV_RegisterVar(&cv_kartinvindamage);
 	CV_RegisterVar(&cv_kartorbijawzdmg);
+	CV_RegisterVar(&cv_kartorbijawzsoftdmg);
 
 	CV_RegisterVar(&cv_kartinvintheme);
 
@@ -461,9 +618,35 @@ void K_RegisterKartStuff(void)
 
 	CV_RegisterVar(&cv_kartsmonitor_intangible);
 
+	// Ranking point values
+	CV_RegisterVar(&cv_kartrank_highestscore);
+	CV_RegisterVar(&cv_kartrank_lowestscore);
+	CV_RegisterVar(&cv_kartrank_genericpartime);
+	CV_RegisterVar(&cv_kartrank_progressionpoints);
+	CV_RegisterVar(&cv_kartrank_finishbonus);
+	CV_RegisterVar(&cv_kartrank_finishpenalty);
+	CV_RegisterVar(&cv_kartrank_leadertimepoints);
+	CV_RegisterVar(&cv_kartrank_spbtimepoints);
+	CV_RegisterVar(&cv_kartrank_driftboostpoints);
+	CV_RegisterVar(&cv_kartrank_hitconfirmpoints);
+	CV_RegisterVar(&cv_kartrank_offroad_divisor);
+	CV_RegisterVar(&cv_kartrank_lawnmowerthreshold);
+	CV_RegisterVar(&cv_kartrank_wallbonkpenalty);
+	CV_RegisterVar(&cv_kartrank_hazardpenalty);
+	CV_RegisterVar(&cv_kartrank_respawnpenalty);
+	CV_RegisterVar(&cv_kartrank_hazardmercy);
+	CV_RegisterVar(&cv_kartrank_respawnmercy);
+	CV_RegisterVar(&cv_kartrank_maxpotentialprogress);
+	CV_RegisterVar(&cv_kartrank_minprogress);
+
+	// Ranks: Helper cvar for par times
+	CV_RegisterVar(&cv_kartrank_partimehelper);
+
 	// experimental stuff
 	CV_RegisterVar(&cv_kartbubble_defense_canidle);
 	CV_RegisterVar(&cv_kartbubble_defense_damagerate);
+	CV_RegisterVar(&cv_kartbubble_pierceshield);
+	CV_RegisterVar(&cv_kartbubble_killonreflect);
 	CV_RegisterVar(&cv_kartbubble_boost_allow);
 	CV_RegisterVar(&cv_kartbubble_boost_offroadignore);
 	CV_RegisterVar(&cv_kartflame_fastfuel);
@@ -476,20 +659,39 @@ void K_RegisterKartStuff(void)
 	CV_RegisterVar(&cv_kartaltshrink_arrowbullet);
 	CV_RegisterVar(&cv_kartaltshrink_arrowbulletthres);
 	CV_RegisterVar(&cv_kartaltshrink_runneranger);
+	CV_RegisterVar(&cv_kartaltshrink_rouletteonuse);
+
+	CV_RegisterVar(&cv_kartstartboost_runnerbonus);
+	CV_RegisterVar(&cv_kartsoftbump);
 
 	CV_RegisterVar(&cv_kartairsquish);
+	CV_RegisterVar(&cv_kartfloatysquish);
+
+	CV_RegisterVar(&cv_karthyudorostealbehind);
 
 	CV_RegisterVar(&cv_kartoddsdist);
 	CV_RegisterVar(&cv_kartlegacyoddsdist);
 
 	CV_RegisterVar(&cv_kartspbrush);
 
+	CV_RegisterVar(&cv_kartoddscale);
+	CV_RegisterVar(&cv_kartoddscale_regular);
+	CV_RegisterVar(&cv_kartoddscale_spb);
+
+	CV_RegisterVar(&cv_usegenericlapsounds);
+
 	CV_RegisterVar(&cv_kartdriftsounds);
 	CV_RegisterVar(&cv_kartdriftefx);
 	CV_RegisterVar(&cv_kartsplashefx);
 	CV_RegisterVar(&cv_hidefollowers);
 	CV_RegisterVar(&cv_driftsparkpulse);
+
+	CV_RegisterVar(&cv_gravstretch);
+	CV_RegisterVar(&cv_slamsound);
+
 	CV_RegisterVar(&cv_saltyhop);
+	CV_RegisterVar(&cv_saltyhopsfx);
+	CV_RegisterVar(&cv_saltysquish);
 
 	CV_RegisterVar(&cv_naturalcamera);
 	CV_RegisterVar(&cv_lookbackinreplays);
@@ -510,14 +712,16 @@ void K_RegisterKartStuff(void)
 	CV_RegisterVar(&cv_playerbump);
 
 	CV_RegisterVar(&cv_rockshove);
+
+	CV_RegisterVar(&cv_panelcollide);
 }
 
 //}
 
-boolean K_IsPlayerLosing(const player_t *player)
+dboolean K_IsPlayerLosing(const player_t *player)
 {
-	INT32 winningpos = 1;
-	UINT8 i, pcount = 0;
+	int32_t winningpos = 1;
+	uint8_t i, pcount = 0;
 
 	if (itembreaker && numtargets == 0)
 		return true; // Didn't even TRY?
@@ -546,7 +750,39 @@ boolean K_IsPlayerLosing(const player_t *player)
 	return (player->position > winningpos);
 }
 
-fixed_t K_GetKartGameSpeedScalar(SINT8 value)
+dboolean K_IsPlayerLosingByRank(const player_t *player)
+{
+	int32_t winningpos = 1;
+	uint8_t i, pcount = 0;
+
+	if (itembreaker && numtargets == 0)
+		return true; // Didn't even TRY?
+
+	if (itembreaker || bossinfo.boss)
+		return (player->bumper <= 0); // anything short of DNF is COOL
+
+	if (ranksort_positions[player - players] == 1)
+		return false;
+
+	for (i = 0; i < MAXPLAYERS; i++)
+	{
+		if (!playeringame[i] || players[i].spectator)
+			continue;
+		if (players[i].position > pcount)
+			pcount = players[i].position;
+	}
+
+	if (pcount <= 1)
+		return false;
+
+	winningpos = pcount/2;
+	if (pcount % 2) // any remainder?
+		winningpos++;
+
+	return (ranksort_positions[player - players] > winningpos);
+}
+
+fixed_t K_GetKartGameSpeedScalar(int8_t value)
 {
 	// Easy = 81.25%
 	// Normal = 100%
@@ -675,13 +911,13 @@ fixed_t K_GetMobjWeight(mobj_t *mobj, mobj_t *against)
 }
 
 // Checks if the bump interaction was a flip-over.
-static boolean K_CheckMobjFlippedOver(mobj_t* mobj1, mobj_t* mobj2)
+static dboolean K_CheckMobjFlippedOver(mobj_t* mobj1, mobj_t* mobj2)
 {
     return ((mobj1->player && (mobj1->player->pflags & PF_JUSTFLIPPED)) ||
             (mobj2->player && (mobj2->player->pflags & PF_JUSTFLIPPED)));
 }
 
-static boolean K_JustBumpedException(mobj_t *mobj)
+static dboolean K_JustBumpedException(mobj_t *mobj)
 {
 	switch (mobj->type)
 	{
@@ -691,13 +927,10 @@ static boolean K_JustBumpedException(mobj_t *mobj)
 			break;
 	}
 
-	if (mobj->flags & MF_PUSHABLE)
-		return true;
-
 	return false;
 }
 
-static fixed_t K_GetBounceForce(mobj_t *mobj1, mobj_t *mobj2, fixed_t *distx, fixed_t *disty, boolean speeddiff)
+static fixed_t K_GetBounceForce(mobj_t *mobj1, mobj_t *mobj2, fixed_t *distx, fixed_t *disty, dboolean speeddiff)
 {
 	const fixed_t minbump = 25*mapobjectscale;
 
@@ -778,7 +1011,7 @@ static mobj_t *K_SpawnBumpsForMobj(mobj_t *mobj1, mobj_t *mobj2)
 
 static void K_SetPlayerBumped(player_t *player, mobj_t *comparemobj)
 {
-	INT32 pshield;
+	int32_t pshield;
 
 	if (!player)
 		return;
@@ -792,6 +1025,19 @@ static void K_SetPlayerBumped(player_t *player, mobj_t *comparemobj)
 	player->rmomx = player->mo->momx - player->cmomx;
 	player->rmomy = player->mo->momy - player->cmomy;
 	player->justbumped = bumptime;
+	// Set to 1 to allow bumping pitblame
+	player->incontrol = 1;
+
+	if (comparemobj->player)
+	{
+		player->pitblame = comparemobj->player - players;
+	}
+
+	if (comparemobj->player && player->ranklog.ijustgothitasshole < (7 * TICRATE))
+	{
+		// Make this count towards penalty mercy
+		player->ranklog.ijustgothitasshole = ApproachOneWayINT32(player->ranklog.ijustgothitasshole, (7 * TICRATE), (4 * TICRATE));
+	}
 
 	pshield = K_GetShieldFromPlayer(player->mo->player);
 
@@ -800,7 +1046,7 @@ static void K_SetPlayerBumped(player_t *player, mobj_t *comparemobj)
 	if (pshield == KSHIELD_BUBBLE && player->bubblecool == 0 && K_CheckBubbleChip(comparemobj))
 	{
 		// Each bump does chip damage to the shield.
-		K_RemoveBubbleHealth(player, BUBBLEBUMPCHIP);
+		K_RemoveBubbleHealth(player, BUBBLEBUMPCHIP, false);
 
 		if (player->bubblehealth > 0)
 		{
@@ -832,7 +1078,7 @@ static void K_SetPlayerBumped(player_t *player, mobj_t *comparemobj)
 	}
 }
 
-boolean K_KartBouncing(mobj_t *mobj1, mobj_t *mobj2, boolean bounce, boolean solid)
+dboolean K_KartBouncing(mobj_t *mobj1, mobj_t *mobj2, dboolean bounce, dboolean solid)
 {
 	fixed_t distx, disty;
 	fixed_t mass1, mass2;
@@ -851,7 +1097,7 @@ boolean K_KartBouncing(mobj_t *mobj1, mobj_t *mobj2, boolean bounce, boolean sol
 		return false;
 
 	{ // Don't bump if you're flashing
-		INT32 flash;
+		int32_t flash;
 
 		flash = K_GetKartFlashing(mobj1->player);
 		if (mobj1->player && mobj1->player->flashing > 0 && mobj1->player->flashing < flash)
@@ -931,8 +1177,11 @@ boolean K_KartBouncing(mobj_t *mobj1, mobj_t *mobj2, boolean bounce, boolean sol
 		return false;
 	}
 
-	const boolean mobj1_intercepting = ((mobj1->player) && (K_InterceptArrowBullet(mobj1->player)));
-	const boolean mobj2_intercepting = ((mobj2->player) && (K_InterceptArrowBullet(mobj2->player)));
+	const dboolean mobj1_intercepting = ((mobj1->player) && (K_InterceptArrowBullet(mobj1->player)));
+	const dboolean mobj2_intercepting = ((mobj2->player) && (K_InterceptArrowBullet(mobj2->player)));
+	const dboolean softbump = (cv_kartsoftbump.value 
+		&& mobj1->player && mobj2->player
+		&& !(K_GetShieldFromPlayer(mobj1->player) == KSHIELD_BUBBLE || K_GetShieldFromPlayer(mobj2->player) == KSHIELD_BUBBLE));
 
 	// The other player is an Arrow Bullet, ignore them.
 	if (mobj1->player && K_AltShrinkArrowBulletCondition(mobj1->player) && (!mobj2_intercepting))
@@ -952,13 +1201,26 @@ boolean K_KartBouncing(mobj_t *mobj1, mobj_t *mobj2, boolean bounce, boolean sol
 	if (solid == true && mass1 > 0)
 		mass2 = mass1;
 	else
-		mass2 = K_GetMobjWeight(mobj2, mobj1);
+	{
+		if (softbump)
+		{
+			mass2 = mass1;
+		}
+		else
+		{
+			mass2 = K_GetMobjWeight(mobj2, mobj1);
+		}
+	}
 
 	// Adds the OTHER player's momentum times a bunch, for the best chance of getting the correct direction
 	distx = (mobj1->x + mobj2->momx*3) - (mobj2->x + mobj1->momx*3);
 	disty = (mobj1->y + mobj2->momy*3) - (mobj2->y + mobj1->momy*3);
 
 	force = K_GetBounceForce(mobj1, mobj2, &distx, &disty, true);
+	if (softbump)
+	{
+		force = 3 * force / 8;
+	}
 
 	if (force == 0)
 	{
@@ -967,7 +1229,14 @@ boolean K_KartBouncing(mobj_t *mobj1, mobj_t *mobj2, boolean bounce, boolean sol
 
 	if (bounce == true && mass2 > 0) // Perform a Goomba Bounce.
 	{
-		mobj1->momz = -mobj1->momz;
+		if (softbump)
+		{
+			mobj1->momz = -(mobj1->momz) / 3;
+		}
+		else
+		{
+			mobj1->momz = -mobj1->momz;
+		}
 	}
 	else
 	{
@@ -1002,7 +1271,7 @@ boolean K_KartBouncing(mobj_t *mobj1, mobj_t *mobj2, boolean bounce, boolean sol
 
 	\param	mo	player mobj object
 
-	\return	boolean
+	\return	dboolean
 */
 static fixed_t K_CheckOffroadCollide(mobj_t *mo)
 {
@@ -1036,7 +1305,7 @@ static fixed_t K_CheckOffroadCollide(mobj_t *mo)
 		{
 			if (mapnamespace == MNS_SRB2KART && s->offroad == 0) // some maps remap offroad live so lets account for that.
 			{
-				INT32 i;
+				int32_t i;
 				for (i = 2; i < 5; i++)	// check for sector special
 
 					if (GETSECSPECIAL(s->special, 1) == i)
@@ -1064,7 +1333,7 @@ static fixed_t K_CheckOffroadCollide(mobj_t *mo)
 			{
 				if (mapnamespace == MNS_SRB2KART && s->offroad == 0) // some maps remap offroad live so lets account for that.
 				{
-					INT32 i;
+					int32_t i;
 					for (i = 2; i < 5; i++)	// check for sector special
 
 						if (GETSECSPECIAL(s->special, 1) == i)
@@ -1156,14 +1425,276 @@ static void K_UpdateOffroad(player_t *player)
 		player->offroad = 0;
 }
 
+grazespecials_t K_GetGrazeSpecialsForSector(sector_t* sec,
+					    dboolean ceiling,
+					    terrain_flags_t terrainflagstohunt,
+					    sectorspecialflags_t specialflagstohunt)
+{
+	terrain_t* terrain = NULL;
+	grazespecials_t totalflag = 0;
+	int32_t pic = 0;
+
+	pic = (ceiling ? sec->ceilingpic : sec->floorpic);
+
+	terrain = K_GetTerrainForFlatNum(pic);
+
+	if (terrain && K_AffectingTerrainActive())
+	{
+		if ((terrain->flags & terrainflagstohunt) & TRF_WATERRUNPANEL)
+		{
+			totalflag |= GRS_WATERPANEL;
+		}
+		if ((terrain->flags & terrainflagstohunt) & TRF_SNEAKERPANEL)
+		{
+			totalflag |= GRS_SNEAKERPANEL;
+		}
+		if (terrain->springStrength)
+		{
+			totalflag |= GRS_TERRAINSPRING;
+		}
+		if (terrain->pogoSpring)
+		{
+			totalflag |= GRS_TERRAINPOGOSPRING;
+		}
+	}
+	else
+	{
+		if ((sec->specialflags & specialflagstohunt) & SSF_WATERPANEL)
+		{
+			totalflag |= GRS_WATERPANEL;
+		}
+		if ((sec->specialflags & specialflagstohunt) & SSF_SNEAKERPANEL)
+		{
+			totalflag |= GRS_SNEAKERPANEL;
+		}
+		if ((sec->specialflags & specialflagstohunt) & SSF_REDPOGOSPRING)
+		{
+			totalflag |= GRS_POGOSRINGRED;
+		}
+		if ((sec->specialflags & specialflagstohunt) & SSF_YELLOWPOGOSPRING)
+		{
+			totalflag |= GRS_POGOSRINGYELLOW;
+		}
+	}
+
+	return totalflag;
+}
+
+/**	\brief	Checks that the player is on a subsector with the given terrain for realsies, and
+   returns the relevant flags. What can I say? Sneaker panel grazing sucks!
+
+	\param	mo	player mobj object
+
+	\return	grazespecials_t
+*/
+grazespecials_t K_GetTouchingSectorTerrainFlags(mobj_t* mo,
+						terrain_flags_t terrainflagstohunt,
+						sectorspecialflags_t specialflagstohunt)
+{
+	// Check for sectors in touching_sectorlist
+	msecnode_t* node = NULL;  // touching_sectorlist iter
+	sector_t* s = NULL;       // main sector shortcut
+	sector_t* s2 = NULL;      // FOF sector shortcut
+	ffloor_t* rover = NULL;   // FOF
+	grazespecials_t totalflag = 0;
+
+	fixed_t flr;
+	fixed_t cel;  // floor & ceiling for height checks to make sure we're touching the offroad
+		      // sector.
+
+	I_Assert(mo != NULL);
+	I_Assert(!P_MobjWasRemoved(mo));
+
+	for (node = mo->touching_sectorlist; node; node = node->m_sectorlist_next)
+	{
+		if (!node->m_sector)
+			break;  // shouldn't happen.
+
+		s = node->m_sector;
+		// 1: Check for the main sector, make sure we're on the floor of that sector and see
+		// if we can apply offroad. Make arbitrary Z checks because we want to check for 1
+		// sector in particular, we don't want to affect the player if the offroad sector is
+		// way below them and they're lineriding a normal sector above.
+
+		flr = P_MobjFloorZ(mo, s, s, mo->x, mo->y, NULL, false, true);
+		cel = P_MobjCeilingZ(mo,
+				     s,
+				     s,
+				     mo->x,
+				     mo->y,
+				     NULL,
+				     true,
+				     true);  // get Z coords of both floors and ceilings for this
+					     // sector (this accounts for slopes properly.)
+		// NOTE: we don't use P_GetZAt with our x/y directly because the mobj won't have the
+		// same height because of its hitbox on the slope. Complex garbage but tldr it
+		// doesn't work.
+
+		if (((s->flags & MSF_FLIPSPECIAL_FLOOR) && mo->z == flr)  // floor check
+		    || ((mo->eflags & MFE_VERTICALFLIP && (s->flags & MSF_FLIPSPECIAL_CEILING) &&
+			 (mo->z + mo->height) == cel)))  // ceiling check.
+		{
+			totalflag |= K_GetGrazeSpecialsForSector(
+			    s,
+			    ((mo->eflags & MFE_VERTICALFLIP) == MFE_VERTICALFLIP),
+			    terrainflagstohunt,
+			    specialflagstohunt);
+		}
+
+		// 2: If we're here, we haven't found anything. So let's try looking for FOFs in the
+		// sectors using the same logic.
+		for (rover = s->ffloors; rover; rover = rover->next)
+		{
+			if (!(rover->fofflags & FOF_EXISTS))  // This FOF doesn't exist anymore.
+				continue;
+
+			s2 = &sectors[rover->secnum];  // makes things easier for us
+
+			flr = P_GetFOFBottomZ(mo, s, rover, mo->x, mo->y, NULL);
+			cel = P_GetFOFTopZ(
+			    mo, s, rover, mo->x, mo->y, NULL);  // Z coords for fof top/bottom.
+
+			// we will do essentially the same checks as above instead of bothering with
+			// top/bottom height of the FOF. Reminder that an FOF's floor is its bottom,
+			// silly!
+			if (((s2->flags & MSF_FLIPSPECIAL_FLOOR) && mo->z == cel)  // "floor" check
+			    || ((s2->flags & MSF_FLIPSPECIAL_CEILING) &&
+				(mo->z + mo->height) == flr))  // "ceiling" check.
+			{
+				// For FOFs, *ceilings* are floors, *floors* are ceilings
+				// Eeeeevery thing you know is wrong, black is white, up is down,
+				// and short is long...
+				totalflag |= K_GetGrazeSpecialsForSector(
+				    s2,
+				    ((mo->eflags & MFE_VERTICALFLIP) != MFE_VERTICALFLIP),
+				    terrainflagstohunt,
+				    specialflagstohunt);
+			}
+		}
+	}
+
+	return totalflag;
+}
+
+panelcollide_t K_GetPanelGrazeType(void)
+{
+	if (G_CompatLevel(0x0017))
+	{
+		return PANELCOL_CENTER;
+	}
+
+	return cv_panelcollide.value;
+}
+
+/**	\brief	Handles hitbox-based panel checks for players; if the player goes over any panel
+   while `K_GetPanelGrazeType()` is set to "Hitbox",  this returns the panels hit.
+
+	\param	player	player
+
+	\return	grazespecials_t
+*/
+grazespecials_t K_UpdatePanelGraze(player_t* player)
+{
+	const panelcollide_t panelcoltype = K_GetPanelGrazeType();
+
+	if (player->panelgraze)
+		player->panelgraze--;
+
+	if ((panelcoltype == PANELCOL_HITBOX) || (panelcoltype == PANELCOL_GRAZE))
+	{
+		// Search all the sectors for any flags we might be touching
+		grazespecials_t grazeflags = K_GetTouchingSectorTerrainFlags(
+		    player->mo,
+		    (TRF_SNEAKERPANEL | TRF_WATERRUNPANEL),
+		    (SSF_WATERPANEL | SSF_SNEAKERPANEL | SSF_REDPOGOSPRING | SSF_YELLOWPOGOSPRING));
+
+		// WaterRun Panel
+		if (grazeflags & GRS_WATERPANEL)
+		{
+			if (panelcoltype == PANELCOL_HITBOX)
+			{
+				K_DoSneakerPanel(player, true);
+			}
+			else
+			{
+				player->panelgraze = 8;
+			}
+		}
+
+		// Sneaker panel
+		if (grazeflags & GRS_SNEAKERPANEL)
+		{
+			if (panelcoltype == PANELCOL_HITBOX)
+			{
+				K_DoSneakerPanel(player, false);
+			}
+			else
+			{
+				player->panelgraze = 8;
+			}
+		}
+
+		// Red Pogo Spring Panel
+		if (grazeflags & GRS_POGOSRINGRED)
+		{
+			if (panelcoltype == PANELCOL_HITBOX)
+			{
+				P_ProcessPogoSpring(player, true, SSPT_RED);
+			}
+			else
+			{
+				player->panelgraze = 8;
+			}
+		}
+
+		// Yellow Pogo Spring Panel
+		if (grazeflags & GRS_POGOSRINGYELLOW)
+		{
+			if (panelcoltype == PANELCOL_HITBOX)
+			{
+				P_ProcessPogoSpring(player, true, SSPT_YELLOW);
+			}
+			else
+			{
+				player->panelgraze = 8;
+			}
+		}
+
+		// TODO: What if we move K_ProcessTerrainEffect to run in its entirety here?
+		if ((grazeflags & GRS_TERRAINSPRING) || (grazeflags & GRS_TERRAINPOGOSPRING))
+		{
+			if (panelcoltype == PANELCOL_HITBOX)
+			{
+				K_ProcessSpringTerrainEffect(player, player->mo->terrain);
+			}
+			else
+			{
+				player->panelgraze = 8;
+			}
+		}
+
+		if (panelcoltype == PANELCOL_HITBOX)
+			return grazeflags;
+	}
+
+	return 0;
+}
+
 static void K_UpdateDashArea(player_t *player)
 {
 	terrain_t *terrain = player->mo->terrain;
+	
+	if (player->mo == NULL)
+	{
+		player->dashareapower = 0;
+		return;
+	}
+	
+	// dash area power persists in the air
+	if (!P_IsObjectOnGround(player->mo)) return;
 	player->dashareapower = 0;
 
-	if (player->mo == NULL) return;
 	if (P_MobjWasRemoved(player->mo)) return;
-	if (!P_IsObjectOnGround(player->mo)) return;
 	if (player->mo->subsector == NULL || player->mo->subsector->sector == NULL) return;
 
 	if (terrain != NULL && terrain->dashareapower > 0 && K_AffectingTerrainActive())
@@ -1196,8 +1727,8 @@ static void K_UpdateDraft(player_t *player)
 	fixed_t topspd = K_GetKartSpeed(player, false, false);
 	fixed_t draftdistance;
 	fixed_t minDist;
-	UINT8 leniency;
-	UINT8 i;
+	uint8_t leniency;
+	uint8_t i;
 
 	// Distance you have to be to draft. If you're still accelerating, then this distance is lessened.
 	// This distance biases toward low weight! (min weight gets ??? units, max weight gets 2560 units)
@@ -1208,15 +1739,15 @@ static void K_UpdateDraft(player_t *player)
 	draftdistance = FixedMul(draftdistance, K_GetKartGameSpeedScalar(gamespeed));
 
 	// On the contrary, the leniency period biases toward high weight.
-	leniency = (3*TICRATE)/4 + ((player->kartweight-1) * (TICRATE/6));
+	leniency = TICRATE + (TICRATE / 2 * (player->kartweight - 1) / 8); //(3*TICRATE)/4 + ((player->kartweight-1) * (TICRATE/6));
 
 	minDist = cv_kartdrafting_closedeadzone.value * player->mo->scale;
 
 	if (gametypes[gametype]->rules & GTR_CLOSERPLAYERS)
 	{
-		minDist /= 4;
+		minDist /= 2;
 		draftdistance *= 2;
-		leniency *= 4;
+		//leniency *= 4;
 	}
 
 	// Not enough speed to draft.
@@ -1289,7 +1820,7 @@ static void K_UpdateDraft(player_t *player)
 
 			// Bots are unusually good at keeping their facing aligned on long, tight turns.
 			// Force them to give up draft in these situations, like a drifting player typically would.
-			UINT16 rejectThreshold = KART_FULLTURN/4;
+			uint16_t rejectThreshold = KART_FULLTURN/4;
 			if (K_PlayerUsesBotMovement(player) && (abs(player->oldcmd.turning + player->cmd.turning) >= rejectThreshold))
 			{
 				continue;
@@ -1297,7 +1828,11 @@ static void K_UpdateDraft(player_t *player)
 
 			olddraft = player->draftpower;
 
-			player->draftleeway = leniency;
+			// if we somehow pass the player we are drafting off of, reduce the draft leeway.
+			if (player->position < players[i].position)
+				player->draftleeway = leniency/2;
+			else
+				player->draftleeway = leniency;
 			player->lastdraft = i;
 
 			// Draft power is used later in K_GetKartBoostPower, ranging from 0 for normal speed and FRACUNIT for max draft speed.
@@ -1346,8 +1881,8 @@ static void K_UpdateDraft(player_t *player)
 
 void K_KartPainEnergyFling(player_t *player)
 {
-	static const UINT8 numfling = 5;
-	INT32 i;
+	static const uint8_t numfling = 5;
+	int32_t i;
 	mobj_t *mo;
 	angle_t fa;
 	fixed_t ns;
@@ -1362,7 +1897,7 @@ void K_KartPainEnergyFling(player_t *player)
 
 	for (i = 0; i < numfling; i++)
 	{
-		INT32 objType = mobjinfo[MT_FLINGENERGY].reactiontime;
+		int32_t objType = mobjinfo[MT_FLINGENERGY].reactiontime;
 		fixed_t momxy, momz; // base horizonal/vertical thrusts
 
 		z = player->mo->z;
@@ -1437,13 +1972,13 @@ void K_GenericExtraFlagsNoZAdjust(mobj_t *mo, mobj_t *master)
 }
 
 // Force is used to allow this to be used under lua contexts.
-void K_SpawnDashDustRelease(player_t *player, boolean force)
+void K_SpawnDashDustRelease(player_t *player, dboolean force)
 {
 	fixed_t newx;
 	fixed_t newy;
 	mobj_t *dust;
 	angle_t travelangle;
-	INT32 i;
+	int32_t i;
 
 	I_Assert(player != NULL);
 	I_Assert(player->mo != NULL);
@@ -1513,9 +2048,9 @@ void K_SpawnNormalSpeedLines(player_t *player)
 	fixed_t rand_y;
 	fixed_t rand_z;
 
-	rand_z = player->mo->z + (player->mo->height/2) + (P_RandomRange(-20,20) * player->mo->scale);
-	rand_y = player->mo->y + (P_RandomRange(-36,36) * player->mo->scale);
-	rand_x = player->mo->x + (P_RandomRange(-36,36) * player->mo->scale);
+	rand_z = player->mo->z + (player->mo->height/2) + (P_RandomRange(PR_DECORATION,-20,20) * player->mo->scale);
+	rand_y = player->mo->y + (P_RandomRange(PR_DECORATION,-36,36) * player->mo->scale);
+	rand_x = player->mo->x + (P_RandomRange(PR_DECORATION,-36,36) * player->mo->scale);
 
 	mobj_t *fast = P_SpawnMobj(rand_x, rand_y, rand_z, MT_FASTLINE);
 
@@ -1565,15 +2100,15 @@ void K_SpawnNormalSpeedLines(player_t *player)
 	}
 }
 
-void K_SpawnDraftSpeedLines(player_t *player, fixed_t scale, skincolornum_t color, boolean translucent)
+void K_SpawnDraftSpeedLines(player_t *player, fixed_t scale, skincolornum_t color, dboolean translucent)
 {
 	fixed_t rand_x;
 	fixed_t rand_y;
 	fixed_t rand_z;
 
-	rand_z = player->mo->z + (player->mo->height/2) + (P_RandomRange(-20,20) * player->mo->scale);
-	rand_y = player->mo->y + (P_RandomRange(-36,36) * player->mo->scale);
-	rand_x = player->mo->x + (P_RandomRange(-36,36) * player->mo->scale);
+	rand_z = player->mo->z + (player->mo->height/2) + (P_RandomRange(PR_DECORATION, -20,20) * player->mo->scale);
+	rand_y = player->mo->y + (P_RandomRange(PR_DECORATION, -36,36) * player->mo->scale);
+	rand_x = player->mo->x + (P_RandomRange(PR_DECORATION, -36,36) * player->mo->scale);
 
 	mobj_t *fast = P_SpawnMobj(rand_x, rand_y, rand_z, MT_FASTLINE);
 
@@ -1600,11 +2135,12 @@ void K_SpawnDashAreaSpeedLines(mobj_t *mo)
 	fixed_t rand_y;
 	fixed_t rand_z;
 
-	rand_z = P_RandomRange(0, mo->info->height/3);
-	rand_y = P_RandomRange(-56, 56) * FRACUNIT;
-	rand_x = P_RandomRange(-56, 56) * FRACUNIT;
+	rand_y = M_RandomRange(-56, 56) * FRACUNIT;
+	rand_x = M_RandomRange(-56, 56) * FRACUNIT;
+	rand_z = FixedMul(M_RandomFixed(), mo->info->height/3);
 
 	mobj_t *fast = P_SpawnMobjFromMobj(mo, rand_x, rand_y, rand_z, MT_FASTLINE);
+	fast->flags2 |= MF2_DONTSYNC; // No desyncs pls!
 
 	P_SetTarget(&fast->target, mo);
 	fast->angle = K_MomentumAngle(mo);
@@ -1646,9 +2182,9 @@ void K_SpawnBumpEffect(mobj_t *mo)
 
 static void K_HonkFollowerHorn(player_t *honkPlayer)
 {
-	const boolean tasteful = (honkPlayer->karthud[khud_taunthorns] == 0);
+	const dboolean tasteful = (honkPlayer->karthud[khud_taunthorns] == 0);
 
-	UINT8 i;
+	uint8_t i;
 
 	// Loop through all players and make them hear your honking!
 	for (i = 0; i < MAXPLAYERS; i++)
@@ -1682,13 +2218,13 @@ static void K_HonkFollowerHorn(player_t *honkPlayer)
 		honkPlayer->karthud[khud_taunthorns] = 2*TICRATE;
 }
 
-static SINT8 K_GlanceAtPlayers(player_t *glancePlayer)
+static int8_t K_GlanceAtPlayers(player_t *glancePlayer)
 {
 	const fixed_t maxdistance = FixedMul(1280 * mapobjectscale, K_GetKartGameSpeedScalar(gamespeed));
 	const angle_t blindSpotSize = ANG10; // ANG5
-	UINT8 i;
-	SINT8 glanceDir = 0;
-	SINT8 lastValidGlance = 0;
+	uint8_t i;
+	int8_t glanceDir = 0;
+	int8_t lastValidGlance = 0;
 
 	// See if there's any players coming up behind us.
 	// If so, your character will glance at 'em.
@@ -1698,7 +2234,7 @@ static SINT8 K_GlanceAtPlayers(player_t *glancePlayer)
 		angle_t back;
 		angle_t diff;
 		fixed_t distance;
-		SINT8 dir = -1;
+		int8_t dir = -1;
 
 		if (!playeringame[i])
 		{
@@ -1787,13 +2323,13 @@ static void K_UpdateKeepstuff(player_t *player)
 		return;
 	}
 
-	UINT16 flags = player->keepstuff.flags;
+	uint16_t flags = player->keepstuff.flags;
 
 	if (flags & KEEPSTUFF_ROCKET)
 	{
 		if (!player->rocketsneakertimer)
 		{
-			INT32 moloop;
+			int32_t moloop;
 			mobj_t *mo = NULL;
 			mobj_t *prev = player->mo;
 
@@ -1872,7 +2408,7 @@ static void K_ClearKeepstuff(player_t *player)
 static void K_RespawnChecker(player_t *player)
 {
 	TracyCZone(__zone, true);
-	UINT16 buttons = K_GetKartButtons(player);
+	uint16_t buttons = K_GetKartButtons(player);
 	if (player->spectator)
 	{
 		TracyCZoneEnd(__zone);
@@ -1889,7 +2425,7 @@ static void K_RespawnChecker(player_t *player)
 		player->nocontrol = 2;
 		if (leveltime % 8 == 0)
 		{
-			INT32 i;
+			int32_t i;
 			if (!mapreset)
 				S_StartSound(player->mo, sfx_s3kcas);
 
@@ -1899,9 +2435,9 @@ static void K_RespawnChecker(player_t *player)
 				angle_t newangle;
 				fixed_t newx, newy, newz;
 
-				newangle = FixedAngle(((360/8)*i)*FRACUNIT);
-				newx = player->mo->x + P_ReturnThrustX(player->mo, newangle, 31<<FRACBITS); // does NOT use scale, since this effect doesn't scale properly
-				newy = player->mo->y + P_ReturnThrustY(player->mo, newangle, 31<<FRACBITS);
+				newangle = FixedAngle(((360 / 8) * i) * FRACUNIT);
+				newx = player->mo->x + P_ReturnThrustX(player->mo, newangle, 31 * player->mo->scale);
+				newy = player->mo->y + P_ReturnThrustY(player->mo, newangle, 31 * player->mo->scale);
 				if (player->mo->eflags & MFE_VERTICALFLIP)
 					newz = player->mo->z + player->mo->height;
 				else
@@ -1913,9 +2449,9 @@ static void K_RespawnChecker(player_t *player)
 					if (player->mo->eflags & MFE_VERTICALFLIP)
 						mo->eflags |= MFE_VERTICALFLIP;
 					P_SetTarget(&mo->target, player->mo);
-					mo->angle = newangle+ANGLE_90;
-					mo->momz = (8<<FRACBITS) * P_MobjFlip(player->mo);
-					P_SetScale(mo, (mo->destscale = FRACUNIT));
+					mo->angle = newangle + ANGLE_90;
+					mo->momz = (8 * player->mo->scale) * P_MobjFlip(player->mo);
+					P_SetScale(mo, (mo->destscale = player->mo->scale));
 				}
 			}
 		}
@@ -1987,17 +2523,17 @@ void K_KartMoveAnimation(player_t *player)
 	const fixed_t fastspeed = (K_GetKartSpeed(player, player->forcedtopspeed > 0, true) * 17) / 20; // 85%
 	const fixed_t speedthreshold = player->mo->scale / 8;
 
-	const boolean onground = P_IsObjectOnGround(player->mo);
+	const dboolean onground = P_IsObjectOnGround(player->mo);
 
-	UINT16 buttons = K_GetKartButtons(player);
-	const boolean spinningwheels = (player->speed > 0);
-	const boolean lookback = ((buttons & BT_LOOKBACK) == BT_LOOKBACK);
-	const boolean skincompat = wadfiles[((skin_t *)player->mo->skin)->wadnum]->compatmode;
+	uint16_t buttons = K_GetKartButtons(player);
+	const dboolean spinningwheels = (player->speed > 0);
+	const dboolean lookback = ((buttons & BT_LOOKBACK) == BT_LOOKBACK);
+	const dboolean skincompat = wadfiles[((skin_t *)player->mo->skin)->wadnum]->compatmode;
 
-	SINT8 turndir = 0;
-	SINT8 destGlanceDir = 0;
-	SINT8 drift = player->drift;
-	UINT8 spr2, glanceofs;
+	int8_t turndir = 0;
+	int8_t destGlanceDir = 0;
+	int8_t drift = player->drift;
+	uint8_t spr2, glanceofs;
 
 	player->mo->rollingxoffset = 0;
 	player->mo->rollingyoffset = 0;
@@ -2204,8 +2740,8 @@ static void K_RegularVoiceTimers(player_t *player)
 
 void K_PlayAttackTaunt(mobj_t *source)
 {
-	sfxenum_t pick = P_RandomKey(2); // Gotta roll the RNG every time this is called for sync reasons
-	boolean tasteful = (!source->player || !source->player->karthud[khud_tauntvoices]);
+	sfxenum_t pick = P_RandomKey(PR_VOICES, 2); // Gotta roll the RNG every time this is called for sync reasons
+	dboolean tasteful = (!source->player || !source->player->karthud[khud_tauntvoices]);
 
 	if (cv_kartvoices.value && (tasteful || cv_kartvoices.value == 2))
 		S_StartSound(source, sfx_kattk1+pick);
@@ -2218,8 +2754,8 @@ void K_PlayAttackTaunt(mobj_t *source)
 
 void K_PlayBoostTaunt(mobj_t *source)
 {
-	sfxenum_t pick = P_RandomKey(2); // Gotta roll the RNG every time this is called for sync reasons
-	boolean tasteful = (!source->player || !source->player->karthud[khud_tauntvoices]);
+	sfxenum_t pick = P_RandomKey(PR_VOICES, 2); // Gotta roll the RNG every time this is called for sync reasons
+	dboolean tasteful = (!source->player || !source->player->karthud[khud_tauntvoices]);
 
 	if (cv_kartvoices.value && (tasteful || cv_kartvoices.value == 2))
 		S_StartSound(source, sfx_kbost1+pick);
@@ -2232,7 +2768,7 @@ void K_PlayBoostTaunt(mobj_t *source)
 
 void K_PlayOvertakeSound(mobj_t *source)
 {
-	boolean tasteful = (!source->player || !source->player->karthud[khud_voices]);
+	dboolean tasteful = (!source->player || !source->player->karthud[khud_voices]);
 
 	if (!(gametype == GT_RACE)) // Only in race
 		return;
@@ -2252,7 +2788,7 @@ void K_PlayOvertakeSound(mobj_t *source)
 
 void K_PlayPainSound(mobj_t *source, mobj_t *other)
 {
-	sfxenum_t pick = P_RandomKey(2); // Gotta roll the RNG every time this is called for sync reasons
+	sfxenum_t pick = P_RandomKey(PR_VOICES, 2); // Gotta roll the RNG every time this is called for sync reasons
 
 	kartvoice_t *src_voice = P_GetMobjVoice(source);
 
@@ -2263,7 +2799,7 @@ void K_PlayPainSound(mobj_t *source, mobj_t *other)
 	}
 
 	sfxenum_t sfx_id = src_voice->pain[pick];
-	boolean alwaysHear = false;
+	dboolean alwaysHear = false;
 
 	if (cv_kartvoices.value)
 	{
@@ -2300,7 +2836,7 @@ void K_PlayHitEmSound(mobj_t *source, mobj_t *other)
 	}
 
 	sfxenum_t sfx_id = src_voice->hitem;
-	boolean alwaysHear = false;
+	dboolean alwaysHear = false;
 
 	if (cv_kartvoices.value)
 	{
@@ -2420,9 +2956,9 @@ void K_MomentumToFacing(player_t *player)
 	player->mo->momy = FixedMul(player->mo->momy - player->cmomy, player->mo->friction) + player->cmomy;
 }
 
-boolean K_ApplyOffroad(const player_t *player)
+dboolean K_ApplyOffroad(const player_t *player)
 {
-	boolean sneakertimer = CANTCHAINOFFROAD ? (player->sneakertimer && player->realsneakertimer) : player->sneakertimer > 0;
+	dboolean sneakertimer = CANTCHAINOFFROAD ? (player->sneakertimer && player->realsneakertimer) : player->sneakertimer > 0;
 
 	if (modeattacking != ATTACKING_NONE)
 		sneakertimer = player->sneakertimer > 0;
@@ -2484,21 +3020,22 @@ tripwirepass_t K_TripwirePassConditions(const player_t *player)
 	return TRIPWIRE_NONE;
 }
 
-boolean K_TripwirePass(const player_t *player)
+dboolean K_TripwirePass(const player_t *player)
 {
 	return (player->tripwirePass != TRIPWIRE_NONE);
 }
 
-boolean K_PlayerCanPunt(const player_t *player)
+dboolean K_PlayerCanPunt(const player_t *player)
 {
 	return player->invincibilitytimer > 0 || player->smonitortimer > 0
 		|| player->growshrinktimer > 0
 	    || (player->flamestore > 0 && K_GetShieldFromPlayer(player) == KSHIELD_FLAME)
-	    || (player->bubbleblowup > 0 && K_GetShieldFromPlayer(player) == KSHIELD_BUBBLE)
-	    || K_AltShrinkArrowBulletCondition(player);
+	    || (player->bubbleblowup > 0 && K_GetShieldFromPlayer(player) == KSHIELD_BUBBLE);
+		// mini just dodges
+	    // || K_AltShrinkArrowBulletCondition(player);
 }
 
-boolean K_ItemMobjAllowedtoWaterRun(mobj_t *item)
+dboolean K_ItemMobjAllowedtoWaterRun(mobj_t *item)
 {
 	switch (item->type)
 	{
@@ -2507,6 +3044,7 @@ boolean K_ItemMobjAllowedtoWaterRun(mobj_t *item)
 		case MT_JAWZ_DUD:
 		case MT_BANANA_SHIELD:
 		case MT_SSMINE_SHIELD:
+		case MT_SINK_SHIELD:
 			return true;
 			break;
 		default:
@@ -2516,13 +3054,14 @@ boolean K_ItemMobjAllowedtoWaterRun(mobj_t *item)
 	return false;
 }
 
-boolean K_WaterRun(mobj_t *mobj)
+dboolean K_WaterRun(mobj_t *mobj)
 {
 	// Let dragged items waterrun with the player for free.
 	switch (mobj->type)
 	{
 		case MT_BANANA_SHIELD:
 		case MT_SSMINE_SHIELD:
+		case MT_SINK_SHIELD:
 			if (mobj->target && (mobj->target->flags2 & MF2_WATERRUN))
 				return true;
 			break;
@@ -2531,6 +3070,56 @@ boolean K_WaterRun(mobj_t *mobj)
 	}
 
 	if (mobj->flags2 & MF2_WATERRUN)
+	{
+		return true;
+	}
+
+	return false;
+}
+
+dboolean K_CanPlayerMaintainWaterRun(player_t *player)
+{
+	if (!player)
+	{
+		return false;
+	}
+
+	if (player->realsneakertimer > 0)
+	{
+		return true;
+	}
+
+	if (player->invincibilitytimer > 0)
+	{
+		return true;
+	}
+
+	if (player->smonitortimer > 0)
+	{
+		return true;
+	}
+
+	if (player->flametimer > 0)
+	{
+		return true;
+	}
+
+	if (player->growshrinktimer > 0)
+	{
+		return true;
+	}
+
+	if (player->bubbleboost > 0)
+	{
+		return true;
+	}
+
+	if (K_IsAltShrunk(player))
+	{
+		return true;
+	}
+
+	if (player->dashareapower > 0 && player->speed >= 20*player->mo->scale)
 	{
 		return true;
 	}
@@ -2611,8 +3200,8 @@ void K_SpawnWaterTrail(mobj_t *mobj)
 			
 			const angle_t forwardangle = K_MomentumAngle(mobj);
 			const fixed_t visualradius = mobj->radius + (4 * mobj->scale);
-			const SINT8 numFrames = 5;
-			const INT32 curFrame = (leveltime % numFrames)|FF_PAPERSPRITE;
+			const int8_t numFrames = 5;
+			const int32_t curFrame = (leveltime % numFrames)|FF_PAPERSPRITE;
 			fixed_t x1, x2, y1, y2;
 			fixed_t sideScale;
 			vector3_t cross = {0};
@@ -2688,7 +3277,7 @@ void K_SpawnWaterTrail(mobj_t *mobj)
 
 			if (!S_SoundPlaying(mobj, sfx_s3kdbs))
 			{
-				const INT32 volume = (min(trailScale, FRACUNIT) * 255) / FRACUNIT;
+				const int32_t volume = (min(trailScale, FRACUNIT) * 255) / FRACUNIT;
 				S_StartSoundAtVolume(mobj, sfx_s3kdbs, volume);
 			}
 		}
@@ -2714,12 +3303,12 @@ void K_SpawnWaterTrail(mobj_t *mobj)
 	// Little water sound while touching water - just a nicety.
 	if ((mobj->eflags & MFE_TOUCHWATER) && !(mobj->eflags & MFE_UNDERWATER))
 	{
-		if (P_RandomChance(FRACUNIT/2) && leveltime % TICRATE == 0)
+		if (P_RandomChance(PR_SFX_TOUCHWATER, FRACUNIT/2) && leveltime % TICRATE == 0)
 			S_StartSound(mobj, sfx_floush);
 	}
 }
 
-static fixed_t K_FlameShieldDashVar(INT32 val)
+static fixed_t K_FlameShieldDashVar(int32_t val)
 {
 	// 1 second = base% + ~16.8% top speed
 	return FixedMul(val * 500, FixedDiv(FRACUNIT, FRACUNIT + val*FRACUNIT/60));
@@ -2764,46 +3353,59 @@ fixed_t K_GetSneakerBoostSpeed(void)
 }
 
 // Used to determine the speed and power of Invincibility.
-fixed_t K_SMonitorGradient(UINT16 time)
+fixed_t K_SMonitorGradient(uint16_t time)
 {
     return (min(936, (fixed_t)time) * FRACUNIT / (6 * TICRATE));
 }
 
-fixed_t K_GetSMonitorSpeed(UINT16 time)
+fixed_t K_GetSMonitorSpeed(uint16_t time)
 {
     fixed_t t = min(FRACUNIT, K_SMonitorGradient(time));
     return Easing_OutCubic(t, 0, SMNTRSPEEDBOOST);
 }
 
-fixed_t K_GetSMonitorAccel(UINT16 time)
+fixed_t K_GetSMonitorAccel(uint16_t time)
 {
     fixed_t t = min(FRACUNIT, K_SMonitorGradient(time));
     return Easing_OutCubic(t, 0, SMNTRACCELBOOST);
 }
 
-fixed_t K_GetSMonitorHandling(UINT16 time)
+fixed_t K_GetSMonitorHandling(uint16_t time)
 {
     fixed_t t = min(FRACUNIT, K_SMonitorGradient(time));
     return Easing_OutCubic(t, 0, SMNTRHANDLEBOOST);
 }
 
-static fixed_t diminish(fixed_t speedboost)
+static fixed_t K_KartDiminish(fixed_t speedboost)
 {
 	return FixedSqrt(speedboost + DIMINISHPARAM) - FixedSqrt(DIMINISHPARAM);
 }
 
-void K_DoBoost(player_t *player, fixed_t speedboost, fixed_t accelboost, fixed_t handleboost, boolean stack, boolean visible)
+static fixed_t K_KartMetabolism(uint8_t weight)
 {
+	return (FRACUNIT - ((weight - 1) * (FRACUNIT * 17 / 100) / 8));
+}
+
+void K_DoBoost(player_t *player, fixed_t speedboost, fixed_t accelboost, fixed_t handleboost, dboolean stack, dboolean visible)
+{
+	fixed_t metabolism = K_KartMetabolism(player->kartweight);
+
 	if (stack && K_StackingActive())
 	{
-		player->boostinfo.stackspeedboost += speedboost;
+		if (METABOLISM)
+			player->boostinfo.stackspeedboost += FixedMul(speedboost, metabolism);
+		else
+			player->boostinfo.stackspeedboost += speedboost;
 	}
 
 	player->boostinfo.nonstackspeedboost = max(player->boostinfo.nonstackspeedboost, speedboost);
 
 	if (cv_kartstacking_accelstack.value && K_StackingActive())
 	{
-		player->boostinfo.accelboost += accelboost;
+		if (METABOLISM)
+			player->boostinfo.accelboost += FixedMul(accelboost, metabolism);
+		else
+			player->boostinfo.accelboost += accelboost;
 	}
 	else
 	{
@@ -2849,12 +3451,12 @@ static fixed_t K_RingDurationBoost(const player_t *player)
 	return ret;
 }
 
-static fixed_t K_DecaySlopeBoost(fixed_t prevslopeboost, INT32 brake)
+static fixed_t K_DecaySlopeBoost(fixed_t prevslopeboost, int32_t brake)
 {
 	return max(prevslopeboost - (SLOPEDECAY + brake + prevslopeboost/60), 0);
 }
 
-static void K_DoSlopeBrake(player_t *player, fixed_t prevslopeboost, INT32 brake)
+static void K_DoSlopeBrake(player_t *player, fixed_t prevslopeboost, int32_t brake)
 {
 	player->slopeboost = K_DecaySlopeBoost(prevslopeboost, brake);
 	player->slopeaccel = 0;
@@ -2864,11 +3466,11 @@ static void K_DoSlopeBrake(player_t *player, fixed_t prevslopeboost, INT32 brake
 static void K_UpdateSlopeBoost(player_t *player)
 {
 	pslope_t *slope = player->mo->standingslope;
-	boolean flip = player->mo->eflags & MFE_VERTICALFLIP;
+	dboolean flip = player->mo->eflags & MFE_VERTICALFLIP;
 	angle_t momangle = R_PointToAngle2(0, 0, player->mo->momx, player->mo->momy), hillangle = 0;
 	fixed_t anglemult = 0, slopemult = 0, mult = 0;
 	fixed_t addedboost = 0, addedaccel = 0;
-	INT32 brake = 0;
+	int32_t brake = 0;
 
 	if (!K_SlopeBoostActive())
 	{
@@ -2936,7 +3538,7 @@ fixed_t K_BoostRescale(fixed_t value,fixed_t oldmin,fixed_t oldmax,fixed_t newmi
 	return newmin + FixedMul(FixedDiv(value-oldmin , oldmax-oldmin), newmax-newmin);
 }
 
-static boolean K_CanPanicRecoverySpin(const player_t *player)
+static dboolean K_CanPanicRecoverySpin(const player_t *player)
 {
 	return player->flashing > 0 && (
 #if 0 // skip the last flashtics? maybe not...
@@ -2953,7 +3555,7 @@ static void K_GetKartBoostPower(player_t *player)
 	fixed_t finalspeedboost = 0;
 	fixed_t finalaccelboost = 0;
 	fixed_t finalhandleboost = 0;
-	UINT8 finalgrade = 0;
+	uint8_t finalgrade = 0;
 
 	if (player->spinouttimer && player->wipeoutslow == 1) // Slow down after you've been bumped
 	{
@@ -2971,9 +3573,9 @@ static void K_GetKartBoostPower(player_t *player)
 
 	if (player->sneakertimer) // Sneaker
 	{
-		UINT8 i;
+		uint8_t i;
 		fixed_t sneakerspeedboost = K_GetSneakerBoostSpeed();
-		UINT8 numsneakers = max(player->numsneakers + player->numpanels, 1);
+		uint8_t numsneakers = max(player->numsneakers + player->numpanels, 1);
 
 		for (i = 0; i < numsneakers; i++)
 		{
@@ -3119,10 +3721,15 @@ static void K_GetKartBoostPower(player_t *player)
 
 	if (player->draftpower > 0) // Drafting
 	{
+		fixed_t metabolism = K_KartMetabolism(player->kartweight);
 		fixed_t draftspeed = K_BoostRescale(player->kartspeed*FRACUNIT, 9*FRACUNIT, FRACUNIT, DRAFTMINSPEED, DRAFTMAXSPEED);
 		fixed_t bonusaccel = FRACUNIT/4;
 
-		player->boostinfo.stackspeedboost += FixedMul(draftspeed, player->draftpower);
+		if (METABOLISM)
+			player->boostinfo.stackspeedboost += FixedMul(FixedMul(draftspeed, player->draftpower), metabolism);
+		else
+			player->boostinfo.stackspeedboost += FixedMul(draftspeed, player->draftpower);
+
 		player->boostinfo.nonstackspeedboost = max(player->boostinfo.nonstackspeedboost, FixedMul(draftspeed, player->draftpower));
 
 		// Now for a small amount of bonus accel
@@ -3131,7 +3738,10 @@ static void K_GetKartBoostPower(player_t *player)
 			// CONS_Printf("bonusaccel: %d\n", bonusaccel);
 			if (cv_kartstacking_accelstack.value && K_StackingActive())
 			{
-				player->boostinfo.accelboost += bonusaccel;
+				if (METABOLISM)
+					player->boostinfo.accelboost += FixedMul(bonusaccel, metabolism);
+				else
+					player->boostinfo.accelboost += bonusaccel;
 			}
 			else
 			{
@@ -3145,7 +3755,7 @@ static void K_GetKartBoostPower(player_t *player)
 	player->boostpower = boostpower;
 
 	// Combine nonstack and stacking boosts here.
-	finalspeedboost = max(player->boostinfo.nonstackspeedboost, diminish(player->boostinfo.stackspeedboost));
+	finalspeedboost = max(player->boostinfo.nonstackspeedboost, K_KartDiminish(player->boostinfo.stackspeedboost));
 	finalaccelboost = player->boostinfo.accelboost;
 	finalhandleboost = player->boostinfo.handleboost;
 	finalgrade = player->boostinfo.grade;
@@ -3215,7 +3825,7 @@ static fixed_t K_GrowShrinkOrNormal(const player_t *player)
 }
 
 // Returns kart speed from a stat. Boost power and scale are NOT taken into account, no player or object is necessary.
-fixed_t K_GetKartSpeedFromStat(UINT8 kartspeed, boolean karmabomb, fixed_t extrapct)
+fixed_t K_GetKartSpeedFromStat(uint8_t kartspeed, dboolean karmabomb, fixed_t extrapct)
 {
 	const fixed_t xspd = (3*FRACUNIT)/64;
 	fixed_t g_cc = K_GetKartGameSpeedScalar(gamespeed) + xspd;
@@ -3231,16 +3841,19 @@ fixed_t K_GetKartSpeedFromStat(UINT8 kartspeed, boolean karmabomb, fixed_t extra
 	return finalspeed;
 }
 
-fixed_t K_GetKartSpeed(const player_t *player, boolean doboostpower, boolean dorubberband)
+fixed_t K_GetKartSpeed(const player_t *player, dboolean doboostpower, dboolean dorubberband)
 {
-	boolean karmabomb = ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0);
+	dboolean karmabomb = ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0);
 	fixed_t finalspeed;
 
 	if (doboostpower && player->forcedtopspeed > 0)
-		return FixedMul(player->forcedtopspeed, player->mo->scale);
+		return FixedMul(FixedMul(player->forcedtopspeed, FRACUNIT + player->dashareapower), player->mo->scale);
 
 	if (doboostpower && !player->pogospring && !P_IsObjectOnGround(player->mo) && (player->airdriftspeed == 0))
-		return (75*mapobjectscale); // air speed cap
+	{
+		// dash areas raise the air speed cap at the same rate
+		return (75 * FixedMul(mapobjectscale, FRACUNIT + player->dashareapower)); // air speed cap
+	}
 
 	finalspeed = K_GetKartSpeedFromStat(player->kartspeed, karmabomb, player->kartmagnet.factor);
 
@@ -3281,7 +3894,7 @@ fixed_t K_GetKartSpeed(const player_t *player, boolean doboostpower, boolean dor
 fixed_t K_GetKartAccel(const player_t *player)
 {
 	fixed_t k_accel = 32; // 36;
-	UINT8 kartspeed = player->kartspeed;
+	uint8_t kartspeed = player->kartspeed;
 	fixed_t finalaccel = FRACUNIT;
 
 	if ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0)
@@ -3295,9 +3908,9 @@ fixed_t K_GetKartAccel(const player_t *player)
 	return FixedMul(k_accel, finalaccel);
 }
 
-UINT16 K_GetKartFlashing(const player_t *player)
+uint16_t K_GetKartFlashing(const player_t *player)
 {
-	UINT16 tics = flashingtics;
+	uint16_t tics = flashingtics;
 
 	if (player == NULL)
 	{
@@ -3314,7 +3927,7 @@ UINT16 K_GetKartFlashing(const player_t *player)
 	return tics;
 }
 
-boolean K_PlayerShrinkCheat(const player_t *player)
+dboolean K_PlayerShrinkCheat(const player_t *player)
 {
 	if (cv_kartdebugshrink.value)
 		return true;
@@ -3328,7 +3941,7 @@ boolean K_PlayerShrinkCheat(const player_t *player)
 
 void K_UpdateShrinkCheat(player_t *player)
 {
-	const boolean mobjValid = (player->mo != NULL && P_MobjWasRemoved(player->mo) == false);
+	const dboolean mobjValid = (player->mo != NULL && P_MobjWasRemoved(player->mo) == false);
 
 	if (player->pflags & PF_SHRINKME)
 	{
@@ -3345,22 +3958,24 @@ void K_UpdateShrinkCheat(player_t *player)
 	}
 }
 
-boolean K_KartKickstart(const player_t *player)
+dboolean K_KartKickstart(const player_t *player)
 {
 	return ((player->pflags & PF_KICKSTARTACCEL)
 		&& (!K_PlayerUsesBotMovement(player))
 		&& (player->kickstartaccel >= ACCEL_KICKSTART));
 }
 
-UINT16 K_GetKartButtons(const player_t *player)
+uint16_t K_GetKartButtons(const player_t *player)
 {
 	return (player->cmd.buttons |
 		(K_KartKickstart(player) ? BT_ACCELERATE : 0));
 }
 
-SINT8 K_GetForwardMove(const player_t *player)
+#define TUMBLESTART_DIV (60303) // 0.920161
+
+int8_t K_GetForwardMove(const player_t *player)
 {
-	SINT8 forwardmove = player->cmd.forwardmove;
+	int8_t forwardmove = player->cmd.forwardmove;
 
 	if (K_KartKickstart(player)) // unlike the brute forward of sneakers, allow for backwards easing here
 	{
@@ -3382,31 +3997,32 @@ SINT8 K_GetForwardMove(const player_t *player)
 		player->flipovertimer || player->crash_state) // pw_introcam?
 	{
 		forwardmove = 0;
-		if (player->sneakertimer)
+		if (player->sneakertimer) // Maybe move this to a function like K_DamagePreventSidemove?
 			forwardmove = MAXPLMOVE;
 	}
 
 	return forwardmove;
 }
 
-SINT8 K_GetSideMove(const player_t *player)
+int8_t K_GetSideMove(const player_t *player)
 {
-	SINT8 sidemove = player->cmd.sidemove;
+	int8_t sidemove = player->cmd.sidemove;
 
 	if ((player->exiting || mapreset) ||
 		player->pflags & PF_STASIS ||
-		player->spinouttimer ||
-		player->flipovertimer || player->crash_state) // pw_introcam?
+		K_DamagePreventSidemove(player)) // pw_introcam?
 	{
-		sidemove = 0;
+		return 0;
 	}
 
-	if (!player->pogospring)
+	const dboolean onground = ((!P_MobjWasRemoved(player->mo)) && (P_IsObjectOnGround(player->mo)));
+
+	if (player->pogospring || (player->crash_state && onground))
 	{
-		sidemove = 0;
+		return sidemove;
 	}
 
-	return sidemove;
+	return 0;
 }
 
 fixed_t K_GetNewSpeed(const player_t *player)
@@ -3449,7 +4065,24 @@ fixed_t K_GetNewSpeed(const player_t *player)
 	return finalspeed;
 }
 
-fixed_t K_3dKartMovement(const player_t *player, boolean onground, SINT8 forwardmove)
+// Derivative of K_GetNewSpeed
+// https://www.desmos.com/calculator/iamlt5jwmu
+fixed_t K_GetDerivativeOfNewSpeed(const player_t *player)
+{
+	const fixed_t accelmax = 4000;
+	fixed_t p_accel = K_GetKartAccel(player);
+
+	if (K_PlayerUsesBotMovement(player) == true && player->botvars.rubberband > 0)
+	{
+		// Acceleration is tied to top speed...
+		// so if we want JUST a top speed boost, we have to do this...
+		p_accel = FixedDiv(p_accel, player->botvars.rubberband);
+	}
+
+	return FixedDiv(accelmax - p_accel, FixedMul(accelmax, K_PlayerBaseFriction(player, ORIG_FRICTION)));
+}
+
+fixed_t K_3dKartMovement(const player_t *player, dboolean onground, int8_t forwardmove)
 {
 	fixed_t finalspeed = K_GetNewSpeed(player);
 
@@ -3464,10 +4097,13 @@ fixed_t K_3dKartMovement(const player_t *player, boolean onground, SINT8 forward
 	finalspeed *= forwardmove/25;
 	finalspeed /= 2;
 
-	if (forwardmove < 0 && finalspeed > mapobjectscale*2)
-		return finalspeed/2;
-	else if (forwardmove < 0)
+	if (forwardmove < 0)
+	{
+		if (finalspeed > mapobjectscale*2)
+			return finalspeed/2;
+
 		return -mapobjectscale/2;
+	}
 
 	if (finalspeed < 0)
 		finalspeed = 0;
@@ -3487,7 +4123,7 @@ angle_t K_MomentumAngle(mobj_t *mo)
 	}
 }
 
-fixed_t K_GetMomentum(mobj_t *mo, boolean twodee)
+fixed_t K_GetMomentum(mobj_t *mo, dboolean twodee)
 {
 	fixed_t xydist = R_PointToDist2(0, 0, mo->momx, mo->momy);
 
@@ -3499,13 +4135,13 @@ fixed_t K_GetMomentum(mobj_t *mo, boolean twodee)
 	return R_PointToDist2(0, 0, xydist, mo->momz);
 }
 
-void K_AwardPlayerRings(player_t *player, UINT16 rings, boolean overload)
+void K_AwardPlayerRings(player_t *player, uint16_t rings, dboolean overload)
 {
-	UINT16 superring;
+	uint16_t superring;
 
 	if (!overload)
 	{
-		INT32 totalrings =
+		int32_t totalrings =
 			RINGTOTAL(player) + (player->superring);
 
 		/* capped at 20 rings */
@@ -3524,7 +4160,7 @@ void K_AwardPlayerRings(player_t *player, UINT16 rings, boolean overload)
 		player->superring = superring;
 }
 
-static INT32 K_GetRaceSplitsToggle(void)
+static int32_t K_GetRaceSplitsToggle(void)
 {
 	if (cv_showlapemblem.value < 2)
 	{
@@ -3536,17 +4172,17 @@ static INT32 K_GetRaceSplitsToggle(void)
 		return 0;
 
 	// Not taking any chances with this stupid goddamn engine.
-	return max((INT32)(cv_racesplits.value), 1);
+	return max((int32_t)(cv_racesplits.value), 1);
 }
 
 static void K_SetupSplitForPlayer(player_t *us, player_t *them, tic_t ourtime, tic_t theirtime)
 {
 	us->karthud[khud_splittimer] = 3*TICRATE;
 
-	INT32 delta = (INT32)theirtime - (INT32)ourtime; 	// how ahead are we? bigger number = more ahead, negative = behind
+	int32_t delta = (int32_t)theirtime - (int32_t)ourtime; 	// how ahead are we? bigger number = more ahead, negative = behind
 	us->karthud[khud_splittime] = -1 * delta; 			// (HUD expects this to be backwards, but this is how i felt today!)
 
-	INT32 winning = 0;
+	int32_t winning = 0;
 
 	if (delta > 0)
 		winning = 2; // winning aid gaining
@@ -3569,21 +4205,21 @@ static void K_SetupSplitForPlayer(player_t *us, player_t *them, tic_t ourtime, t
 		us->karthud[khud_splitposition] = 0;
 }
 
-void K_HandleRaceSplits(player_t *player, tic_t time, UINT8 checkpoint)
+void K_HandleRaceSplits(player_t *player, tic_t time, uint8_t checkpoint)
 {
 	if (checkpoint >= MAXRACESPLITS)
 		return;
 
-	const INT32 splitstoggle = K_GetRaceSplitsToggle();
+	const int32_t splitstoggle = K_GetRaceSplitsToggle();
 
 	player->splits[checkpoint] = time;
 
 	player_t *lowest = player;
 	player_t *next = player;
-	UINT8 numrealsplits = 0;
+	uint8_t numrealsplits = 0;
 
 	// find fastest player for this checkpoint and # players who have already crossed
-	for (UINT8 i = 0; i < MAXPLAYERS; i++)
+	for (uint8_t i = 0; i < MAXPLAYERS; i++)
 	{
 		if (!playeringame[i])
 			continue;
@@ -3633,25 +4269,34 @@ void K_DoInstashield(player_t *player)
 		return;
 
 	player->instashield = 15; // length of instashield animation
-	S_StartSound(player->mo, sfx_cdpcm9);
 
-	layera = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_INSTASHIELDA);
-	layera->old_x = player->mo->old_x;
-	layera->old_y = player->mo->old_y;
-	layera->old_z = player->mo->old_z;
-	P_SetTarget(&layera->target, player->mo);
-
-	layerb = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_INSTASHIELDB);
-	layerb->old_x = player->mo->old_x;
-	layerb->old_y = player->mo->old_y;
-	layerb->old_z = player->mo->old_z;
-	P_SetTarget(&layerb->target, player->mo);
+	if (K_AltShrinkArrowBulletCondition(player))
+	{
+		S_StartSound(player->mo, sfx_tcbdod);
+		P_SpawnGhostMobj(player->mo);
+	}
+	else
+	{
+		S_StartSound(player->mo, sfx_cdpcm9);
+		
+		layera = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_INSTASHIELDA);
+		layera->old_x = player->mo->old_x;
+		layera->old_y = player->mo->old_y;
+		layera->old_z = player->mo->old_z;
+		P_SetTarget(&layera->target, player->mo);
+		
+		layerb = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_INSTASHIELDB);
+		layerb->old_x = player->mo->old_x;
+		layerb->old_y = player->mo->old_y;
+		layerb->old_z = player->mo->old_z;
+		P_SetTarget(&layerb->target, player->mo);
+	}
 }
 
-void K_BattleAwardHit(player_t *player, player_t *victim, mobj_t *inflictor, UINT8 bumpersRemoved)
+void K_BattleAwardHit(player_t *player, player_t *victim, mobj_t *inflictor, uint8_t bumpersRemoved)
 {
-	UINT8 points = 1;
-	boolean trapItem = false;
+	uint8_t points = 1;
+	dboolean trapItem = false;
 
 	if (player == NULL || victim == NULL)
 	{
@@ -3695,7 +4340,7 @@ void K_BattleAwardHit(player_t *player, player_t *victim, mobj_t *inflictor, UIN
 	}
 }
 
-void K_SpinPlayer(player_t *player, mobj_t *inflictor, mobj_t *source, INT32 type)
+void K_SpinPlayer(player_t *player, mobj_t *inflictor, mobj_t *source, int32_t type)
 {
 	(void)inflictor;
 	(void)source;
@@ -3758,8 +4403,6 @@ void K_FlipPlayer(player_t *player, mobj_t *inflictor, mobj_t *source)
 	P_SetPlayerMobjState(player->mo, S_KART_SPINOUT);
 }
 
-#define TUMBLESTART_DIV (60303) // 0.920161
-
 // This makes the player "roll over" along the ground for some time
 void K_TumblePlayer(player_t *player, mobj_t *inflictor, mobj_t *source)
 {
@@ -3790,25 +4433,26 @@ void K_TumblePlayer(player_t *player, mobj_t *inflictor, mobj_t *source)
 		if (momentum < min_spd)
 		{
 			P_InstaThrust(player->mo, momentum_angle, FixedMul(min_spd, player->mo->scale));
+			player->crash_speed = FixedMul(min_spd, player->mo->scale);
 		}
 		else
 		{
 			P_InstaThrust(player->mo, momentum_angle, FixedMul(momentum, TUMBLESTART_DIV));
+			player->crash_speed = FixedMul(momentum, TUMBLESTART_DIV);
 		}
 
 		fixed_t my_gravity = abs(P_GetMobjGravity(player->mo));
 
 		fixed_t zjump = CrashZMomentum(my_gravity, player->mo->scale);
 
-		I_OutputMsg("crash jump: %f (fixedpt: %d), gravity: %f, global grav: %f\n",
-			FIXED_TO_FLOAT(zjump), zjump, FIXED_TO_FLOAT(my_gravity), FIXED_TO_FLOAT(gravity));
-
 		player->crash_zoffset_delta = zjump * P_MobjFlip(player->mo);
 
-		SINT8 direction = 1;
+		int8_t direction = 1;
 		{
 			vector3_t fwd = {P_ReturnThrustX(player->mo, player->mo->angle, FRACUNIT), P_ReturnThrustY(player->mo, player->mo->angle, FRACUNIT), 0};
-			vector3_t side = {inflictor->x - player->mo->x, inflictor->y - player->mo->y, 0};
+			fixed_t infx = inflictor ? inflictor->x : player->mo->x;
+			fixed_t infy = inflictor ? inflictor->y : player->mo->y;
+			vector3_t side = {infx - player->mo->x, infy - player->mo->y, 0};
 			vector3_t cross = {0};
 
 			FV3_Cross(&fwd, &side, &cross);
@@ -3860,6 +4504,7 @@ void K_ResetCrashData(player_t *player)
 	player->crash_yaw = 0;
 
 	player->crash_bumpme = false;
+	player->crash_speed = 0;
 }
 
 void K_Player_CrashThinker(player_t *player)
@@ -3877,21 +4522,66 @@ void K_Player_CrashThinker(player_t *player)
 	{
 		if (player->crash_zoffset_delta)
 		{
-			player->crash_zoffset += player->crash_zoffset_delta;
+			// Shitty logic check: prevent crashes from seeping into the negative *relative to the offset's signedness*
+			// Why? GRAVFLIP, THAT'S WHY.
+			fixed_t newzoffset = player->crash_zoffset + player->crash_zoffset_delta;
+
+			int8_t offset_sign = intsign(player->crash_zoffset);
+
+			if (!player->crash_zoffset)
+			{
+				offset_sign = P_MobjFlip(player->mo);
+			}
+
+			if (offset_sign < 0)
+			{
+				// Z offset is negative
+				if (newzoffset > 0)
+				{
+					player->crash_zoffset = 0;
+					player->crash_zoffset_delta = 0;
+				}
+				else
+				{
+					player->crash_zoffset = newzoffset;
+				}
+			}
+			else if (offset_sign > 0)
+			{
+				// Z offset is positive
+				if (newzoffset < 0)
+				{
+					player->crash_zoffset = 0;
+					player->crash_zoffset_delta = 0;
+				}
+				else
+				{
+					player->crash_zoffset = newzoffset;
+				}
+			}
+			else
+			{
+				// We don't even have an offset yet!
+				player->crash_zoffset = newzoffset;
+			}
 		}
 	}
 
-	if (player->crash_zoffset < 0)
+	if (!player->crash_zoffset_delta)
 	{
-		// Don't let this go into the negatives
-		player->crash_zoffset = 0;
-		player->crash_zoffset_delta = 0;
+		int8_t gravflip = P_MobjFlip(player->mo);
+		if (((gravflip < 0) && (player->crash_zoffset > 0)) || ((gravflip > 0) && (player->crash_zoffset < 0)))
+		{
+			// If we have no delta, we should probably fix this!
+			player->crash_zoffset = ApproachOneWayFixed(player->crash_zoffset, 0, 4*mapobjectscale);
+		}
 	}
 
 	// Early-exit if we're not crashing
 	if (player->crash_state == 0)
 	{
 		player->crash_bumpme = false;
+		player->crash_speed = 0;
 
 		if (P_IsObjectOnGround(player->mo))
 			player->crash_zoffset = ApproachOneWayFixed(player->crash_zoffset, 0, 4*mapobjectscale);
@@ -3904,7 +4594,7 @@ void K_Player_CrashThinker(player_t *player)
 	if (P_IsObjectOnGround(player->mo))
 	{
 		player->crash_zoffset_delta =
-			ApproachOneWayFixed(player->crash_zoffset_delta, (-64 * mapobjectscale), my_gravity);
+			ApproachOneWayFixed(player->crash_zoffset_delta, (-64 * mapobjectscale * P_MobjFlip(player->mo)), my_gravity);
 	}
 	else
 	{
@@ -3917,10 +4607,12 @@ void K_Player_CrashThinker(player_t *player)
 	player->spinouttimer = 0;
 	// but doesn't override wipeout (used by recovery dash for example to give extra friction)
 
+	player->boostangle = player->mo->angle;
+
 	// Update time spent crashing
 	player->crash_elapsed++;
 
-	boolean crashing_grounded = (P_IsObjectOnGround(player->mo) && (!player->crash_zoffset));
+	dboolean crashing_grounded = (P_IsObjectOnGround(player->mo) && (!player->crash_zoffset));
 
 	if ((!crashing_grounded) && S_SoundPlaying(player->mo, sfx_s3k6f))
 	{
@@ -3932,6 +4624,12 @@ void K_Player_CrashThinker(player_t *player)
 		case CRASH_FINISH:
 			// Clear all datapoints
 			K_ResetCrashData(player);
+
+			// Kill offset delta
+			player->crash_zoffset_delta = 0;
+
+			// Same for lerp
+			player->crash_zoffset_lerp = 0;
 			break;
 		case CRASH_REORIENT:
 			if (P_IsObjectOnGround(player->mo))
@@ -3960,6 +4658,8 @@ void K_Player_CrashThinker(player_t *player)
 				// We're reoriented, stop crashing
 				player->crash_rot = 0;
 				player->crash_state = CRASH_FINISH;
+
+				player->karttiltmomentum = FixedMul(120*FRACUNIT, M_DEGTORAD_FIXED) * player->crash_side;
 			}
 			break;
 		case CRASH_TUMBLING:
@@ -4059,12 +4759,9 @@ void K_RemoveGrowShrink(player_t *player)
 
 void K_SquishPlayer(player_t *player, mobj_t *inflictor, mobj_t *source)
 {
-	(void)inflictor;
-	(void)source;
-
 	if (player->crash_state)
 	{
-		// Getting squished while crashing; kill the crash and let explosion damage take over
+		// Getting squished while crashing; kill the crash and let squish damage take over
 		K_ResetCrashData(player);
 		K_ResetCrashOffsetData(player);
 	}
@@ -4077,6 +4774,31 @@ void K_SquishPlayer(player_t *player, mobj_t *inflictor, mobj_t *source)
 		player->growshrinktimer += TICRATE;
 		if (player->growshrinktimer >= 0)
 			K_RemoveGrowShrink(player);
+	}
+
+	if (cv_kartfloatysquish.value && inflictor && inflictor->player && inflictor->player->growshrinktimer > 0)
+	{
+		player->karttiltmomentum = FixedMul(180*FRACUNIT, M_DEGTORAD_FIXED);
+		player->mo->momz = 4*mapobjectscale*P_MobjFlip(player->mo);
+		if (player->mo->eflags & MFE_UNDERWATER)
+			player->mo->momz = (117 * player->mo->momz) / 200;
+		
+		player->mo->momx = (inflictor->momx / 10) + (player->mo->momx / 3);
+		player->mo->momy = (inflictor->momy / 10) + (player->mo->momy / 3);
+		if (source)
+		{
+			K_SetPlayerBumped(player, source);
+		}
+	}
+	else
+	{
+		player->mo->momx = 0;
+		player->mo->momy = 0;
+		player->forceoldsquish = true;
+		if (source)
+		{
+			K_SetPlayerBumped(player, source);
+		}
 	}
 
 	player->mo->flags |= MF_NOCLIP;
@@ -4106,9 +4828,9 @@ void K_ApplyTripWire(player_t *player, tripwirestate_t state)
 	player->tripwireUnstuck += 10;
 }
 
-INT32 K_ExplodePlayer(player_t *player, mobj_t *inflictor, mobj_t *source) // A bit of a hack, we just throw the player up higher here and extend their spinout timer
+int32_t K_ExplodePlayer(player_t *player, mobj_t *inflictor, mobj_t *source) // A bit of a hack, we just throw the player up higher here and extend their spinout timer
 {
-	INT32 ringburst = 5;
+	int32_t ringburst = 5;
 
 	(void)source;
 
@@ -4153,12 +4875,24 @@ INT32 K_ExplodePlayer(player_t *player, mobj_t *inflictor, mobj_t *source) // A 
 	return ringburst;
 }
 
-boolean K_IsPlayerDamaged(const player_t *player)
+dboolean K_IsPlayerDamaged(const player_t *player)
 {
 	return ((player->spinouttimer > 0) || (player->flipovertimer > 0) || (player->crash_state != 0));
 }
 
-void K_HandleBumperChanges(player_t *player, UINT8 prevBumpers)
+// Should we be unable to steer if taking damage?
+dboolean K_DamagePreventSidemove(const player_t *player)
+{
+	if (!player)
+		return false; // Nonexistent player
+
+	if (!K_IsPlayerDamaged(player))
+		return false; // If the player isn't damaged, don't lock sidemove
+
+	return ((player->spinouttimer > 0) || (player->flipovertimer > 0));
+}
+
+void K_HandleBumperChanges(player_t *player, uint8_t prevBumpers)
 {
 	if (!(gametypes[gametype]->rules & GTR_BUMPERS))
 	{
@@ -4199,9 +4933,9 @@ void K_HandleBumperChanges(player_t *player, UINT8 prevBumpers)
 	K_CheckBumpers();
 }
 
-void K_DestroyBumpers(player_t *player, UINT8 amount)
+void K_DestroyBumpers(player_t *player, uint8_t amount)
 {
-	UINT8 oldBumpers = player->bumper;
+	uint8_t oldBumpers = player->bumper;
 
 	if (!(gametypes[gametype]->rules & GTR_BUMPERS))
 	{
@@ -4219,12 +4953,12 @@ void K_DestroyBumpers(player_t *player, UINT8 amount)
 	K_HandleBumperChanges(player, oldBumpers);
 }
 
-void K_TakeBumpersFromPlayer(player_t *player, player_t *victim, UINT8 amount)
+void K_TakeBumpersFromPlayer(player_t *player, player_t *victim, uint8_t amount)
 {
-	UINT8 oldPlayerBumpers = player->bumper;
-	UINT8 oldVictimBumpers = victim->bumper;
+	uint8_t oldPlayerBumpers = player->bumper;
+	uint8_t oldVictimBumpers = victim->bumper;
 
-	UINT8 tookBumpers = 0;
+	uint8_t tookBumpers = 0;
 
 	if (!(gametypes[gametype]->rules & GTR_BUMPERS))
 	{
@@ -4240,7 +4974,7 @@ void K_TakeBumpersFromPlayer(player_t *player, player_t *victim, UINT8 amount)
 
 	while ((tookBumpers < amount) && (victim->bumper > 0))
 	{
-		UINT8 newbumper = player->bumper;
+		uint8_t newbumper = player->bumper;
 
 		angle_t newangle, diff;
 		fixed_t newx, newy;
@@ -4303,11 +5037,11 @@ void K_TakeBumpersFromPlayer(player_t *player, player_t *victim, UINT8 amount)
 
 // source is the mobj that originally threw the bomb that exploded etc.
 // Spawns the sphere around the explosion that handles spinout
-void K_SpawnKartExplosion(fixed_t x, fixed_t y, fixed_t z, fixed_t radius, INT32 number, mobjtype_t type, angle_t rotangle, boolean spawncenter, boolean ghostit, mobj_t *source)
+void K_SpawnKartExplosion(fixed_t x, fixed_t y, fixed_t z, fixed_t radius, int32_t number, mobjtype_t type, angle_t rotangle, dboolean spawncenter, dboolean ghostit, mobj_t *source)
 {
 	mobj_t *mobj;
 	mobj_t *ghost = NULL;
-	INT32 i;
+	int32_t i;
 	TVector v;
 	TVector *res;
 	fixed_t finalx, finaly, finalz, dist;
@@ -4386,13 +5120,13 @@ void K_SpawnKartExplosion(fixed_t x, fixed_t y, fixed_t z, fixed_t radius, INT32
 #define MINEQUAKEDIST 4096
 
 // Spawns the purely visual explosion
-void K_SpawnMineExplosion(mobj_t *source, UINT8 color)
+void K_SpawnMineExplosion(mobj_t *source, uint8_t color)
 {
-	INT32 i, radius, height;
+	int32_t i, radius, height;
 	mobj_t *smoldering = P_SpawnMobj(source->x, source->y, source->z, MT_SMOLDERING);
 	mobj_t *dust;
 	mobj_t *truc;
-	INT32 speed, speed2;
+	int32_t speed, speed2;
 	fixed_t rand_x;
 	fixed_t rand_y;
 	fixed_t rand_z;
@@ -4415,9 +5149,9 @@ void K_SpawnMineExplosion(mobj_t *source, UINT8 color)
 		dust->scalespeed = source->scale/12;
 		P_InstaThrust(dust, dust->angle, FixedMul(20*FRACUNIT, source->scale));
 
-		rand_z = source->z + P_RandomRange(0, height)*FRACUNIT;
-		rand_y = source->y + P_RandomRange(-radius, radius)*FRACUNIT;
-		rand_x = source->x + P_RandomRange(-radius, radius)*FRACUNIT;
+		rand_z = source->z + P_RandomRange(PR_EXPLOSION, 0, height)*FRACUNIT;
+		rand_y = source->y + P_RandomRange(PR_EXPLOSION, -radius, radius)*FRACUNIT;
+		rand_x = source->x + P_RandomRange(PR_EXPLOSION, -radius, radius)*FRACUNIT;
 
 		truc = P_SpawnMobj(rand_x, rand_y, rand_z, MT_BOOMEXPLODE);
 		K_MatchGenericExtraFlags(truc, source);
@@ -4425,10 +5159,10 @@ void K_SpawnMineExplosion(mobj_t *source, UINT8 color)
 		truc->destscale = source->scale*6;
 		truc->scalespeed = source->scale/12;
 		speed = FixedMul(10*FRACUNIT, source->scale)>>FRACBITS;
-		truc->momx = P_RandomRange(-speed, speed)*FRACUNIT;
-		truc->momy = P_RandomRange(-speed, speed)*FRACUNIT;
+		truc->momx = P_RandomRange(PR_EXPLOSION, -speed, speed)*FRACUNIT;
+		truc->momy = P_RandomRange(PR_EXPLOSION, -speed, speed)*FRACUNIT;
 		speed = FixedMul(20*FRACUNIT, source->scale)>>FRACBITS;
-		truc->momz = P_RandomRange(-speed, speed)*FRACUNIT*P_MobjFlip(truc);
+		truc->momz = P_RandomRange(PR_EXPLOSION, -speed, speed)*FRACUNIT*P_MobjFlip(truc);
 		if (truc->eflags & MFE_UNDERWATER)
 			truc->momz = (117 * truc->momz) / 200;
 		truc->color = color;
@@ -4436,9 +5170,9 @@ void K_SpawnMineExplosion(mobj_t *source, UINT8 color)
 
 	for (i = 0; i < 16; i++)
 	{
-		rand_z = source->z + P_RandomRange(0, height)*FRACUNIT;
-		rand_y = source->y + P_RandomRange(-radius, radius)*FRACUNIT;
-		rand_x = source->x + P_RandomRange(-radius, radius)*FRACUNIT;
+		rand_z = source->z + P_RandomRange(PR_EXPLOSION, 0, height)*FRACUNIT;
+		rand_y = source->y + P_RandomRange(PR_EXPLOSION, -radius, radius)*FRACUNIT;
+		rand_x = source->x + P_RandomRange(PR_EXPLOSION, -radius, radius)*FRACUNIT;
 
 		dust = P_SpawnMobj(rand_x, rand_y, rand_z, MT_SMOKE);
 		P_SetMobjState(dust, S_OPAQUESMOKE1);
@@ -4446,11 +5180,11 @@ void K_SpawnMineExplosion(mobj_t *source, UINT8 color)
 		dust->destscale = source->scale*10;
 		dust->scalespeed = source->scale/12;
 		dust->tics = 30;
-		dust->momz = P_RandomRange(FixedMul(3*FRACUNIT, source->scale)>>FRACBITS, FixedMul(7*FRACUNIT, source->scale)>>FRACBITS)*FRACUNIT;
+		dust->momz = P_RandomRange(PR_EXPLOSION, FixedMul(3*FRACUNIT, source->scale)>>FRACBITS, FixedMul(7*FRACUNIT, source->scale)>>FRACBITS)*FRACUNIT;
 
-		rand_z = source->z + P_RandomRange(0, height)*FRACUNIT;
-		rand_y = source->y + P_RandomRange(-radius, radius)*FRACUNIT;
-		rand_x = source->x + P_RandomRange(-radius, radius)*FRACUNIT;
+		rand_z = source->z + P_RandomRange(PR_EXPLOSION, 0, height)*FRACUNIT;
+		rand_y = source->y + P_RandomRange(PR_EXPLOSION, -radius, radius)*FRACUNIT;
+		rand_x = source->x + P_RandomRange(PR_EXPLOSION, -radius, radius)*FRACUNIT;
 
 		truc = P_SpawnMobj(rand_x, rand_y, rand_z, MT_BOOMPARTICLE);
 		K_MatchGenericExtraFlags(truc, source);
@@ -4458,12 +5192,12 @@ void K_SpawnMineExplosion(mobj_t *source, UINT8 color)
 		truc->destscale = source->scale*5;
 		truc->scalespeed = source->scale/12;
 		speed = FixedMul(20*FRACUNIT, source->scale)>>FRACBITS;
-		truc->momx = P_RandomRange(-speed, speed)*FRACUNIT;
-		truc->momy = P_RandomRange(-speed, speed)*FRACUNIT;
+		truc->momx = P_RandomRange(PR_EXPLOSION, -speed, speed)*FRACUNIT;
+		truc->momy = P_RandomRange(PR_EXPLOSION, -speed, speed)*FRACUNIT;
 		speed = FixedMul(15*FRACUNIT, source->scale)>>FRACBITS;
 		speed2 = FixedMul(45*FRACUNIT, source->scale)>>FRACBITS;
-		truc->momz = P_RandomRange(speed, speed2)*FRACUNIT*P_MobjFlip(truc);
-		if (P_RandomChance(FRACUNIT/2))
+		truc->momz = P_RandomRange(PR_EXPLOSION, speed, speed2)*FRACUNIT*P_MobjFlip(truc);
+		if (P_RandomChance(PR_EXPLOSION, FRACUNIT/2))
 			truc->momz = -truc->momz;
 		if (truc->eflags & MFE_UNDERWATER)
 			truc->momz = (117 * truc->momz) / 200;
@@ -4472,7 +5206,7 @@ void K_SpawnMineExplosion(mobj_t *source, UINT8 color)
 	}
 }
 
-static mobj_t *K_SpawnKartMissile(mobj_t *source, mobjtype_t type, angle_t an, INT32 flags2, fixed_t speed)
+static mobj_t *K_SpawnKartMissile(mobj_t *source, mobjtype_t type, angle_t an, int32_t flags2, fixed_t speed)
 {
 	mobj_t *missile;
 	fixed_t x, y, z;
@@ -4483,7 +5217,7 @@ static mobj_t *K_SpawnKartMissile(mobj_t *source, mobjtype_t type, angle_t an, I
 	if (source->player && source->player->speed > K_GetKartSpeed(source->player, false, false))
 	{
 		angle_t input = source->angle - an;
-		boolean invert = (input > ANGLE_180);
+		dboolean invert = (input > ANGLE_180);
 		if (invert)
 			input = InvAngle(input);
 
@@ -4554,7 +5288,7 @@ static mobj_t *K_SpawnKartMissile(mobj_t *source, mobjtype_t type, angle_t an, I
 		case MT_JAWZ:
 			if (source && source->player)
 			{
-				INT32 lasttarg = source->player->lastitemtarget;
+				int32_t lasttarg = source->player->lastitemtarget;
 				missile->cvmem = source->player->skincolor;
 				if ((lasttarg >= 0 && lasttarg < MAXPLAYERS)
 					&& playeringame[lasttarg]
@@ -4606,7 +5340,7 @@ static mobj_t *K_SpawnKartMissile(mobj_t *source, mobjtype_t type, angle_t an, I
 	return missile;
 }
 
-static boolean K_AirThrustRateLimit(const player_t *player)
+static dboolean K_AirThrustRateLimit(const player_t *player)
 {
 	// airdriftspeed difference-based limiter
 	// allows mashing at low air speed, and adjusts nicely to different stats (i think)
@@ -4614,10 +5348,10 @@ static boolean K_AirThrustRateLimit(const player_t *player)
 	       && player->speed - player->airdriftspeed > player->airdriftspeed/AIRTHRUST_SPAMFACTOR;
 }
 
-UINT16 K_DriftSparkColor(player_t *player, INT32 charge)
+uint16_t K_DriftSparkColor(player_t *player, int32_t charge)
 {
-	INT32 ds = K_GetKartDriftSparkValue(player);
-	UINT16 color = SKINCOLOR_NONE;
+	int32_t ds = K_GetKartDriftSparkValue(player);
+	uint16_t color = SKINCOLOR_NONE;
 
 	if (charge < 0)
 	{
@@ -4688,7 +5422,7 @@ static void K_SpawnDriftSparks(player_t *player)
 	fixed_t newy;
 	mobj_t *spark;
 	angle_t travelangle;
-	INT32 i;
+	int32_t i;
 
 	I_Assert(player != NULL);
 	I_Assert(player->mo != NULL);
@@ -4701,7 +5435,7 @@ static void K_SpawnDriftSparks(player_t *player)
 		return;
 
 	travelangle = player->mo->angle-(ANGLE_45/5)*player->drift;
-	boolean pencilready = abs(player->airthrustdir) >= 2;
+	dboolean pencilready = abs(player->airthrustdir) >= 2;
 
 	for (i = 0; i < 2; i++)
 	{
@@ -4779,6 +5513,12 @@ static void K_SpawnDriftSparks(player_t *player)
 
 		if (pencilready)
 			spark->renderflags |= RF_ADD;
+		
+		if (P_IsDisplayPlayer(player))
+		{
+			spark->renderflags |= RF_ALWAYSONTOP;
+			spark->renderflags2 |= K_GetPlayerOnTopFlag(player);
+		}
 	}
 }
 
@@ -4825,7 +5565,7 @@ void K_SpawnBoostTrail(player_t *player)
 	fixed_t ground;
 	mobj_t *flame;
 	angle_t travelangle;
-	INT32 i;
+	int32_t i;
 
 	I_Assert(player != NULL);
 	I_Assert(player->mo != NULL);
@@ -4871,6 +5611,7 @@ void K_SpawnBoostTrail(player_t *player)
 		P_XYMovement(flame);
 		if (P_MobjWasRemoved(flame))
 			continue;
+		
 
 		if (player->mo->eflags & MFE_VERTICALFLIP)
 		{
@@ -4884,18 +5625,18 @@ void K_SpawnBoostTrail(player_t *player)
 
 void K_SpawnSparkleTrail(mobj_t *mo)
 {
-	const INT32 rad = (mo->radius*2)>>FRACBITS;
+	const int32_t rad = (mo->radius*2)>>FRACBITS;
 	mobj_t *sparkle;
-	INT32 i;
+	int32_t i;
 
 	I_Assert(mo != NULL);
 	I_Assert(!P_MobjWasRemoved(mo));
 
 	for (i = 0; i < 3; i++)
 	{
-		fixed_t newx = mo->x + mo->momx + (P_RandomRange(-rad, rad)<<FRACBITS);
-		fixed_t newy = mo->y + mo->momy + (P_RandomRange(-rad, rad)<<FRACBITS);
-		fixed_t newz = mo->z + mo->momz + (P_RandomRange(0, mo->height>>FRACBITS)<<FRACBITS);
+		fixed_t newx = mo->x + mo->momx + (P_RandomRange(PR_SPARKLE, -rad, rad)<<FRACBITS);
+		fixed_t newy = mo->y + mo->momy + (P_RandomRange(PR_SPARKLE, -rad, rad)<<FRACBITS);
+		fixed_t newz = mo->z + mo->momz + (P_RandomRange(PR_SPARKLE, 0, mo->height>>FRACBITS)<<FRACBITS);
 
 		sparkle = P_SpawnMobj(newx, newy, newz, MT_SPARKLETRAIL);
 		K_FlipFromObject(sparkle, mo);
@@ -4916,7 +5657,7 @@ static void K_SpawnDraftDust(mobj_t *mo)
 
 	if (leveltime % 2)
 	{
-		SINT8 i;
+		int8_t i;
 		for (i = 0; i < 2; i++)
 		{
 			fixed_t newx = mo->x + P_ReturnThrustX(mo, mo->angle + ((i == 0) ? -1 : 1)*ANGLE_90, FixedMul(16*FRACUNIT, mo->scale));
@@ -4937,7 +5678,7 @@ static void K_SpawnDraftDust(mobj_t *mo)
 	}
 }
 
-mobj_t *K_SpawnWipeoutTrail(mobj_t *mo, boolean translucent)
+mobj_t *K_SpawnWipeoutTrail(mobj_t *mo, dboolean translucent)
 {
 	mobj_t *dust;
 	angle_t aoff;
@@ -4958,8 +5699,8 @@ mobj_t *K_SpawnWipeoutTrail(mobj_t *mo, boolean translucent)
 	fixed_t rand_x;
 	fixed_t rand_y;
 
-	rand_y = mo->y + FixedMul(24*mo->scale, FINESINE(aoff>>ANGLETOFINESHIFT)) + (P_RandomRange(-8,8) << FRACBITS);
-	rand_x = mo->x + FixedMul(24*mo->scale, FINECOSINE(aoff>>ANGLETOFINESHIFT)) + (P_RandomRange(-8,8) << FRACBITS);
+	rand_y = mo->y + FixedMul(24*FINESINE(aoff>>ANGLETOFINESHIFT) + (P_RandomRange(PR_DECORATION,-8,8)*FRACUNIT), mo->scale);
+	rand_x = mo->x + FixedMul(24*FINECOSINE(aoff>>ANGLETOFINESHIFT) + (P_RandomRange(PR_DECORATION,-8,8)*FRACUNIT), mo->scale);
 
 	dust = P_SpawnMobj(rand_x, rand_y, mo->z, MT_WIPEOUTTRAIL);
 
@@ -4992,7 +5733,7 @@ mobj_t *K_SpawnWipeoutTrail(mobj_t *mo, boolean translucent)
 void K_DriftDustHandling(mobj_t *spawner)
 {
 	angle_t anglediff;
-	const INT16 spawnrange = spawner->radius>>FRACBITS;
+	const int16_t spawnrange = spawner->radius>>FRACBITS;
 
 	if (!P_IsObjectOnGround(spawner) || leveltime % 2 != 0)
 		return;
@@ -5009,7 +5750,7 @@ void K_DriftDustHandling(mobj_t *spawner)
 		{
 			angle_t playerangle = spawner->angle;
 
-			if (spawner->player->speed < 5<<FRACBITS)
+			if (spawner->player->speed < (5 * spawner->scale))
 				return;
 
 			if (spawner->player->cmd.forwardmove < 0)
@@ -5020,7 +5761,7 @@ void K_DriftDustHandling(mobj_t *spawner)
 	}
 	else
 	{
-		if (P_AproxDistance(spawner->momx, spawner->momy) < 5<<FRACBITS)
+		if (P_AproxDistance(spawner->momx, spawner->momy) < (5 * spawner->scale))
 			return;
 
 		anglediff = abs((signed)(spawner->angle - R_PointToAngle2(0, 0, spawner->momx, spawner->momy)));
@@ -5031,13 +5772,13 @@ void K_DriftDustHandling(mobj_t *spawner)
 
 	if (anglediff > ANG10*4) // Trying to turn further than 40 degrees
 	{
-		fixed_t spawnx = P_RandomRange(-spawnrange, spawnrange)<<FRACBITS;
-		fixed_t spawny = P_RandomRange(-spawnrange, spawnrange)<<FRACBITS;
-		INT32 speedrange = 2;
+		fixed_t spawnx = P_RandomRange(PR_DECORATION, -spawnrange, spawnrange) << FRACBITS;
+		fixed_t spawny = P_RandomRange(PR_DECORATION, -spawnrange, spawnrange) << FRACBITS;
+		int32_t speedrange = 2;
 		mobj_t *dust = P_SpawnMobj(spawner->x + spawnx, spawner->y + spawny, spawner->z, MT_DRIFTDUST);
-		dust->momx = FixedMul(spawner->momx + (P_RandomRange(-speedrange, speedrange)<<FRACBITS), 3*(spawner->scale)/4);
-		dust->momy = FixedMul(spawner->momy + (P_RandomRange(-speedrange, speedrange)<<FRACBITS), 3*(spawner->scale)/4);
-		dust->momz = P_MobjFlip(spawner) * (P_RandomRange(1, 4) * (spawner->scale));
+		dust->momx = FixedMul(spawner->momx + (P_RandomRange(PR_DECORATION, -speedrange, speedrange) * spawner->scale), 3*FRACUNIT/4);
+		dust->momy = FixedMul(spawner->momy + (P_RandomRange(PR_DECORATION, -speedrange, speedrange) * spawner->scale), 3*FRACUNIT/4);
+		dust->momz = P_MobjFlip(spawner) * (P_RandomRange(PR_DECORATION, 1, 4) * (spawner->scale));
 		P_SetScale(dust, spawner->scale/2);
 		dust->destscale = spawner->scale * 3;
 		dust->scalespeed = spawner->scale/12;
@@ -5065,10 +5806,10 @@ static mobj_t *K_FindLastTrailMobj(player_t *player)
 	return trail;
 }
 
-mobj_t *K_ThrowKartItem(player_t *player, boolean missile, mobjtype_t mapthing, INT32 defaultDir, INT32 altthrow)
+mobj_t *K_ThrowKartItem(player_t *player, dboolean missile, mobjtype_t mapthing, int32_t defaultDir, int32_t altthrow)
 {
 	mobj_t *mo;
-	INT32 dir;
+	int32_t dir;
 	fixed_t PROJSPEED;
 	angle_t newangle;
 	fixed_t newx, newy, newz;
@@ -5361,7 +6102,7 @@ void K_PuntMine(mobj_t *origMine, mobj_t *punter)
 
 static void K_FlameDashLeftoverSmoke(mobj_t *src)
 {
-	UINT8 i;
+	uint8_t i;
 
 	for (i = 0; i < 2; i++)
 	{
@@ -5380,16 +6121,16 @@ static void K_FlameDashLeftoverSmoke(mobj_t *src)
 		fixed_t rand_angle;
 		fixed_t rand_move;
 
-		rand_move = P_RandomRange(0, 8) * src->scale;
-		rand_angle = src->angle + FixedAngle(P_RandomRange(135, 225)<<FRACBITS);
+		rand_move = P_RandomRange(PR_ITEM_BOOST, 0, 8) * src->scale;
+		rand_angle = src->angle + FixedAngle(P_RandomRange(PR_ITEM_BOOST, 135, 225)<<FRACBITS);
 
 		P_Thrust(smoke, rand_angle, rand_move);
-		smoke->momz += P_RandomRange(0, 4) * src->scale;
+		smoke->momz += P_RandomRange(PR_ITEM_BOOST, 0, 4) * src->scale;
 	}
 }
 
 // Handle these else where to reduce code duplication between panels and sneakers
-static void K_SneakerPanelStackSound(player_t *player, INT32 type)
+static void K_SneakerPanelStackSound(player_t *player, int32_t type)
 {
 	const sfxenum_t normalsfx = sfx_cdfm01;
 	const sfxenum_t smallsfx = sfx_cdfm40;
@@ -5409,7 +6150,7 @@ static void K_SneakerPanelStackSound(player_t *player, INT32 type)
 		S_StartSound(player->mo, sfx_kc3c);
 }
 
-static void K_SneakerPanelEffect(player_t *player, INT32 type)
+static void K_SneakerPanelEffect(player_t *player, int32_t type)
 {
 	if (!player->sneakertimer)
 	{
@@ -5442,7 +6183,7 @@ static void K_SneakerPanelEffect(player_t *player, INT32 type)
 	}
 }
 
-void K_DoSneaker(player_t *player, INT32 type)
+void K_DoSneaker(player_t *player, int32_t type)
 {
 	const fixed_t intendedboost = K_GetSneakerBoostSpeed();
 	const tic_t sneakerduration = (type == SNEAKERTYPE_WATERPANEL) ? waterpaneltime : sneakertime;
@@ -5494,10 +6235,20 @@ void K_DoSneaker(player_t *player, INT32 type)
 	player->boostangle = player->mo->angle;
 }
 
-void K_DoPogoSpring(mobj_t *mo, fixed_t vertispeed, UINT8 sound)
+void K_DoSneakerPanel(player_t *player, dboolean iswaterpanel)
+{
+	if (player->floorboost == 0)
+		player->floorboost = 3;
+	else
+		player->floorboost = 2;
+
+	K_DoSneaker(player, (iswaterpanel) ? SNEAKERTYPE_WATERPANEL : SNEAKERTYPE_PANEL);
+}
+
+void K_DoPogoSpring(mobj_t *mo, fixed_t vertispeed, uint8_t sound)
 {
 	fixed_t objscale = mo->scale;
-	boolean airdropbounce = false;
+	dboolean airdropbounce = false;
 
 	if (mo->player)
 	{
@@ -5505,7 +6256,8 @@ void K_DoPogoSpring(mobj_t *mo, fixed_t vertispeed, UINT8 sound)
 		// In certain cases, the game will pretend they're bigger than they actually are,
 		// so the game handles springs as such.
 		// Alt. Shrink *especially* needs this change!
-		objscale = max(mo->scale, mapobjectscale);
+		if (K_IsAltShrunk(mo->player))
+			objscale = max(mo->scale, mapobjectscale);
 
 		// sproing!
 		airdropbounce = mo->player->airdropflags & PAF_AIRDROP_HEAVY;
@@ -5579,9 +6331,9 @@ void K_ResetPogoSpring(player_t *player)
 }
 
 // This likely won't find use until Mission Mode, but alas
-boolean forcefullinvintheme = false;
+dboolean forcefullinvintheme = false;
 
-boolean K_PlayFullInvinTheme(void)
+dboolean K_PlayFullInvinTheme(void)
 {
 	return ((cv_kartinvintheme.value == 1) || (forcefullinvintheme == true));
 }
@@ -5674,7 +6426,7 @@ killnext:
 }
 
 // Just for firing/dropping items.
-void K_UpdateHnextList(player_t *player, boolean clean)
+void K_UpdateHnextList(player_t *player, dboolean clean)
 {
 	mobj_t *work = player->mo, *nextwork;
 
@@ -5687,7 +6439,7 @@ void K_UpdateHnextList(player_t *player, boolean clean)
 	{
 		nextwork = work->hnext;
 
-		if (!clean && (!work->movedir || work->movedir <= (UINT16)player->itemamount))
+		if (!clean && (!work->movedir || work->movedir <= (uint16_t)player->itemamount))
 		{
 			continue;
 		}
@@ -5707,11 +6459,11 @@ void K_UpdateHnextList(player_t *player, boolean clean)
 void K_DropHnextList(player_t *player)
 {
 	mobj_t *work = player->mo, *nextwork, *dropwork;
-	INT32 flip;
+	int32_t flip;
 	mobjtype_t type = MT_NULL;
-	boolean orbit = true;
-	boolean dropall = true;
-	boolean ponground = true;
+	dboolean orbit = true;
+	dboolean dropall = true;
+	dboolean ponground = true;
 
 	if (work == NULL || P_MobjWasRemoved(work))
 	{
@@ -5917,7 +6669,7 @@ void K_DropHnextList(player_t *player)
 // For getting hit!
 void K_PopPlayerShield(player_t *player)
 {
-	INT32 shield = K_GetShieldFromPlayer(player);
+	int32_t shield = K_GetShieldFromPlayer(player);
 
 	// Doesn't apply if player is invalid.
 	if (player->mo == NULL || P_MobjWasRemoved(player->mo))
@@ -5966,14 +6718,32 @@ void K_PopPlayerShield(player_t *player)
 }
 
 // Returns true is the bubble is actively in defense mode (inflating or inflated)
-boolean K_IsBubbleDefending(const player_t *player)
+dboolean K_IsBubbleDefending(const player_t *player)
 {
 	if (K_GetShieldFromPlayer(player) != KSHIELD_BUBBLE) return false;
 	return (player->bubbleblowup);
 }
 
+// Checks if an attacking item "plows" the Bubble Shield, popping it instantly and ignoring any reflect interactions
+dboolean K_CheckBubblePlow(mobj_t *attacker, mobj_t *victim)
+{
+	if (P_MobjWasRemoved(attacker))
+		return false; // No attacker
+
+	if (!(attacker->bubbleplow && (!P_MobjWasRemoved(attacker->bubbleplow)) && attacker->bubbleplow->player))
+		return false; // Nothing TO plow
+
+	if (!(victim && (!P_MobjWasRemoved(victim)) && victim->player))
+		return false; // No victim
+
+	const uint32_t bubbleplow_pid = (uint32_t)(attacker->bubbleplow->player - players);
+	const uint32_t victim_pid = (uint32_t)(victim->player - players);
+
+	return (bubbleplow_pid == victim_pid);
+}
+
 // Depletes a bubble shield's health, and pops the shield at 0 health.
-void K_RemoveBubbleHealth(player_t *player, INT16 sub)
+void K_RemoveBubbleHealth(player_t *player, int16_t sub, dboolean plowing)
 {
 	// don't damage if we have some buffer time
 	if (player->bubblebuffer > 0)
@@ -5986,11 +6756,11 @@ void K_RemoveBubbleHealth(player_t *player, INT16 sub)
 	{
 		sub = FixedMul(sub<<FRACBITS, cv_kartbubble_defense_damagerate.value)>>FRACBITS;
 	}
-	player->bubblehealth = (UINT8)(max(0, (INT16)(player->bubblehealth) - sub));
+	player->bubblehealth = (uint8_t)(max(0, (int16_t)(player->bubblehealth) - sub));
 
 	if (player->bubblehealth <= 0)
 	{
-		if (player->bubbleblowup)
+		if (player->bubbleblowup && (!plowing))
 		{
 			// 1.5 seconds of i-frames for better gamefeel on shatters
 			player->flashing = 3 * TICRATE / 2;
@@ -6005,7 +6775,7 @@ void K_RemoveBubbleHealth(player_t *player, INT16 sub)
 }
 
 // Detects type of Mobj for bubble shield chipping
-boolean K_CheckBubbleChip(const mobj_t *mobj)
+dboolean K_CheckBubbleChip(const mobj_t *mobj)
 {
 	if (!mobj || P_MobjWasRemoved(mobj))
 		return false;
@@ -6028,14 +6798,14 @@ boolean K_CheckBubbleChip(const mobj_t *mobj)
 	return false;
 }
 
-mobj_t *K_CreatePaperItem(fixed_t x, fixed_t y, fixed_t z, angle_t angle, SINT8 flip, UINT8 type, UINT8 amount)
+mobj_t *K_CreatePaperItem(fixed_t x, fixed_t y, fixed_t z, angle_t angle, int8_t flip, uint8_t type, uint8_t amount)
 {
 	mobj_t *drop = P_SpawnMobj(x, y, z, MT_FLOATINGITEM);
 	P_SetScale(drop, drop->scale>>4);
 	drop->destscale = (3*drop->destscale)/2;
 
 	drop->angle = angle;
-	P_Thrust(drop, FixedAngle(P_RandomFixed() * 180) + angle, 16*mapobjectscale);
+	P_Thrust(drop, FixedAngle(P_RandomFixed(PR_ITEM_SPAWNER) * 180) + angle, 16*mapobjectscale);
 
 	drop->momz = flip * 3 * mapobjectscale;
 	if (drop->eflags & MFE_UNDERWATER)
@@ -6043,10 +6813,10 @@ mobj_t *K_CreatePaperItem(fixed_t x, fixed_t y, fixed_t z, angle_t angle, SINT8 
 
 	if (type == 0)
 	{
-		UINT8 useodds = 0;
-		INT32 spawnchance[MAXKARTRESULTS];
-		INT32 totalspawnchance = 0;
-		INT32 i;
+		uint8_t useodds = 0;
+		int32_t spawnchance[MAXKARTRESULTS];
+		int32_t totalspawnchance = 0;
+		int32_t i;
 
 		memset(spawnchance, 0, sizeof (spawnchance));
 
@@ -6075,7 +6845,7 @@ mobj_t *K_CreatePaperItem(fixed_t x, fixed_t y, fixed_t z, angle_t angle, SINT8 
 
 		if (totalspawnchance > 0)
 		{
-			totalspawnchance = P_RandomKey(totalspawnchance);
+			totalspawnchance = P_RandomKey(PR_ITEM_SPAWNER, totalspawnchance);
 			for (i = 0; i < numkartresults && spawnchance[i] <= totalspawnchance; i++);
 
 			// TODO: this is bad!
@@ -6086,7 +6856,7 @@ mobj_t *K_CreatePaperItem(fixed_t x, fixed_t y, fixed_t z, angle_t angle, SINT8 
 
 			if (result->amount > 1)
 			{
-				UINT8 j;
+				uint8_t j;
 
 				for (j = 0; j < result->amount-1; j++)
 				{
@@ -6138,12 +6908,12 @@ void K_DropItems(player_t *player)
 			K_FlipFromObject(drop, player->mo);
 		}
 		// drop reserve item too
-		if (player->itemreserveamount > 0 && !((K_GetItemFlags(player->itemreservetype) & KIF_DESTROYONDROP) || player->itemreservetype == MAXKARTITEMS))
+		if (player->subitemamount > 0 && !((K_GetItemFlags(player->subitemtype) & KIF_DESTROYONDROP) || player->subitemtype == MAXKARTITEMS))
 		{
 			drop = K_CreatePaperItem(
 				player->mo->x, player->mo->y, player->mo->z + player->mo->height/2,
 				player->mo->angle - ANGLE_90, P_MobjFlip(player->mo),
-				player->itemreservetype, player->itemreserveamount
+				player->subitemtype, player->subitemamount
 			);
 
 			K_FlipFromObject(drop, player->mo);
@@ -6157,7 +6927,7 @@ void K_DropRocketSneaker(player_t *player)
 {
 	mobj_t *shoe = player->mo;
 	fixed_t flingangle;
-	boolean leftshoe = true; //left shoe is first
+	dboolean leftshoe = true; //left shoe is first
 
 	if (!(player->mo && !P_MobjWasRemoved(player->mo) && player->mo->hnext && !P_MobjWasRemoved(player->mo->hnext)))
 		return;
@@ -6229,7 +6999,7 @@ void K_RepairOrbitChain(mobj_t *orbit)
 	// Then recount to make sure item amount is correct
 	if (orbit->target && orbit->target->player && !P_MobjWasRemoved(orbit->target))
 	{
-		INT32 num = 0;
+		int32_t num = 0;
 
 		mobj_t *cur = orbit->target->hnext;
 		mobj_t *prev = NULL;
@@ -6260,7 +7030,7 @@ void K_RepairOrbitChain(mobj_t *orbit)
 }
 
 // Simplified version of a code bit in P_MobjFloorZ
-static fixed_t K_BananaSlopeZ(pslope_t *slope, fixed_t x, fixed_t y, fixed_t z, fixed_t radius, boolean ceiling)
+static fixed_t K_BananaSlopeZ(pslope_t *slope, fixed_t x, fixed_t y, fixed_t z, fixed_t radius, dboolean ceiling)
 {
 	fixed_t testx, testy;
 
@@ -6294,7 +7064,7 @@ static fixed_t K_BananaSlopeZ(pslope_t *slope, fixed_t x, fixed_t y, fixed_t z, 
 	return P_GetZAt(slope, testx, testy, z);
 }
 
-void K_CalculateBananaSlope(mobj_t *mobj, fixed_t x, fixed_t y, fixed_t z, fixed_t radius, fixed_t height, boolean flip, boolean player)
+void K_CalculateBananaSlope(mobj_t *mobj, fixed_t x, fixed_t y, fixed_t z, fixed_t radius, fixed_t height, dboolean flip, dboolean player)
 {
 	fixed_t newz;
 	sector_t *sec;
@@ -6387,7 +7157,7 @@ void K_CalculateBananaSlope(mobj_t *mobj, fixed_t x, fixed_t y, fixed_t z, fixed
 	}
 
 	//mobj->standingslope = slope;
-	P_SetPitchRollFromSlope(mobj, slope);
+	P_UpdatePitchRollFromSlope(mobj, slope);
 }
 
 // Move the hnext chain!
@@ -6532,9 +7302,6 @@ static void K_MoveHeldObjects(player_t *player)
 
 					cur->flags &= ~MF_NOCLIPTHING;
 
-					if ((player->mo->eflags & MFE_VERTICALFLIP) != (cur->eflags & MFE_VERTICALFLIP))
-						K_FlipFromObject(cur, player->mo);
-
 					if (!cur->health)
 					{
 						cur = curnext;
@@ -6560,23 +7327,51 @@ static void K_MoveHeldObjects(player_t *player)
 						continue;
 					}
 
+					if ((player->mo->eflags & MFE_VERTICALFLIP) != (cur->eflags & MFE_VERTICALFLIP))
+					{
+						cur->eflags = (cur->eflags & ~MFE_VERTICALFLIP)|(player->mo->eflags & MFE_VERTICALFLIP);
+						cur->flags2 = (cur->flags2 & ~MF2_OBJECTFLIP)|(player->mo->flags2 & MF2_OBJECTFLIP);
+						
+						if ((cur->eflags & MFE_VERTICALFLIP))
+						{
+							cur->z += player->mo->height - cur->height;
+						}
+
+						P_ThingHeightClip(cur);
+						if (P_MobjWasRemoved(cur))
+						{
+							cur = curnext;
+							continue;
+						}
+					}
+
 					// Shrink your items if the player shrunk too.
 					P_SetScale(cur, (cur->destscale = FixedMul(FixedDiv(cur->extravalue1, radius), player->mo->scale)));
+
+					targz = targ->z;
+					if (P_IsObjectOnGround(targ))
+					{
+						if (P_MobjFlip(cur) > 0)
+						{
+							targz = cur->floorz;
+						}
+						else
+						{
+							targz = cur->ceilingz - cur->height;
+						}
+					}
 
 					ang = targ->angle;
 					targx = targ->x + P_ReturnThrustX(cur, ang + ANGLE_180, dist);
 					targy = targ->y + P_ReturnThrustY(cur, ang + ANGLE_180, dist);
-					targz = targ->z;
 
 					speed = FixedMul(R_PointToDist2(cur->x, cur->y, targx, targy), 3*FRACUNIT/4);
-					if (P_IsObjectOnGround(targ))
-						targz = cur->floorz;
 
 					cur->angle = R_PointToAngle2(cur->x, cur->y, targx, targy);
 
 					/*
 					if (P_IsObjectOnGround(player->mo) && player->speed > 0 && player->bananadrag > TICRATE
-						&& P_RandomChance(min(FRACUNIT/2, FixedDiv(player->speed, K_GetKartSpeed(player, false, false))/2)))
+						&& P_RandomChance(PR_UNDEFINED, min(FRACUNIT/2, FixedDiv(player->speed, K_GetKartSpeed(player, false, false))/2)))
 					{
 						if (leveltime & 1)
 							targz += 8*(2*FRACUNIT)/7;
@@ -6586,13 +7381,19 @@ static void K_MoveHeldObjects(player_t *player)
 					*/
 
 					if (speed > dist)
+					{
 						P_InstaThrust(cur, cur->angle, speed-dist);
+					}
 
-					P_SetObjectMomZ(cur, FixedMul(targz - cur->z, 7*FRACUNIT/8) - gravity, false);
+					// P_SetObjectMomZ(cur, FixedMul(targz - cur->z, 7*FRACUNIT/8) - gravity, false);
+					cur->momz = FixedMul(targz - cur->z, 7*FRACUNIT/8) + P_GetMobjGravity(cur);
+					// cur->z = targz;
 
 					if (R_PointToDist2(cur->x, cur->y, targx, targy) > 768*FRACUNIT)
 					{
 						P_MoveOrigin(cur, targx, targy, cur->z);
+						cur->momx = 0;
+						cur->momy = 0;
 						if (P_MobjWasRemoved(cur))
 						{
 							cur = curnext;
@@ -6613,12 +7414,12 @@ static void K_MoveHeldObjects(player_t *player)
 		case KITEMEQUIP_ROCKETS: //TODO: generalize with customizable offsets (Special rocket sneaker stuff)
 			{
 				mobj_t *cur = player->mo->hnext;
-				INT32 num = 0;
+				int32_t num = 0;
 
 				while (cur && !P_MobjWasRemoved(cur))
 				{
 					const fixed_t radius = FixedHypot(player->mo->radius, player->mo->radius) + FixedHypot(cur->radius, cur->radius);
-					boolean vibrate = ((leveltime & 1) && !cur->tracer);
+					dboolean vibrate = ((leveltime & 1) && !cur->tracer);
 					angle_t angoffset;
 					fixed_t targx, targy, targz;
 
@@ -6652,7 +7453,7 @@ static void K_MoveHeldObjects(player_t *player)
 #if 1
 					{
 						angle_t input = player->drawangle - cur->angle;
-						boolean invert = (input > ANGLE_180);
+						dboolean invert = (input > ANGLE_180);
 						if (invert)
 							input = InvAngle(input);
 
@@ -6710,22 +7511,22 @@ static void K_MoveHeldObjects(player_t *player)
 // Engine Sounds.
 static void K_UpdateEngineSounds(player_t *player)
 {
-	const INT32 numsnds = 13;
+	const int32_t numsnds = 13;
 
 	const fixed_t closedist = 160*FRACUNIT;
 	const fixed_t fardist = 1536*FRACUNIT;
 
-	const UINT8 dampenval = 48; // 255 * 48 = close enough to FRACUNIT/6
+	const uint8_t dampenval = 48; // 255 * 48 = close enough to FRACUNIT/6
 
-	const UINT16 buttons = K_GetKartButtons(player);
+	const uint16_t buttons = K_GetKartButtons(player);
 
-	INT32 class, s, w; // engine class number
+	int32_t class, s, w; // engine class number
 
-	UINT8 volume = 255;
+	uint8_t volume = 255;
 	fixed_t volumedampen = FRACUNIT;
 
-	INT32 targetsnd = 0;
-	INT32 i;
+	int32_t targetsnd = 0;
+	int32_t i;
 
 	s = (player->kartspeed - 1) / 3;
 	w = (player->kartweight - 1) / 3;
@@ -6786,7 +7587,7 @@ static void K_UpdateEngineSounds(player_t *player)
 
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
-		UINT8 thisvol = 0;
+		uint8_t thisvol = 0;
 		fixed_t dist;
 
 		if (!playeringame[i] || !players[i].mo)
@@ -6848,14 +7649,14 @@ static void K_UpdateEngineSounds(player_t *player)
 }
 static void K_UpdateInvincibilitySounds(player_t *player)
 {
-	INT32 sfxnum = sfx_None;
-	boolean localplayer = P_IsLocalPlayer(player);
+	int32_t sfxnum = sfx_None;
+	dboolean localplayer = P_IsLocalPlayer(player);
 
 	if (player->mo->health > 0)
 	{
-		const boolean invinsound =
+		const dboolean invinsound =
 		    ((player->invincibilitytimer) ||
-		     ((player->smonitortimer > 0) && (!player->smonitorwarning)));
+		     ((player->smonitortimer > 2) && (!player->smonitorwarning)));
 
 		if (player->growshrinktimer > 0 && (!localplayer || cv_growmusic.value == 2)) // Prioritize Grow
 			sfxnum = cv_kartinvinsfx.value ? sfx_alarmg : sfx_kgrow;
@@ -6877,7 +7678,7 @@ static void K_UpdateInvincibilitySounds(player_t *player)
 #undef STOPTHIS
 }
 
-static boolean K_DisplayingLapEmblem(player_t *player)
+static dboolean K_DisplayingLapEmblem(player_t *player)
 {
 	return ((cv_showlapemblem.value & 1) && (player->karthud[khud_lapanimation])) & 1;
 }
@@ -6950,6 +7751,27 @@ void K_KartPlayerHUDUpdate(player_t *player)
 
 	if (player->karthud[khud_afterimagetime])
 		player->karthud[khud_afterimagetime]--;
+
+	if (player->karthud[khud_prevrankscore] < player->rankscore)
+	{
+		if (player->karthud[khud_prevrankscoredelay] == 0)
+		{
+			player->karthud[khud_prevrankscoredelay] = 2;
+		}
+		else if (player->karthud[khud_prevrankscoredelay] == 1)
+		{
+			player->karthud[khud_prevrankscore] += 1;
+		}
+	}
+	else if (player->karthud[khud_prevrankscore] > player->rankscore)
+	{
+		player->karthud[khud_prevrankscore] = player->rankscore;
+	}
+	
+	if (player->karthud[khud_prevrankscoredelay])
+		player->karthud[khud_prevrankscoredelay]--;
+
+	player->karthud[khud_prevranktier] = player->ranktier;
 }
 
 #undef RINGANIM_DELAYMAX
@@ -7023,7 +7845,7 @@ static inline BlockItReturn_t PIT_AttractingRings(mobj_t *thing)
 			thing->info = &mobjinfo[thing->type];
 			thing->flags = thing->info->flags;
 
-			P_InstaThrust(thing, P_RandomRange(0,7) * ANGLE_45, 2 * thing->scale);
+			P_InstaThrust(thing, P_RandomRange(PR_ITEM_RINGS,0,7) * ANGLE_45, 2 * thing->scale);
 			P_SetObjectMomZ(thing, 8<<FRACBITS, false);
 			thing->fuse = 120*TICRATE;
 
@@ -7046,7 +7868,7 @@ static inline BlockItReturn_t PIT_AttractingRings(mobj_t *thing)
   */
 static void K_LookForRings(mobj_t *pmo)
 {
-	INT32 bx, by, xl, xh, yl, yh;
+	int32_t xl, xh, yl, yh;
 
 	attractmo = pmo;
 	attractdist = (400 * pmo->scale);
@@ -7060,16 +7882,14 @@ static void K_LookForRings(mobj_t *pmo)
 
 	BMBOUNDFIX(xl, xh, yl, yh);
 
-	for (by = yl; by <= yh; by++)
-		for (bx = xl; bx <= xh; bx++)
-			P_BlockThingsIterator(bx, by, PIT_AttractingRings);
+	P_DoBlockThingsIterate(xl, yl, xh, yh, PIT_AttractingRings);
 }
 
 static void K_UpdateTripwire(player_t *player)
 {
 	fixed_t speedThreshold = (3*K_GetKartSpeed(player, false, true))/4;
-	boolean goodSpeed = (player->speed >= speedThreshold);
-	boolean boostExists = (player->tripwireLeniency > 0); // can't be checked later because of subtractions...
+	dboolean goodSpeed = (player->speed >= speedThreshold);
+	dboolean boostExists = (player->tripwireLeniency > 0); // can't be checked later because of subtractions...
 	tripwirepass_t triplevel = K_TripwirePassConditions(player);
 
 	if (triplevel != TRIPWIRE_NONE)
@@ -7109,7 +7929,7 @@ static void K_RaceStart(player_t *player)
 			// RA ez charge for less annoying starts.
 			if (modeattacking != ATTACKING_NONE && !G_CompatLevel(0x000A))
 			{
-				SINT8 clampsize = 0;
+				int8_t clampsize = 0;
 				// Let players choose between startboost and sneaker boost by holding item.
 				if (player->cmd.buttons & BT_ATTACK)
 					clampsize = 37;
@@ -7141,6 +7961,9 @@ static void K_RaceStart(player_t *player)
 		// Not even trying?
 		if (player->boostcharge < 35)
 		{
+			// No effort means no grade!
+			player->ranklog.startboostgrading = 0;
+
 			if (player->boostcharge > 17)
 				S_StartSound(player->mo, sfx_cdfm00); // chosen instead of a conventional skid because it's more engine-like
 		}
@@ -7148,6 +7971,17 @@ static void K_RaceStart(player_t *player)
 		else if (player->boostcharge <= 50)
 		{
 			player->startboost = (50-player->boostcharge)+20;
+			if (cv_kartstartboost_runnerbonus.value && player->position < 4)
+			{
+				player->startboost += (4 - player->position) * 8;
+			}
+
+			// 50 - 36 = 14
+
+			fixed_t charge_factor = min(FRACUNIT, abs(player->boostcharge - 36) * FRACUNIT / 14);
+
+			// A perfect boost will have a factor of 0, giving a 100% grading!
+			player->ranklog.startboostgrading = max(0, FRACUNIT - charge_factor);
 
 			if (player->boostcharge <= 36)
 			{
@@ -7155,6 +7989,13 @@ static void K_RaceStart(player_t *player)
 				K_DoSneaker(player, SNEAKERTYPE_PANEL);
 				player->sneakertimer = 70; // PERFECT BOOST!!
 				player->realsneakertimer = 70;
+				if (cv_kartstartboost_runnerbonus.value && player->position < 4)
+				{
+					player->sneakertimer += (4 - player->position) * 8;
+					player->realsneakertimer += (4 - player->position) * 8;
+				}
+
+				player->ranklog.startboostgrading = FRACUNIT;
 
 				if (!player->floorboost || player->floorboost == 3) // Let everyone hear this one
 					S_StartSound(player->mo, sfx_s25f);
@@ -7165,7 +8006,9 @@ static void K_RaceStart(player_t *player)
 				if ((!player->floorboost || player->floorboost == 3) && P_IsLocalPlayer(player))
 				{
 					if (player->boostcharge <= 40)
+					{
 						S_StartSound(player->mo, sfx_cdfm01); // You were almost there!
+					}
 					else
 						S_StartSound(player->mo, sfx_s23c); // Nope, better luck next time.
 				}
@@ -7174,6 +8017,7 @@ static void K_RaceStart(player_t *player)
 		// You overcharged your engine? Those things are expensive!!!
 		else if (player->boostcharge > 50)
 		{
+			player->ranklog.startboostgrading = 0; // An awful start deserves an awful grade...
 			player->nocontrol = 40;
 			//S_StartSound(player->mo, sfx_kc34);
 			S_StartSound(player->mo, sfx_s3k83);
@@ -7185,7 +8029,7 @@ static void K_RaceStart(player_t *player)
 
 }
 
-UINT8 K_RaceLapCount(mapnum_t mapNum)
+uint8_t K_RaceLapCount(mapnum_t mapNum)
 {
 	if (!(gametypes[gametype]->rules & GTR_CIRCUIT))
 	{
@@ -7213,15 +8057,15 @@ UINT8 K_RaceLapCount(mapnum_t mapNum)
 
 static void K_TireGreaseEffect(player_t *player)
 {
-	const INT16 spawnrange = player->mo->radius>>FRACBITS;
+	const int16_t spawnrange = player->mo->radius>>FRACBITS;
 
-	fixed_t spawnx = P_RandomRange(-spawnrange, spawnrange)<<FRACBITS;
-	fixed_t spawny = P_RandomRange(-spawnrange, spawnrange)<<FRACBITS;
-	INT32 speedrange = 2;
+	fixed_t spawnx = P_RandomRange(PR_DECORATION, -spawnrange, spawnrange)<<FRACBITS;
+	fixed_t spawny = P_RandomRange(PR_DECORATION, -spawnrange, spawnrange)<<FRACBITS;
+	int32_t speedrange = 2;
 	mobj_t *dust = P_SpawnMobj(player->mo->x + spawnx, player->mo->y + spawny, player->mo->z, MT_DRIFTDUST);
-	dust->momx = FixedMul(player->mo->momx + (P_RandomRange(-speedrange, speedrange)<<FRACBITS), 3*(player->mo->scale)/4);
-	dust->momy = FixedMul(player->mo->momy + (P_RandomRange(-speedrange, speedrange)<<FRACBITS), 3*(player->mo->scale)/4);
-	dust->momz = P_MobjFlip(player->mo) * (P_RandomRange(1, 4) * (player->mo->scale));
+	dust->momx = FixedMul(player->mo->momx + (P_RandomRange(PR_DECORATION, -speedrange, speedrange)<<FRACBITS), 3*(player->mo->scale)/4);
+	dust->momy = FixedMul(player->mo->momy + (P_RandomRange(PR_DECORATION, -speedrange, speedrange)<<FRACBITS), 3*(player->mo->scale)/4);
+	dust->momz = P_MobjFlip(player->mo) * (P_RandomRange(PR_DECORATION, 1, 4) * (player->mo->scale));
 	P_SetScale(dust, player->mo->scale/2);
 	dust->destscale = player->mo->scale * 3;
 	dust->scalespeed = player->mo->scale/12;
@@ -7234,7 +8078,7 @@ static void K_TireGreaseEffect(player_t *player)
 		S_StartSound(player->mo, sfx_ruburn);
 }
 
-boolean K_BoostChain(player_t *player, INT32 timer, boolean chainsound)
+dboolean K_BoostChain(player_t *player, int32_t timer, dboolean chainsound)
 {
 	if (!chainingactive)
 	{
@@ -7267,7 +8111,7 @@ boolean K_BoostChain(player_t *player, INT32 timer, boolean chainsound)
 	return false;
 }
 
-INT32 K_ChainOrDeincrementTime(player_t *player, INT32 timer, INT32 deincrement, boolean chainsound)
+int32_t K_ChainOrDeincrementTime(player_t *player, int32_t timer, int32_t deincrement, dboolean chainsound)
 {
 	timer -= deincrement;
 
@@ -7282,15 +8126,15 @@ INT32 K_ChainOrDeincrementTime(player_t *player, INT32 timer, INT32 deincrement,
 }
 
 // Get the tic inverse sum using kartspeed, kartweight and your number of boosts.
-static INT32 K_TicInversesum(UINT8 kartspeed, UINT8 kartweight, UINT8 grade)
+static int32_t K_TicInversesum(uint8_t kartspeed, uint8_t kartweight, uint8_t grade)
 {
     return (TICRATE / CLAMP(kartspeed, 1, 5)) + (TICRATE / kartweight) + grade;
 }
 
 // Get the threshold for the ringnerf based on kartspeed and kartweight
-static INT32 K_StackThreshold(UINT8 kartspeed, UINT8 kartweight)
+static int32_t K_StackThreshold(uint8_t kartspeed, uint8_t kartweight)
 {
-	INT32 scaledsw = (9 - kartspeed) + (9 - kartweight);
+	int32_t scaledsw = (9 - kartspeed) + (9 - kartweight);
     fixed_t result = 4*FRACUNIT - (FixedMul(scaledsw*FRACUNIT/16, 2*FRACUNIT));
 
     // Stay within range please!
@@ -7299,24 +8143,24 @@ static INT32 K_StackThreshold(UINT8 kartspeed, UINT8 kartweight)
     return result >> FRACBITS;
 }
 
-static void K_HandleRingDeincrement(player_t *player, boolean chainnerf)
+static void K_HandleRingDeincrement(player_t *player, dboolean chainnerf)
 {
 	// Aggressively reduce extreme ringboost duration.
 	// Less aggressive for accel types.
-	UINT8 roller = TICRATE;
-	UINT16 finalringtimer;
+	uint8_t roller = TICRATE;
+	uint16_t finalringtimer;
 	roller += 4*(8-player->kartspeed);
 
 	finalringtimer = max((player->ringboost / roller), 1);
 
 	if (chainnerf)
 	{
-		UINT8 requiredgrade = K_StackThreshold(player->kartspeed, player->kartweight);
+		uint8_t requiredgrade = K_StackThreshold(player->kartspeed, player->kartweight);
 
 		if (player->numboosts >= requiredgrade)
 		{
-			INT32 insum = K_TicInversesum(player->kartspeed, player->kartweight, player->numboosts);
-			INT32 subring = (player->ringboost*2)/insum;
+			int32_t insum = K_TicInversesum(player->kartspeed, player->kartweight, player->numboosts);
+			int32_t subring = (player->ringboost*2)/insum;
 
 			if (player->kartspeed == 1)
 			{
@@ -7334,7 +8178,7 @@ static void K_HandleRingDeincrement(player_t *player, boolean chainnerf)
 }
 
 // Handles the gaining of rings in a scaled way based on player position
-void K_AwardScaledPlayerRings(player_t *player, SINT8 mode)
+void K_AwardScaledPlayerRings(player_t *player, int8_t mode)
 {
 	if (!player)
 	{
@@ -7351,7 +8195,7 @@ void K_AwardScaledPlayerRings(player_t *player, SINT8 mode)
 	}
 
 	// Let Ring-less maps in on the rings fun as well!
-	SINT8 awardamount = (mode == ASR_SUPERRING) ? 15 : 10;
+	int8_t awardamount = (mode == ASR_SUPERRING) ? 15 : 10;
 	if (player->position == ASR_SUPERRING)
 	{
 		awardamount = (mode == ASR_SUPERRING) ? 5 : 3;
@@ -7370,7 +8214,7 @@ static void K_SpawnAirdropTrail(player_t *player)
 	fixed_t tx, ty, tz;
 	mobj_t *dust;
 	angle_t travelangle;
-	INT32 i, j;
+	int32_t i, j;
 
 	I_Assert(player != NULL);
 	I_Assert(player->mo != NULL);
@@ -7407,15 +8251,15 @@ static void K_SpawnAirdropTrail(player_t *player)
 	}
 }
 
-static void K_SpawnFallLines(player_t *player, boolean ringdrop)
+static void K_SpawnFallLines(player_t *player, dboolean ringdrop)
 {
 	fixed_t rand_x;
 	fixed_t rand_y;
 	fixed_t rand_z;
 
-	rand_z = player->mo->z + player->mo->height + (16 * player->mo->scale) + (P_RandomRange(-15,15) * player->mo->scale);
-	rand_y = player->mo->y + (P_RandomRange(-25,25) * player->mo->scale);
-	rand_x = player->mo->x + (P_RandomRange(-25,25) * player->mo->scale);
+	rand_z = player->mo->z + player->mo->height + (16 * player->mo->scale) + (P_RandomRange(PR_DECORATION, -15,15) * player->mo->scale);
+	rand_y = player->mo->y + (P_RandomRange(PR_DECORATION, -25,25) * player->mo->scale);
+	rand_x = player->mo->x + (P_RandomRange(PR_DECORATION, -25,25) * player->mo->scale);
 
 	mobj_t *fast = P_SpawnMobj(rand_x, rand_y, rand_z, MT_FASTLINE);
 
@@ -7445,15 +8289,15 @@ static void K_SpawnFallLines(player_t *player, boolean ringdrop)
 
 static void K_AirDrop(player_t *player, ticcmd_t *cmd)
 {
-	const INT32 heavydrophipowertime = TICRATE/3;
-	const INT32 heavydrophipowertime_fusion = TICRATE/8;
+	const int32_t heavydrophipowertime = TICRATE/3;
+	const int32_t heavydrophipowertime_fusion = TICRATE/8;
 
-	const INT32 heavydropassistmin = TICRATE/2;
-	const INT32 heavydropassistmax = 3*TICRATE/2;
+	const int32_t heavydropassistmin = TICRATE/2;
+	const int32_t heavydropassistmax = 3*TICRATE/2;
 
 	// in fusion, extend heavy airdrop's delay slightly so light airdrop isn't totally useless
-	const INT32 airbrakedelay_light = TICRATE/3;
-	const INT32 airbrakedelay_heavy = airdropactive == AIRDROP_FUSION ? 3*airbrakedelay_light/5 : TICRATE/8;
+	const int32_t airbrakedelay_light = TICRATE/3;
+	const int32_t airbrakedelay_heavy = airdropactive == AIRDROP_FUSION ? 3*airbrakedelay_light/5 : TICRATE/8;
 
 	if (P_IsObjectOnGround(player->mo))
 	{
@@ -7464,7 +8308,7 @@ static void K_AirDrop(player_t *player, ticcmd_t *cmd)
 		player->airdropbuffer--;
 	}
 
-	UINT16 buttons = cmd->buttons;
+	uint16_t buttons = cmd->buttons;
 
 	// kickstart needs a little special treatment in fusion...
 	// heavy airdrop should be the two-button input, not light airdrop
@@ -7572,7 +8416,7 @@ static void K_AirDrop(player_t *player, ticcmd_t *cmd)
 	if (player->airdropflags & PAF_AIRDROP_HEAVY)
 	{
 		// hi-power is considerably shorter in fusion
-		const boolean high = player->airdroptime <= ((airdropactive == AIRDROP_FUSION) ? heavydrophipowertime_fusion : heavydrophipowertime);
+		const dboolean high = player->airdroptime <= ((airdropactive == AIRDROP_FUSION) ? heavydrophipowertime_fusion : heavydrophipowertime);
 
 		player->mo->momx = FixedMul(player->mo->momx, FRACUNIT - FRACUNIT/300);
 		player->mo->momy = FixedMul(player->mo->momy, FRACUNIT - FRACUNIT/300);
@@ -7614,7 +8458,7 @@ void K_KillAirDrop(player_t *player, p_airdropflags_t airdropflags)
 }
 
 // Returns the bumpspark value as an enum.
-INT32 K_GetBumpSpark(void)
+int32_t K_GetBumpSpark(void)
 {
 	return max(min(BUMPSPARK_ALL, (bumpsparktype_t)bumpsparkactive), BUMPSPARK_NONE);
 }
@@ -7624,6 +8468,8 @@ playerbumptype_t K_GetPlayerBump(void)
 {
 	return max(min(PBUMP_NONE, (playerbumptype_t)playerbumpactive), PBUMP_STANDARD);
 }
+
+#define HIGHEST_OFFROADTIME_TO_ADD (2 * OFFROADPENALTYDIV / 3)
 
 /**	\brief	Decreases various kart timers and powers per frame. Called in P_PlayerThink in p_user.c
 
@@ -7636,7 +8482,7 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 {
 	TracyCZone(__zone, true);
 
-	boolean onground = P_IsObjectOnGround(player->mo);
+	dboolean onground = P_IsObjectOnGround(player->mo);
 
 	/* reset sprite offsets :) */
 	player->mo->sprxoff = 0;
@@ -7655,6 +8501,29 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	player->mo->spritexoffset = 0;
 	player->mo->spriteyoffset = 0;
 
+	// Unset the "hit accel!" prompt boolean
+	player->accelprompt = false;
+
+	// flips and crashes use centred pivots
+	if (skins[player->skin]->flags & SF_OLDPIVOTS || (player->flipovertimer > 0 || player->crash_state != 0 
+		|| (cv_kartfloatysquish.value && player->squishedtimer && !P_IsObjectOnGround(player->mo))))
+	{
+		player->mo->renderflags2 &= ~RF2_PIVOTATOFFSETS;
+	}
+	else
+	{
+		player->mo->renderflags2 |= RF2_PIVOTATOFFSETS;
+	}
+
+	if (cv_kartfloatysquish.value && player->squishedtimer)
+	{
+		player->mo->renderflags |= RF_AFFINEPRESCALE;
+	}
+	else
+	{
+		player->mo->renderflags &= ~RF_AFFINEPRESCALE;
+	}
+
 	if (player->loop.radius)
 	{
 		// Offset sprite Z position so wheels touch top of
@@ -7668,9 +8537,30 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	K_UpdateDashArea(player);
 	K_UpdateDraft(player);
 
+	if (player->offroad && K_ApplyOffroad(player) && !(cv_kartflame_offroadburn.value && player->flameoverheat))
+	{
+		// Log offroad tics
+		player->ranklog.timeoffroadcurrent++;
+		//I_OutputMsg("[%s] time offroad: %d\n", player_names[player - players], player->ranklog.timeoffroadcurrent);
+	}
+	else
+	{
+		player->ranklog.timeoffroadcurrent = 0;
+
+		// Only subtract the mercy timer if we're not in offroad.
+		if (player->ranklog.ijustgothitasshole)
+			player->ranklog.ijustgothitasshole--;
+	}
+
+	if (player->ranklog.timeoffroadcurrent)
+	{
+		fixed_t mowerfactor = (fixed_t)(min(FRACUNIT, ((uint64_t)(player->ranklog.timeoffroadcurrent) * FRACUNIT) / LAWNMOWERTHRESHOLD));
+		player->ranklog.timeoffroadtotal += Easing_InCubic(mowerfactor, 0, HIGHEST_OFFROADTIME_TO_ADD);
+	}
+
 	if (player->draftpower > 0)
 	{
-		boolean fulldraft = player->draftpower >= FRACUNIT;
+		dboolean fulldraft = player->draftpower >= FRACUNIT;
 		// Draft lines
 		K_SpawnDraftSpeedLines(player, FixedMul(player->draftpower, mapobjectscale), fulldraft ? player->skincolor : SKINCOLOR_WHITE, !fulldraft);
 	}
@@ -7679,8 +8569,8 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 
 	Obj_DashRingPlayerThink(player);
 
-	// update boost angle if not spun out
-	if (!K_IsPlayerDamaged(player) && !player->wipeoutslow)
+	// update boost angle if the damage doesn't lock our steering
+	if (!K_DamagePreventSidemove(player) && !player->wipeoutslow)
 		player->boostangle = player->mo->angle;
 
 	K_KartMagnetThinker(player);
@@ -7797,7 +8687,7 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 		player->wipeoutslow = 0;
 
 		if ((P_IsObjectOnGround(player->mo) &&
-		     ((INT32)(player->flipovertimer - 1) > 2)) ||  // Hit the ground...
+		     ((int32_t)(player->flipovertimer - 1) > 2)) ||  // Hit the ground...
 		    (player->flipovertimer >
 		     FLIPOVERLIMIT))  // ...or we've been tumbling around for too long.
 		{
@@ -7915,9 +8805,13 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 
 	if (player->sneakertimer <= 0)
 	{
-		player->mo->flags2 &= ~MF2_WATERRUN;
 		player->numsneakers = 0;
 		player->numpanels = 0;
+	}
+
+	if (!K_CanPlayerMaintainWaterRun(player))
+	{
+		player->mo->flags2 &= ~MF2_WATERRUN;
 	}
 
 	if (player->realsneakertimer)
@@ -7954,8 +8848,8 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	{
 		if (player->smonitortimer > 2)
 		{
-			INT16 pingame = 0;
-			INT32 i;
+			int16_t pingame = 0;
+			int32_t i;
 			for (i = 0; i < MAXPLAYERS; i++)
 			{
 				if (!playeringame[i] || players[i].spectator)
@@ -7969,15 +8863,10 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 			}
 
 			// Value to subtract from the S-Monitor timer.
-			INT16 smonitor_subtrahend = (pingame > 1) ? SMONITORDECAYTIME : 1;
+			int16_t smonitor_subtrahend = (pingame > 1) ? SMONITORDECAYTIME : 1;
 
-			UINT32 usedist = K_GetClusterDistanceForPlayer(player);
-
-			boolean tinypop = (pingame <= 3);
-
-			INT16 podium = (tinypop) ? 1 : max(2, min(4, (3 * pingame / 8)));
-
-			boolean nodecay = ((usedist > (UINT32)SMONITORDECAYDIST) && (player->position > podium));
+			uint32_t usedist = K_GetClusterDistanceForPlayer(player);
+			dboolean nodecay = K_SMonitorNoDecay(pingame, player->position, usedist);
 
 			if (nodecay)
 			{
@@ -7993,10 +8882,10 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 				player->smonitorexpiring = 1;
 			}
 
-			player->smonitortimer = (UINT16)(max(
-			    2, (INT32)(player->smonitortimer) - smonitor_subtrahend));
+			player->smonitortimer = (uint16_t)(max(
+			    2, (int32_t)(player->smonitortimer) - smonitor_subtrahend));
 
-			const boolean warning_cond =
+			const dboolean warning_cond =
 			    (K_SMonitorGradient(player->smonitortimer) < SMONITORWARNINGTIME);
 
 			if (warning_cond)
@@ -8027,7 +8916,7 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	if (player->checkskip)
 		player->checkskip--;
 
-	UINT8 unstuckthreshold = (P_IsObjectOnGround(player->mo)) ? 80 : 40;
+	uint8_t unstuckthreshold = (P_IsObjectOnGround(player->mo)) ? 80 : 40;
 
 	if (player->tripwireUnstuck > unstuckthreshold)
 	{
@@ -8088,7 +8977,7 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	if (player->superring)
 	{
 		player->nextringaward++;
-		UINT8 ringrate = 3 - min(2, player->superring / 20); // Used to consume fat stacks of cash faster.
+		uint8_t ringrate = 3 - min(2, player->superring / 20); // Used to consume fat stacks of cash faster.
 		if (player->nextringaward >= ringrate)
 		{
 			mobj_t *ring = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_RING);
@@ -8161,6 +9050,9 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	if (player->justbumped > 0)
 		player->justbumped--;
 
+	if (player->justshoved > 0)
+		player->justshoved--;
+
 	if (player->bubblegraze > 0)
 	{
 		player->bubblegraze = ApproachOneWayUINT32(player->bubblegraze, 0, BUBBLEGRAZE_DECREMENT);
@@ -8174,8 +9066,8 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 		// Remove grease faster if players are moving slower; players that are recovering
 		// from mistakes (or who got sprung purely for track traversal) need steering!
 		// Up to 4x degrease speed below 10FU/t (speed at which you lose drift sparks).
-		INT16 toDegrease = 1;
-		INT16 driftSpeedIncrements = player->speed / (10 * player->mo->scale); // Same breakpoints used for driftcharge stages.
+		int16_t toDegrease = 1;
+		int16_t driftSpeedIncrements = player->speed / (10 * player->mo->scale); // Same breakpoints used for driftcharge stages.
 		toDegrease += max(3 - driftSpeedIncrements, 0);
 
 		if (player->tiregrease <= toDegrease)
@@ -8197,13 +9089,38 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 		player->itemblink = 0;
 	}
 
+	if (P_PlayerInPain(player))
+	{
+		if (player->incontrol > 0)
+			player->incontrol = 0;
+		player->incontrol--;
+	}
+	else
+	{
+		if (player->incontrol < 0)
+			player->incontrol = 0;
+		player->incontrol++;
+	}
+
+	player->incontrol = min(player->incontrol, 5*TICRATE);
+	player->incontrol = max(player->incontrol, -5*TICRATE);
+
+	if (player->incontrol == 3*TICRATE)
+		player->pitblame = -1;
+
 	K_UpdateTripwire(player);
 
 	if (P_IsObjectOnGround(player->mo))
 		player->waterskip = 0;
 
 	if (player->instashield)
+	{
+		if (K_AltShrinkArrowBulletCondition(player))
+		{
+			player->mo->spritexoffset += ((player->instashield * 2) + 8) * player->mo->scale * (((player->instashield/2) & 1) ? -1 : 1);
+		}
 		player->instashield--;
+	}
 
 	if (player->eggmanexplode)
 	{
@@ -8356,12 +9273,17 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 			// le no clipping cheat.
 			player->mo->flags &= ~MF_NOCLIP;
 		}
+
+		player->forceoldsquish = false;
 	}
 	else
 	{
-		player->mo->flags |= MF_NOCLIP;
-		player->mo->momx = 0;
-		player->mo->momy = 0;
+		if (!cv_kartfloatysquish.value || player->forceoldsquish)
+		{
+			player->mo->flags |= MF_NOCLIP;
+			player->mo->momx = 0;
+			player->mo->momy = 0;
+		}
 	}
 
 	if (player->noclip)
@@ -8380,7 +9302,7 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	K_QuiteSaltyHop(player);
 
 	// Honk your horn. Beep beep!
-	const boolean honking = ((cmd->buttons & BT_HORN) == BT_HORN);
+	const dboolean honking = ((cmd->buttons & BT_HORN) == BT_HORN);
 
 	if (honking)
 	{
@@ -8394,14 +9316,35 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	
 	if (player->karttilt)
 	{
-		//todo: a way for skins(?) to define the tyre offset
-		// this can look weird depending on camera angle, may be smarter to change pivots instead
-		fixed_t tyredistance = player->mo->info->radius * intsign(player->karttilt);
-		vector2_t tyreoffs = {tyredistance, 0};
+		angle_t viewingAngle = R_PointToAnglePlayer(NULL, player->mo->x, player->mo->y);
+		angle_t angleDelta = (viewingAngle - player->drawangle);
 		fixed_t rate = FixedDiv(abs(player->karttilt), 90*FRACUNIT);
 		fixed_t vrate = (-FixedMul(rate * 2 - FRACUNIT, rate * 2 - FRACUNIT)) + FRACUNIT;
+
+		fixed_t tyredistance = player->mo->info->radius;
+		int32_t axlewidth = 26;
+		int32_t axleseparation = 32;
+		vector2_t tyreoffs = {0};
+
+		if (wadfiles[skins[player->skin]->wadnum]->compatmode)
+		{
+			// v1 kart
+			axlewidth = 22;
+			axleseparation = 26;
+		}
+		FV2_Load(&tyreoffs, axlewidth*FRACUNIT, axleseparation*FRACUNIT);
+		FV2_Rotate(&tyreoffs, AngleFixed(angleDelta));
+
+		tyreoffs.y = 0;
+		tyreoffs.x = abs(tyreoffs.x);
+		tyredistance = tyreoffs.x;
+		FV2_Rotate(&tyreoffs, abs(player->karttilt));
+
+		player->mo->spritexoffset += (tyredistance - abs(tyreoffs.x)) * intsign(player->karttilt);
+
+		tyreoffs.y = 0;
+		tyreoffs.x = tyredistance;
 		FV2_Rotate(&tyreoffs, 45*FRACUNIT);
-		player->mo->spritexoffset += Easing_Linear(rate, 0, (5*tyredistance/2));
 		player->mo->spriteyoffset += Easing_Linear(vrate, 0, abs(tyreoffs.y/2));
 		
 		// CONS_Debug(DBG_PLAYER, "tyre dist : %4.3f\n", FIXED_TO_FLOAT(tyredistance));
@@ -8412,9 +9355,11 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	TracyCZoneEnd(__zone);
 }
 
+#undef HIGHEST_OFFROADTIME_TO_ADD
+
 static void K_KartResetPlayerFullbright(player_t *player)
 {
-	boolean fullbright = false;
+	dboolean fullbright = false;
 
 	if (!player->mo || P_MobjWasRemoved(player->mo)) // Can't do anything
 		return;
@@ -8426,7 +9371,7 @@ static void K_KartResetPlayerFullbright(player_t *player)
 
 	if (player->eggmanexplode) // You're gonna diiiiie
 	{
-		const INT32 flashtime = 4<<(player->eggmanexplode/TICRATE);
+		const int32_t flashtime = 4<<(player->eggmanexplode/TICRATE);
 		if (player->eggmanexplode % (flashtime/2) != 0)
 		{
 			;
@@ -8506,7 +9451,7 @@ void K_KartResetPlayerColor(player_t *player)
 
 	if (player->eggmanexplode) // You're gonna diiiiie
 	{
-		const INT32 flashtime = 4<<(player->eggmanexplode/TICRATE);
+		const int32_t flashtime = 4<<(player->eggmanexplode/TICRATE);
 		if (player->eggmanexplode % (flashtime/2) != 0)
 		{
 			;
@@ -8591,9 +9536,164 @@ void K_KartPlayerAfterThink(player_t *player)
 		player->attractionattack_hipower = false;
 	}
 
-	K_TransferPlayerReserveItem(player);
-
 	TracyCZoneEnd(__zone);
+}
+
+static void K_UpdateProgressThroughCourseClassic(player_t *player)
+{
+	if (!(gametypes[gametype]->rules & GTR_CIRCUIT))
+	{
+		// Not racing, don't bother
+		return;
+	}
+
+	if ((player == NULL) || (P_MobjWasRemoved(player->mo)))
+	{
+		return;
+	}
+
+	if (!numstarposts)
+	{
+		// No starposts...
+		return;
+	}
+
+	// Using floating points for this, because trying fixed-point bullshit will make me age at mach speed
+	int32_t nextlap_mul = max(0, player->laps - 1);
+	int32_t checkpts = numstarposts;
+	int64_t playerprog_temp = (player->starpostnum + (numstarposts * nextlap_mul)) * BIGFRACUNIT;
+
+	// Multiply the checkpoint number by the lap count to get the length of the entire race
+	checkpts = (checkpts) * numlaps;
+
+	// Divide our distance by the overall course distance
+	fixed_t factor = (fixed_t)(CLAMP((playerprog_temp / checkpts), 0, INT32_MAX));
+
+	// On EXCRUCIATINGLY long maps, this will throw off the delta calculation system
+	// But we have to keep things 32-bit for Lua's sake...
+
+	// BIGFRACUNIT * factor
+	uint32_t current_progress = (uint32_t)(min(BIGFRACUNIT, max(0, BigFixedMul64(BIGFRACUNIT, factor))));
+
+	// Only ever count progress increments
+	if (current_progress > player->progressthrumap)
+	{
+		player->progressdelta = (int32_t)((int64_t)(current_progress) - (int64_t)(player->progressthrumap));
+		player->progressthrumap = current_progress;
+		player->progressupdate = true;
+	}
+}
+
+// Updates a player's progress multiplier through the map.
+void K_UpdateProgressThroughCourse(player_t *player)
+{
+	if (!(gametypes[gametype]->rules & GTR_CIRCUIT))
+	{
+		// Not racing, don't bother
+		return;
+	}
+
+	if ((player == NULL) || (P_MobjWasRemoved(player->mo)))
+	{
+		return;
+	}
+
+	const dboolean disterror = ((!K_UsingLegacyCheckpoints()) && (K_GetCircuitLength() == 0));
+
+	player->progressupdate = false;
+
+	if (waypointcap == NULL)
+	{
+		// Map isn't waypointed, attempt to use old-school checkpoints
+		K_UpdateProgressThroughCourseClassic(player);
+		return;
+	}
+
+	if (disterror)
+	{
+		// Invalid distance for this map...
+		return;
+	}
+
+	const dboolean sectionrace = ((mapheaderinfo[gamemap-1]->levelflags & LF_SECTIONRACE) == LF_SECTIONRACE);
+
+	waypoint_t *finishline   = K_GetFinishLineWaypoint();
+
+	if ((player->currentwaypoint == NULL) || (finishline == NULL) || (player->laps < 1))
+	{
+		return;
+	}
+
+	const dboolean useshortcuts = false;
+	const dboolean huntbackwards = false;
+	dboolean pathfindsuccess = false;
+	path_t pathtofinish = {0};
+
+	pathfindsuccess =
+		K_PathfindToWaypoint(player->currentwaypoint, finishline, &pathtofinish, useshortcuts, huntbackwards);
+
+	if (!pathfindsuccess)
+	{
+		// We failed...
+		// Lets try shortcut waypoints if that happens to be the only path.
+		pathfindsuccess =
+		K_PathfindToWaypoint(player->currentwaypoint, finishline, &pathtofinish, true, huntbackwards);
+	}
+
+	if (pathfindsuccess)
+	{
+		int32_t nextlap_mul = (sectionrace) ? 0.0 : max(0, player->laps - 1);
+		int64_t coursedist = K_GetCircuitLength();
+		uint32_t path_thru_course = (uint32_t)(max(0, coursedist - (int64_t)(pathtofinish.totaldist)));
+		int64_t pathdist = ((int64_t)(path_thru_course) + (coursedist * nextlap_mul)) * BIGFRACUNIT;
+		int32_t lap_mul = numlaps;
+
+		if (path_thru_course > coursedist)
+		{
+			// In theory: a looping circuit should never exceed the actual course length, and the lap change should account for
+			// exact-length measurements, so it should never precisely match either
+			// It is theoretically impossible for a sectioned race to reach this value, as well
+			// If it does, we probably looped around to get to a waypoint behind us; DO NOT count this!
+			/*I_OutputMsg("K_UpdateProgressThroughCourse: wraparound; measured a distance of %d when the course is only %d units long\n", pathtofinish.totaldist, coursedist);*/
+			Z_Free(pathtofinish.array);
+			return;
+		}
+
+		if (sectionrace)
+		{
+			// The course length IS how long the sectioned course is, AKA: DON'T multiply the damn distances!
+			lap_mul = 1;
+		}
+
+		// Multiply the course distance by the lap count to get the length of the entire race
+		coursedist *= lap_mul;
+
+		if (coursedist < 1)
+		{
+			// If the overall course distance is zero (or less?!), don't do shit
+			Z_Free(pathtofinish.array);
+			return;
+		}
+
+		// Divide our distance by the overall course distance
+		fixed_t factor = (fixed_t)(CLAMP(pathdist / coursedist, 0, BIGFRACUNIT));
+
+		// On EXCRUCIATINGLY long maps, this will throw off the delta calculation system
+		// But we have to keep things 32-bit for Lua's sake...
+
+		// BIGFRACUNIT * factor
+		uint32_t current_progress = (uint32_t)(min(BIGFRACUNIT, max(0, BigFixedMul64(BIGFRACUNIT, factor))));
+
+		// Only ever count progress increments
+		if (current_progress > player->progressthrumap)
+		{
+			player->progressdelta = (int32_t)((int64_t)(current_progress) - (int64_t)(player->progressthrumap));
+			player->progressthrumap = current_progress;
+			player->progressupdate = true;
+		}
+
+		Z_Free(pathtofinish.array);
+	}
 }
 
 static int clostVal(fixed_t arr[], int N, fixed_t K)
@@ -8620,7 +9720,7 @@ static int clostVal(fixed_t arr[], int N, fixed_t K)
 	return res;
 }
 
-static boolean safesector(sector_t *sector, boolean flip, boolean otherdanger)
+static dboolean safesector(sector_t *sector, dboolean flip, dboolean otherdanger)
 {
 	// does the sector special even affect us?
 	if (sector->flags & MSF_FLIPSPECIAL_FLOOR && !(sector->flags & MSF_TRIGGERSPECIAL_HEADBUMP || !flip))
@@ -8672,7 +9772,7 @@ typedef struct respawnresult_s
 
 	fixed_t finaldistances[3];
 
-	SINT8 type;
+	int8_t type;
 } respawnresult_t;
 
 typedef enum
@@ -8683,7 +9783,7 @@ typedef enum
 } respawnresult_e;
 
 // Decides if respawning at this position is safe, used for nu waypoints.
-boolean K_SafeRespawnPositionEx(fixed_t x, fixed_t y, fixed_t z, boolean flip)
+dboolean K_SafeRespawnPositionEx(fixed_t x, fixed_t y, fixed_t z, dboolean flip)
 {
 	respawnresult_t result;
 	fixed_t curheight = INT32_MAX;
@@ -8747,7 +9847,7 @@ boolean K_SafeRespawnPositionEx(fixed_t x, fixed_t y, fixed_t z, boolean flip)
 
 	if (numPolyObjects)
 	{
-		INT32 xl, xh, yl, yh, bx, by;
+		int32_t xl, xh, yl, yh, bx, by;
 
 		yh = (unsigned)(y - bmaporgy)>>MAPBLOCKSHIFT;
 		yl = (unsigned)(y - bmaporgy)>>MAPBLOCKSHIFT;
@@ -8764,7 +9864,7 @@ boolean K_SafeRespawnPositionEx(fixed_t x, fixed_t y, fixed_t z, boolean flip)
 			{
 				for (bx = xl; bx <= xh; bx++)
 				{
-					INT32 offset;
+					int32_t offset;
 					polymaplink_t *plink; // haleyjd 02/22/06
 
 					if (bx < 0 || by < 0 || bx >= bmapwidth || by >= bmapheight)
@@ -8905,7 +10005,7 @@ size_t K_NextRespawnWaypointIndex(waypoint_t *waypoint)
 }
 
 /*--------------------------------------------------
-	static boolean K_SetPlayerNextWaypoint(player_t *player)
+	static dboolean K_SetPlayerNextWaypoint(player_t *player)
 
 		Sets the next waypoint of a player, by finding their closest waypoint, then checking which of itself and next or
 		previous waypoints are infront of the player.
@@ -8917,11 +10017,11 @@ size_t K_NextRespawnWaypointIndex(waypoint_t *waypoint)
 	Return:-
 		Whether it is safe to update the respawn waypoint
 --------------------------------------------------*/
-static boolean K_SetPlayerNextWaypoint(player_t *player)
+static dboolean K_SetPlayerNextWaypoint(player_t *player)
 {
 	waypoint_t *finishline = K_GetFinishLineWaypoint();
 	waypoint_t *bestwaypoint = NULL;
-	boolean    updaterespawn = false;
+	dboolean    updaterespawn = false;
 
 	if ((player != NULL) && (player->mo != NULL) && (P_MobjWasRemoved(player->mo) == false))
 	{
@@ -8933,6 +10033,9 @@ static boolean K_SetPlayerNextWaypoint(player_t *player)
 		if (bestwaypoint != NULL)
 		{
 			player->currentwaypoint = bestwaypoint;
+
+			// The current waypoint changed, so update our progress!
+			K_UpdateProgressThroughCourse(player);
 
 			// if currentwaypoint is the finish line, don't set nextwaypoint to it!
 			// fixes bigwaypointgap triggering if we're facing the back of the finish line
@@ -9139,7 +10242,6 @@ static boolean K_SetPlayerNextWaypoint(player_t *player)
 	return updaterespawn;
 }
 
-
 /*--------------------------------------------------
 	static void K_UpdateDistanceFromFinishLine(player_t *const player)
 
@@ -9170,9 +10272,9 @@ static void K_UpdateDistanceFromFinishLine(player_t *player)
 		}
 		else if ((player->currentwaypoint != NULL) && (player->nextwaypoint != NULL) && (finishline != NULL))
 		{
-			const boolean useshortcuts = false;
-			const boolean huntbackwards = false;
-			boolean pathfindsuccess = false;
+			const dboolean useshortcuts = false;
+			const dboolean huntbackwards = false;
+			dboolean pathfindsuccess = false;
 			path_t pathtofinish = {0};
 
 			pathfindsuccess =
@@ -9190,13 +10292,13 @@ static void K_UpdateDistanceFromFinishLine(player_t *player)
 			// Using shortcuts won't find a path, so distance won't be updated until the player gets back on track
 			if (pathfindsuccess == true)
 			{
-				const boolean pathBackwardsReverse = ((player->pflags & PF_WRONGWAY) == 0);
-				boolean pathBackwardsSuccess = false;
+				const dboolean pathBackwardsReverse = ((player->pflags & PF_WRONGWAY) == 0);
+				dboolean pathBackwardsSuccess = false;
 				path_t pathBackwards = {0};
 
 				fixed_t disttonext = 0;
-				UINT32 traveldist = 0;
-				UINT32 adddist = 0;
+				uint32_t traveldist = 0;
+				uint32_t adddist = 0;
 
 				disttonext =
 					P_AproxDistance(
@@ -9204,7 +10306,7 @@ static void K_UpdateDistanceFromFinishLine(player_t *player)
 						(player->mo->y >> FRACBITS) - (player->nextwaypoint->mobj->y >> FRACBITS));
 				disttonext = P_AproxDistance(disttonext, (player->mo->z >> FRACBITS) - (player->nextwaypoint->mobj->z >> FRACBITS));
 
-				traveldist = ((UINT32)disttonext) * 2;
+				traveldist = ((uint32_t)disttonext) * 2;
 				pathBackwardsSuccess =
 					K_PathfindThruCircuit(player->nextwaypoint, traveldist, &pathBackwards, false, pathBackwardsReverse);
 
@@ -9219,7 +10321,7 @@ static void K_UpdateDistanceFromFinishLine(player_t *player)
 						vector3_t best;
 						fixed_t bestPoint = INT32_MAX;
 						fixed_t bestDist = INT32_MAX;
-						UINT32 bestGScore = UINT32_MAX;
+						uint32_t bestGScore = UINT32_MAX;
 
 						point.x = player->mo->x;
 						point.y = player->mo->y;
@@ -9238,7 +10340,7 @@ static void K_UpdateDistanceFromFinishLine(player_t *player)
 							waypoint_t *wp = (waypoint_t *)pathBackwards.array[i].nodedata;
 
 							fixed_t pDist = 0;
-							UINT32 g = pathBackwards.array[i - 1].gscore;
+							uint32_t g = pathBackwards.array[i - 1].gscore;
 
 							line[0].x = pwp->mobj->x;
 							line[0].y = pwp->mobj->y;
@@ -9265,7 +10367,7 @@ static void K_UpdateDistanceFromFinishLine(player_t *player)
 										(result.y >> FRACBITS) - (line[0].y >> FRACBITS));
 								bestDist = P_AproxDistance(bestDist, (result.z >> FRACBITS) - (line[0].z >> FRACBITS));
 
-								bestGScore = g + ((UINT32)bestDist);
+								bestGScore = g + ((uint32_t)bestDist);
 							}
 						}
 
@@ -9296,7 +10398,7 @@ static void K_UpdateDistanceFromFinishLine(player_t *player)
 								(player->mo->y >> FRACBITS) - (wp->mobj->y >> FRACBITS));
 						disttowaypoint = P_AproxDistance(disttowaypoint, (player->mo->z >> FRACBITS) - (wp->mobj->z >> FRACBITS));
 
-						adddist = (UINT32)disttowaypoint;
+						adddist = (uint32_t)disttowaypoint;
 					}
 					*/
 					Z_Free(pathBackwards.array);
@@ -9305,7 +10407,7 @@ static void K_UpdateDistanceFromFinishLine(player_t *player)
 				else
 				{
 					// Fallback to adding euclidean distance to the next waypoint to the distancetofinish
-					adddist = (UINT32)disttonext;
+					adddist = (uint32_t)disttonext;
 				}
 				*/
 
@@ -9333,7 +10435,7 @@ static void K_UpdateDistanceFromFinishLine(player_t *player)
 				const mapheader_t *mapheader = mapheaderinfo[gamemap - 1];
 				if ((mapheader->levelflags & LF_SECTIONRACE) == 0U)
 				{
-					const UINT8 numfulllapsleft = ((UINT8)numlaps - player->laps) / mapheader->lapspersection;
+					const uint8_t numfulllapsleft = ((uint8_t)numlaps - player->laps) / mapheader->lapspersection;
 					player->distancetofinish += numfulllapsleft * K_GetCircuitLength();
 				}
 			}
@@ -9356,7 +10458,7 @@ static void K_FudgeRespawn(player_t *player, const waypoint_t *const waypoint)
 	player->starposty += FixedMul(16, FINESINE(from));
 }
 
-boolean K_SafeRespawnWaypoint(waypoint_t *waypoint)
+dboolean K_SafeRespawnWaypoint(waypoint_t *waypoint)
 {
 	if (!waypoint || !waypoint->mobj)
 		return false;
@@ -9405,7 +10507,7 @@ void K_SetRespawnAtNextWaypoint(player_t *player)
 	else // Find the next waypoint
 	{
 		waypoint_t *oopsiepoint = player->nextwaypoint ? player->nextwaypoint : K_GetBestWaypointForMobj(player->mo, player->currentwaypoint);
-		boolean foundreplacement = false;
+		dboolean foundreplacement = false;
 
 		CONS_Debug(DBG_PLAYER, "Respawn at WP %d is not safe\n", K_GetWaypointID(oopsiepoint));
 
@@ -9492,7 +10594,7 @@ void K_SetRespawnAtNextWaypoint(player_t *player)
 	// Get respawn angle.
 	if (nextwp->numnextwaypoints)
 	{
-		boolean goodangle = false;
+		dboolean goodangle = false;
 		for (k = 0; k < nextwp->numnextwaypoints; k++)
 		{
 			if (K_GetWaypointIsEnabled(nextwp->nextwaypoints[k]) && !(K_GetWaypointIsShortcut(nextwp->nextwaypoints[k])))
@@ -9577,21 +10679,21 @@ static void K_UpdatePlayerWaypoints(player_t *const player)
 		return;
 	}
 
-	const UINT32 distance_threshold = FixedMul(32768, mapobjectscale);
+	const uint32_t distance_threshold = FixedMul(32768, mapobjectscale);
 
 	waypoint_t *const old_currentwaypoint = player->currentwaypoint;
 	waypoint_t *const old_nextwaypoint = player->nextwaypoint;
 
-	const UINT32 prevwpdtf = player->currentwaypoint ? player->currentwaypoint->distancetofinish : UINT32_MAX;
+	const uint32_t prevwpdtf = player->currentwaypoint ? player->currentwaypoint->distancetofinish : UINT32_MAX;
 
-	boolean updaterespawn = K_SetPlayerNextWaypoint(player);
+	dboolean updaterespawn = K_SetPlayerNextWaypoint(player);
 
 	// Update prev value (used for grief prevention code)
 	player->distancetofinishprev = player->distancetofinish;
 	K_UpdateDistanceFromFinishLine(player);
 
-	UINT32 delta = u32_delta(player->distancetofinish, player->distancetofinishprev);
-	UINT32 wpdelta = prevwpdtf != UINT32_MAX && player->currentwaypoint != NULL ? u32_delta(prevwpdtf, player->currentwaypoint->distancetofinish) : 0;
+	uint32_t delta = u32_delta(player->distancetofinish, player->distancetofinishprev);
+	uint32_t wpdelta = prevwpdtf != UINT32_MAX && player->currentwaypoint != NULL ? u32_delta(prevwpdtf, player->currentwaypoint->distancetofinish) : 0;
 	if ((/*delta > distance_threshold || */wpdelta > K_GetCircuitLength()/2) &&
 		!player->respawn && // Respawning should be a full reset.
 		old_currentwaypoint != NULL && // So should touching the first waypoint ever.
@@ -9606,12 +10708,15 @@ static void K_UpdatePlayerWaypoints(player_t *const player)
 			CONS_Debug(DBG_GAMELOGIC, debug_args);
 #undef debug_args
 
-		if (!cv_kartdebuglap.value && !player->exiting)
+		if (!cv_kartdebuglap.value && !player->exiting && gametype != GT_FREEROAM)
 		{
 			// Distance jump is too great, keep the old waypoints and old distance.
 			player->currentwaypoint = old_currentwaypoint;
 			player->nextwaypoint = old_nextwaypoint;
 			player->distancetofinish = player->distancetofinishprev;
+
+			// Just in case: update progress, even if we may have not gone anywhere
+			K_UpdateProgressThroughCourse(player);
 
 			// Start the auto respawn timer when the distance jumps.
 			if (!player->bigwaypointgap)
@@ -9658,7 +10763,7 @@ static void K_UpdatePlayerWaypoints(player_t *const player)
 	player->pflags &= ~PF_TRUSTWAYPOINTS; // clear special exception
 }
 
-INT32 K_GetKartBaseRingPower(const player_t *player, boolean boosted)
+int32_t K_GetKartBaseRingPower(const player_t *player, dboolean boosted)
 {
 	fixed_t ringPower = ((9 - player->kartspeed) + (9 - player->kartweight)) * (FRACUNIT/2);
 
@@ -9681,14 +10786,14 @@ INT32 K_GetKartBaseRingPower(const player_t *player, boolean boosted)
 	return ringPower;
 }
 
-UINT8 K_GetKartRingCap(const player_t *player)
+uint8_t K_GetKartRingCap(const player_t *player)
 {
 	return 18 - ((9 - player->kartspeed) + (9 - player->kartweight))/2;
 }
 
-boolean K_IsPlayerRingBurnt(const player_t *player, UINT16 ringpower)
+dboolean K_IsPlayerRingBurnt(const player_t *player, uint16_t ringpower)
 {
-	UINT8 ringcap = K_GetKartRingCap(player);
+	uint8_t ringcap = K_GetKartRingCap(player);
 
 	if (player->ringtime >= ringpower*ringcap)
 	{
@@ -9698,10 +10803,10 @@ boolean K_IsPlayerRingBurnt(const player_t *player, UINT16 ringpower)
 	return false;
 }
 
-INT32 K_GetKartRingPower(const player_t *player, boolean boosted)
+int32_t K_GetKartRingPower(const player_t *player, dboolean boosted)
 {
-	UINT16 finalPower = K_GetKartBaseRingPower(player, boosted);
-	UINT8 ringcap = K_GetKartRingCap(player);
+	uint16_t finalPower = K_GetKartBaseRingPower(player, boosted);
+	uint8_t ringcap = K_GetKartRingCap(player);
 
 	// If you use alot of rings at a time, you start gaining less ring timer...
 	fixed_t burnStart = finalPower*ringcap;
@@ -9732,9 +10837,9 @@ INT32 K_GetKartRingPower(const player_t *player, boolean boosted)
 // Returns false if this player being placed here causes them to collide with any other player
 // Used in g_game.c for match etc. respawning
 // This does not check along the z because the z is not correctly set for the spawnee at this point
-boolean K_CheckPlayersRespawnColliding(INT32 playernum, fixed_t x, fixed_t y)
+dboolean K_CheckPlayersRespawnColliding(int32_t playernum, fixed_t x, fixed_t y)
 {
-	INT32 i;
+	int32_t i;
 	fixed_t p1radius = players[playernum].mo->radius;
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
@@ -9753,9 +10858,9 @@ boolean K_CheckPlayersRespawnColliding(INT32 playernum, fixed_t x, fixed_t y)
 
 // countersteer is how strong the controls are telling us we are turning
 // turndir is the direction the controls are telling us to turn, -1 if turning right and 1 if turning left
-static INT16 K_GetKartDriftValue(const player_t *player, fixed_t countersteer)
+static int16_t K_GetKartDriftValue(const player_t *player, fixed_t countersteer)
 {
-	INT16 basedrift, driftangle;
+	int16_t basedrift, driftangle;
 	fixed_t driftweight = player->kartweight*14; // 12
 
 	if (player->drift == 0 || !P_IsObjectOnGround(player->mo))
@@ -9780,17 +10885,34 @@ static INT16 K_GetKartDriftValue(const player_t *player, fixed_t countersteer)
 	return basedrift + FixedMul(driftangle, countersteer);
 }
 
-INT16 K_GetKartTurnValue(const player_t *player, INT16 turnvalue)
+#define CRASH_TURNWEIGHT (3)
+
+static uint8_t K_GetPlayerTurnWeight(const player_t *player)
+{
+	if (player->crash_state)
+	{
+		// Force the player's turn-weight to always be a specific value
+		return CRASH_TURNWEIGHT;
+	}
+
+	return player->kartweight;
+}
+
+int16_t K_GetKartTurnValue(const player_t *player, int16_t turnvalue)
 {
 	fixed_t p_topspeed = K_GetKartSpeed(player, false, false);
 	fixed_t p_curspeed = min(player->speed, p_topspeed * 2);
 	fixed_t p_maxspeed = p_topspeed * 3;
-	fixed_t adjustangle = FixedDiv((p_maxspeed>>16) - (p_curspeed>>16), (p_maxspeed>>16) + player->kartweight);
+
+	const uint8_t weightval = K_GetPlayerTurnWeight(player);
+	const uint8_t handleval = (10 - min(10, weightval));
+
+	fixed_t adjustangle = FixedDiv((p_maxspeed>>16) - (p_curspeed>>16), (p_maxspeed>>16) + weightval);
 
 	if (player->spectator)
 		return turnvalue;
 
-	if (player->dashareapower > 0)
+	if (player->dashareapower)
 	{
 		turnvalue += FixedMul(turnvalue, player->dashareapower);
 	}
@@ -9805,7 +10927,7 @@ INT16 K_GetKartTurnValue(const player_t *player, INT16 turnvalue)
 			turnvalue = K_GetKartDriftValue(player, countersteer);
 		}
 		else
-			turnvalue = (INT16)(turnvalue + K_GetKartDriftValue(player, FRACUNIT));
+			turnvalue = (int16_t)(turnvalue + K_GetKartDriftValue(player, FRACUNIT));
 
 		if (player->handleboost > 0)
 		{
@@ -9822,8 +10944,14 @@ INT16 K_GetKartTurnValue(const player_t *player, INT16 turnvalue)
 
 	turnvalue = FixedMul(turnvalue, adjustangle); // Weight has a small effect on turning
 
+	if (player->crash_state != 0)
+	{
+		turnvalue /= 2;
+		return turnvalue;
+	}
+
 	if (K_SlipdashActive() && K_Sliptiding(player)) // slight handling boost based on weight
-		turnvalue = FixedMul(turnvalue, FRACUNIT + (10 - player->kartweight)*FRACUNIT/48);
+		turnvalue = FixedMul(turnvalue, FRACUNIT + handleval*FRACUNIT/48);
 
 	if (player->invincibilitytimer
 	    || player->sneakertimer || player->bubbleboost ||
@@ -9845,17 +10973,17 @@ INT16 K_GetKartTurnValue(const player_t *player, INT16 turnvalue)
 	return turnvalue;
 }
 
-INT32 K_GetKartDriftSparkValue(const player_t *player)
+int32_t K_GetKartDriftSparkValue(const player_t *player)
 {
-	UINT8 kartspeed = ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0)
+	uint8_t kartspeed = ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0)
 		? 1
 		: player->kartspeed;
 	return (26*4 + kartspeed*2 + (9 - player->kartweight))*8;
 }
 
-INT32 K_GetKartDriftSparkValueForStage(const player_t *player, UINT8 stage)
+int32_t K_GetKartDriftSparkValueForStage(const player_t *player, uint8_t stage)
 {
-	const INT32 dsv = K_GetKartDriftSparkValue(player);
+	const int32_t dsv = K_GetKartDriftSparkValue(player);
 
 	// This code is function is pretty much useless now that the timing changes are linear but bleh.
 	// G: but it is somewhat useful for purple drift
@@ -9869,9 +10997,9 @@ INT32 K_GetKartDriftSparkValueForStage(const player_t *player, UINT8 stage)
 	}
 }
 
-UINT8 K_GetKartDriftSparkStageForValue(const player_t *player, INT32 value)
+uint8_t K_GetKartDriftSparkStageForValue(const player_t *player, int32_t value)
 {
-	const INT32 dsv = K_GetKartDriftSparkValue(player);
+	const int32_t dsv = K_GetKartDriftSparkValue(player);
 
 	if (value < 0)
 		return 0;
@@ -9886,7 +11014,7 @@ UINT8 K_GetKartDriftSparkStageForValue(const player_t *player, INT32 value)
 	}
 }
 
-static void K_SpawnDriftEFX(player_t *player, SINT8 level, boolean pencil)
+static void K_SpawnDriftEFX(player_t *player, int8_t level, dboolean pencil)
 {
 	mobj_t *overlay = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_BOOSTFLAME);
 	P_SetMobjState(overlay, S_DRIFTBOOSTFLAME);
@@ -9916,7 +11044,7 @@ static void K_SpawnDriftEFX(player_t *player, SINT8 level, boolean pencil)
 }
 
 // Sliptide conditions for the S-Monitor.
-static boolean K_SMonitorSliptideCondition(player_t *player)
+static dboolean K_SMonitorSliptideCondition(player_t *player)
 {
 	// Allow sliptides if you're above half power.
 	return (K_SMonitorGradient(player->smonitortimer) > (FRACUNIT/2));
@@ -9927,7 +11055,7 @@ void K_KartMagnetThinker(player_t *player)
 	if (!player)
 		return;
 
-	boolean karmabomb = ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0);
+	dboolean karmabomb = ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0);
 
 	// Need this to determine the base magnet speed
 	fixed_t statspeed = K_GetKartSpeedFromStat(player->kartspeed, karmabomb, 0);
@@ -9978,13 +11106,13 @@ void K_DoKartMagnetGradient(player_t *player)
 	if (P_MobjWasRemoved(player->mo))
 		return;
 
-	INT64 distfactor = (INT64)(K_GetClusterDistanceForPlayer(player));
+	int64_t distfactor = (int64_t)(K_GetClusterDistanceForPlayer(player));
 
 	distfactor = max(0, min(FRACUNIT, (distfactor * FRACUNIT) / MAGNET_TURNS));
 
 	player->kartmagnet.target_gradient = distfactor;
 
-	boolean karmabomb = ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0);
+	dboolean karmabomb = ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0);
 	fixed_t target_pct = 0;
 	fixed_t base_pct = 0;
 
@@ -10010,7 +11138,7 @@ fixed_t K_GetSpeedPercentage(const player_t *player)
 }
 
 // Sliptide conditions for Alt. Shrink
-static boolean K_AltShrinkSliptideCondition(player_t *player)
+static dboolean K_AltShrinkSliptideCondition(player_t *player)
 {
 	if (!(K_IsAltShrunk(player)))
 	{
@@ -10025,7 +11153,7 @@ static boolean K_AltShrinkSliptideCondition(player_t *player)
 }
 
 // Conditions for putting the player in "arrow bullet" mode.
-boolean K_AltShrinkArrowBulletCondition(const player_t *player)
+dboolean K_AltShrinkArrowBulletCondition(const player_t *player)
 {
 	if (!cv_kartaltshrink_arrowbullet.value) // Not toggled on; we can't do anything
 		return false;
@@ -10041,7 +11169,7 @@ boolean K_AltShrinkArrowBulletCondition(const player_t *player)
 }
 
 // This player intercepts an Arrow Bullet and causes damage.
-boolean K_InterceptArrowBullet(player_t *player)
+dboolean K_InterceptArrowBullet(player_t *player)
 {
 	if (!player)
 		return false;
@@ -10053,20 +11181,45 @@ boolean K_InterceptArrowBullet(player_t *player)
 // 1 + 0.25 (1.25) is the (hardcoded) handleboost of a Sneaker.
 #define HANDLEBOOSTTHRESHOLD (FRACUNIT / 4)
 
+#define SLIPTILT_DELTA (ANGLE_11hh / 4)
+
+static dboolean K_DashAreaSliptideCondition(const player_t* player)
+{
+	if (!player)
+		return false;  // NULL player
+
+	if (player->dashareapower < HANDLEBOOSTTHRESHOLD)
+		return false;  // Dash area can't possibly make us fast enough
+
+	const fixed_t speedPercent = FixedDiv(player->speed, K_GetKartSpeed(player, false, false));
+
+	const dboolean sliptiding =
+	    K_Sliptiding(player) && (abs(player->aizdrifttilt) > SLIPTILT_DELTA);
+
+	const fixed_t slip_percent =
+	    (sliptiding) ? (3 * FRACUNIT / 4) : (FRACUNIT + HANDLEBOOSTTHRESHOLD);
+
+	// Allow sliptides if you're moving above 125% speed. When you're still sliptiding, don't
+	// kill it until you go below 75%
+	return (speedPercent > slip_percent);
+}
+
+#undef SLIPTILT_DELTA
+
 // Generalized sliptide conditions.
-static boolean K_OtherSliptideCondition(player_t* player)
+static dboolean K_OtherSliptideCondition(player_t* player)
 {
 	if (!player)
 		return false;
 
-	return (
-	    K_SMonitorSliptideCondition(player) || K_AltShrinkSliptideCondition(player) ||
-	    (cv_handleboostslip.value && (player->handleboost >= HANDLEBOOSTTHRESHOLD)));
+	return (K_SMonitorSliptideCondition(player) || K_AltShrinkSliptideCondition(player) ||
+		K_DashAreaSliptideCondition(player) ||
+		(cv_handleboostslip.value && (player->handleboost >= HANDLEBOOSTTHRESHOLD)));
 }
 
 #undef HANDLEBOOSTTHRESHOLD
 
-fixed_t K_HandleAirDrag(player_t *player, boolean onground, fixed_t targetspeed, fixed_t airdrag)
+fixed_t K_HandleAirDrag(player_t *player, dboolean onground, fixed_t targetspeed, fixed_t airdrag)
 {
 	if (onground && targetspeed > 0)
 	{
@@ -10092,7 +11245,6 @@ fixed_t K_HandleAirDrag(player_t *player, boolean onground, fixed_t targetspeed,
 }
 
 // no float-to-fixed here because this is in the deterministic path
-#define FIXEDRADTODEG (3754879)	//57.2958
 #define PLAYERTILTCAP (90*FRACUNIT)
 #define PLAYERTILTMOMENTUMCAP (12*M_PI_FIXED)
 
@@ -10118,7 +11270,7 @@ void K_AddTiltMomentum(player_t *player, fixed_t angularvelocity)
 
 static void K_HandleKartTilt(player_t *player)
 {
-	SINT8 startsign = intsign(player->karttilt);
+	int8_t startsign = intsign(player->karttilt);
 	fixed_t lineargravity = max(abs(P_GetMobjGravity(player->mo)), FRACUNIT/10);
 	fixed_t angulargravity = lineargravity * (P_IsObjectOnGround(player->mo) ? 12 : 3);
 	fixed_t angaccelgravity = 0;
@@ -10133,7 +11285,7 @@ static void K_HandleKartTilt(player_t *player)
 	angaccelgravity = FixedSqrt(FixedDiv(FixedMul(3 * angulargravity, tiltfactor), 2 * player->mo->radius));
 
 	player->karttiltmomentum += angaccelgravity * -intsign(player->karttilt);
-	player->karttilt = CLAMP(player->karttilt + FixedMul(player->karttiltmomentum, FIXEDRADTODEG)/TICRATE, -PLAYERTILTCAP + 1, PLAYERTILTCAP - 1);
+	player->karttilt = CLAMP(player->karttilt + FixedMul(player->karttiltmomentum, M_RADTODEG_FIXED)/TICRATE, -PLAYERTILTCAP + 1, PLAYERTILTCAP - 1);
 	// angular drag
 	if (player->mo->eflags & MFE_UNDERWATER)
 	{
@@ -10161,11 +11313,10 @@ static void K_HandleKartTilt(player_t *player)
 	}
 }
 
-#undef FIXEDRADTODEG
 #undef PLAYERTILTCAP
 #undef PLAYERTILTMOMENTUMCAP
 
-static void K_ApplyAirThrust(player_t *player, UINT8 driftstage)
+static void K_ApplyAirThrust(player_t *player, uint8_t driftstage)
 {
 	static consvar_t *powervars[] = {
 		[1] = &cv_kartairthrust_power1,
@@ -10190,13 +11341,13 @@ static void K_ApplyAirThrust(player_t *player, UINT8 driftstage)
 	player->mo->momz = FixedMul(player->mo->momz, FRACUNIT - FixedMul(airthrust/2, abs(P_GetMobjGravity(player->mo))));
 }
 
-static void K_KartDrift(player_t *player, boolean onground)
+static void K_KartDrift(player_t *player, dboolean onground)
 {
 	fixed_t minspeed = (10 * player->mo->scale);
 	fixed_t driftadditive = FixedMul(24, FRACUNIT + (player->handleboost / 2));
-	const INT32 dsv = K_GetKartDriftSparkValue(player);
-	const UINT8 driftstage = K_GetKartDriftSparkStageForValue(player, player->driftcharge);
-	UINT16 buttons = K_GetKartButtons(player);
+	const int32_t dsv = K_GetKartDriftSparkValue(player);
+	const uint8_t driftstage = K_GetKartDriftSparkStageForValue(player, player->driftcharge);
+	uint16_t buttons = K_GetKartButtons(player);
 
 	// Grown players taking yellow spring panels will go below minspeed for one tic,
 	// and will then wrongdrift or have their sparks removed because of this.
@@ -10244,7 +11395,7 @@ static void K_KartDrift(player_t *player, boolean onground)
 	{
 		if (driftstage && (onground || K_AirThrustActive() == AIRTHRUST_BURST))
 		{
-			UINT8 boost = 0;
+			uint8_t boost = 0;
 
 			if (!cv_kartdriftsounds.value || driftstage < 3)
 				S_StartSound(player->mo, sfx_s23c);
@@ -10253,14 +11404,17 @@ static void K_KartDrift(player_t *player, boolean onground)
 			{
 				case 1:
 					boost = 20;
+					player->ranklog.driftboostcount[0]++;
 					break;
 				case 2:
 					boost = 50;
+					player->ranklog.driftboostcount[1]++;
 					if (cv_kartdriftsounds.value)
 						S_StartSound(player->mo, sfx_kc5b);
 					break;
 				case 3:
 					boost = 80;
+					player->ranklog.driftboostcount[2]++;
 					if (cv_kartdriftsounds.value)
 					{
 						S_StartSound(player->mo, sfx_kc5b);
@@ -10270,6 +11424,7 @@ static void K_KartDrift(player_t *player, boolean onground)
 					break;
 				case 4:
 					boost = 125;
+					player->ranklog.driftboostcount[3]++;
 					if (cv_kartdriftsounds.value)
 					{
 						S_StartSound(player->mo, sfx_s3k81);
@@ -10423,7 +11578,7 @@ static void K_KartDrift(player_t *player, boolean onground)
 		}
 	}
 
-	if ( (!(player->sneakertimer || player->flamestore || player->bubbleboost || K_OtherSliptideCondition(player)))
+	if ( (!(player->cansliptide))
 	|| (!player->cmd.turning)
 	|| (!player->aizdriftstrat)
 	|| (player->cmd.turning > 0) != (player->aizdriftstrat > 0))
@@ -10452,7 +11607,9 @@ static void K_KartDrift(player_t *player, boolean onground)
 		}
 	}
 
-	
+	// Only cull cansliptide AFTER we do the sliptide check, for obvious (Lua) reasons...
+	player->cansliptide = ((player->sneakertimer != 0) || (player->flamestore != 0) || (player->bubbleboost != 0) || K_OtherSliptideCondition(player));
+
 	if (player->nulldrift)
 	{
 		fixed_t dot;
@@ -10507,9 +11664,9 @@ static void K_KartDrift(player_t *player, boolean onground)
 	}
 }
 
-static void K_KartSlipdash(player_t *player, boolean onground)
+static void K_KartSlipdash(player_t *player, dboolean onground)
 {
-	boolean snaked = player->slipdashdir && player->aizdriftstrat && player->slipdashdir != player->aizdriftstrat;
+	dboolean snaked = player->slipdashdir && player->aizdriftstrat && player->slipdashdir != player->aizdriftstrat;
 	if (!K_SlipdashActive() || P_PlayerInPain(player))
 	{
 		player->slipdashcharge = 0;
@@ -10532,8 +11689,8 @@ static void K_KartSlipdash(player_t *player, boolean onground)
 	}
 	else if (player->slipdashcharge && onground)
 	{
-		INT32 i;
-		boolean driftbonus = player->driftcharge && !snaked;
+		int32_t i;
+		dboolean driftbonus = player->driftcharge && !snaked;
 
 		if (snaked)
 			player->slipdashcharge /= 4;
@@ -10558,7 +11715,7 @@ static void K_KartSlipdash(player_t *player, boolean onground)
 
 		if (driftbonus)
 		{
-			INT32 dsv = K_GetKartDriftSparkValue(player);
+			int32_t dsv = K_GetKartDriftSparkValue(player);
 			player->driftcharge = min(player->driftcharge + FixedMul(player->slipdashcharge, dsv), dsv-1);
 			S_StartSound(player->mo, sfx_s3k45);
 		}
@@ -10580,27 +11737,33 @@ static void K_KartSlipdash(player_t *player, boolean onground)
 		P_InstaThrust(spark, player->mo->angle, 2*player->speed/3);
 		spark->momz = player->mo->z - player->mo->old_z;
 		spark->z += spark->momz;
+		
+		if (P_IsDisplayPlayer(player))
+		{
+			spark->renderflags |= RF_ALWAYSONTOP;
+			spark->renderflags2 |= K_GetPlayerOnTopFlag(player);
+		}
 	}
 }
 
-static boolean K_PlayerWantsRecoverySpin(player_t *player)
+static dboolean K_PlayerWantsRecoverySpin(player_t *player)
 {
 	return ((K_GetKartButtons(player) & (BT_ACCELERATE|BT_BRAKE|BT_DRIFT)) == (BT_ACCELERATE|BT_BRAKE));
 }
 
-static boolean K_PlayerWantsOrForcedRecoverySpin(player_t *player)
+static dboolean K_PlayerWantsOrForcedRecoverySpin(player_t *player)
 {
 	return K_PlayerWantsRecoverySpin(player) ||
 			((player->pflags & PF_RECOVERYSPIN) && player->recoverydashcharge <= RECOVERYDASHCHARGETIMEMIN);
 }
 
-static boolean K_PlayerCanStartRecoverySpin(player_t *player)
+static dboolean K_PlayerCanStartRecoverySpin(player_t *player)
 {
 	return (K_RecoveryDashActive() && P_IsObjectOnGround(player->mo) && (!(player->pflags & PF_RECOVERYSPIN)) && (!(player->pflags & PF_STASIS)) && (player->carry == CR_NONE) &&
 			(player->speed < 10*player->mo->scale || player->wipeoutslow));
 }
 
-static boolean K_PlayerCanRecoverySpin(player_t *player)
+static dboolean K_PlayerCanRecoverySpin(player_t *player)
 {
 	return (K_RecoveryDashActive() && leveltime > starttime && (player->carry == CR_NONE) &&
 			!(player->sneakertimer || (K_IsPlayerDamaged(player) && !K_CanPanicRecoverySpin(player)) ||
@@ -10698,18 +11861,21 @@ static void K_RecoveryDash(player_t *player)
 				mobj_t *skid;
 				angle_t travelangle;
 				travelangle = player->mo->angle;
-				for (INT32 i = 0; i < 2; i++)
+				for (int32_t i = 0; i < 2; i++)
 				{
+					// don't spawn vfx if this side isn't grounded visually
 					if (player->karttilt && ((player->karttilt < 0 && !(i & 1)) || (player->karttilt > 0 && (i & 1))))
 					{
 						continue;
 					}
-					newx = P_ReturnThrustX(player->mo, travelangle + ((i&1) ? -1 : 1)*ANGLE_135, FixedMul(28*FRACUNIT, player->mo->scale));
-					newy = P_ReturnThrustY(player->mo, travelangle + ((i&1) ? -1 : 1)*ANGLE_135, FixedMul(28*FRACUNIT, player->mo->scale));
-					skid = P_SpawnMobjFromMobj(player->mo, newx, newy, (10*player->mo->scale), MT_OVERLAY);
+					// P_SpawnMobjFromMobj will scale these to match the player's scale
+					newx = P_ReturnThrustX(player->mo, travelangle + ((i&1) ? -1 : 1)*ANGLE_135, 28*FRACUNIT);
+					newy = P_ReturnThrustY(player->mo, travelangle + ((i&1) ? -1 : 1)*ANGLE_135, 28*FRACUNIT);
+					skid = P_SpawnMobjFromMobj(player->mo, newx, newy, (10*FRACUNIT), MT_OVERLAY);
 					P_SetTarget(&skid->target, player->mo);
-					skid->sprxoff = newx;
-					skid->spryoff = newy;
+					// not these tho
+					skid->sprxoff = FixedMul(newx, player->mo->scale);
+					skid->spryoff = FixedMul(newy, player->mo->scale);
 					skid->sprzoff = (10*player->mo->scale);
 
 					P_SetScale(skid, player->mo->scale);
@@ -10743,7 +11909,7 @@ static void K_RecoveryDash(player_t *player)
 				angle_t travelangle, sparkangle;
 				travelangle = player->mo->angle;
 				sparkangle = R_PointToAngle2(0, 0, player->mo->momx, player->mo->momy);
-				for (INT32 i = 0; i < 2; i++)
+				for (int32_t i = 0; i < 2; i++)
 				{
 					if (P_IsObjectOnGround(player->mo) && player->karttilt &&
 						((player->karttilt < 0 && !(i & 1)) || (player->karttilt > 0 && (i & 1)))
@@ -10753,8 +11919,8 @@ static void K_RecoveryDash(player_t *player)
 						// player has to be grounded in general for this to make sense, so never skip spawning sparks if player is airborne
 						continue;
 					}
-					newx = player->mo->x + P_ReturnThrustX(player->mo, travelangle + ((i&1) ? -1 : 1)*ANGLE_135, FixedMul(32*FRACUNIT, player->mo->scale));
-					newy = player->mo->y + P_ReturnThrustY(player->mo, travelangle + ((i&1) ? -1 : 1)*ANGLE_135, FixedMul(32*FRACUNIT, player->mo->scale));
+					newx = player->mo->x + P_ReturnThrustX(player->mo, travelangle + ((i&1) ? -1 : 1)*ANGLE_135, 32*player->mo->scale);
+					newy = player->mo->y + P_ReturnThrustY(player->mo, travelangle + ((i&1) ? -1 : 1)*ANGLE_135, 32*player->mo->scale);
 					spark = P_SpawnMobj(newx, newy, player->mo->z, MT_DRIFTSPARK);
 					spark->momx = player->mo->momx/2;
 					spark->momy = player->mo->momy/2;
@@ -10772,17 +11938,23 @@ static void K_RecoveryDash(player_t *player)
 						P_SetMobjState(spark, S_DRIFTSPARK_A1);
 					}
 					K_MatchGenericExtraFlags(spark, player->mo);
+		
+					if (P_IsDisplayPlayer(player))
+					{
+						spark->renderflags |= RF_ALWAYSONTOP;
+						spark->renderflags2 |= K_GetPlayerOnTopFlag(player);
+					}
 				}
 			}
 		}
 	}
 }
 
-INT32 K_GetDriftAngleOffset(player_t *player)
+int32_t K_GetDriftAngleOffset(player_t *player)
 {
-	INT32 a = 0;
-	boolean onground = P_IsObjectOnGround(player->mo);
-	boolean compat = wadfiles[skins[player->skin].wadnum]->compatmode;
+	int32_t a = 0;
+	dboolean onground = P_IsObjectOnGround(player->mo);
+	dboolean compat = wadfiles[skins[player->skin]->wadnum]->compatmode;
 
 	if (player->pogospring)
 		return a; // not if you're spinning
@@ -10795,7 +11967,7 @@ INT32 K_GetDriftAngleOffset(player_t *player)
 	}
 	else if (player->drift != 0 && onground)
 	{
-		a = (ANGLE_45 / 5) * player->drift;
+		a = (ANGLE_45 / 5) * CLAMP(player->drift + intsign(player->drift), -5, 5);
 	}
 
 	return a;
@@ -10816,8 +11988,33 @@ static fixed_t K_PlayerDistance3D(player_t *source, player_t *destination)
     return K_Distance3D(source->mo->x,source->mo->y,source->mo->z,destination->mo->x,destination->mo->y,destination->mo->z);
 }*/
 
+// Gets an 8.24 fixed_t value between 0.0 and 1.0 representing their position in the race.
+// 1st place -> 1.0, last place -> 0.0
+fixed_t K_GetPositionMultiplier(int32_t position)
+{
+	const int32_t playerseed = max(0, players_racing - 1);
+
+	if (playerseed > 0)
+	{
+		const int32_t leaderfactor = max(0, playerseed - max(0, position - 1));
+		const int32_t convtopercent = (BIGFRACUNIT / playerseed);
+
+		// There's always a chance some off-kilter value fucks up the multiplier, so we
+		// "round up" by a tiiny bit...
+		const fixed_t leadermul = min(BIGFRACUNIT, (convtopercent * leaderfactor) + 512);
+
+		return leadermul;
+	}
+
+	// Check if we're racing alone, if we fall through
+	if (players_racing == 1)
+		return BIGFRACUNIT;
+
+	return 0; // Nobody's around...
+}
+
 /*--------------------------------------------------
-	UINT32 K_UndoMapScaling(UINT32 distance)
+	uint32_t K_UndoMapScaling(uint32_t distance)
 
 		Takes a raw map distance and adjusts it to
 		be in x1 scale.
@@ -10828,7 +12025,7 @@ static fixed_t K_PlayerDistance3D(player_t *source, player_t *destination)
 	Return:-
 		Distance unscaled by mapobjectscale.
 --------------------------------------------------*/
-static UINT32 K_UndoMapScaling(UINT32 distance)
+static uint32_t K_UndoMapScaling(uint32_t distance)
 {
 	if (mapobjectscale != FRACUNIT)
 	{
@@ -10844,7 +12041,7 @@ static UINT32 K_UndoMapScaling(UINT32 distance)
 // 1.27 * FRACUNIT
 #define LEGACYCLUSTERMUL (127 * FRACUNIT / 100)
 
-static boolean K_CheckBestRankForCluster(player_t *player, UINT32 pingame)
+static dboolean K_CheckBestRankForCluster(player_t *player, uint32_t pingame)
 {
 
 	if (pingame > 6)
@@ -10857,7 +12054,7 @@ static boolean K_CheckBestRankForCluster(player_t *player, UINT32 pingame)
 			}
 			else
 			{
-				const UINT32 podium = pingame / 8; // 1/8th the playercount for parity with cluster allocation
+				const uint32_t podium = pingame / 8; // 1/8th the playercount for parity with cluster allocation
 				if (player->position <= podium)
 				{
 					// Ignore the top players.
@@ -10885,7 +12082,7 @@ static boolean K_CheckBestRankForCluster(player_t *player, UINT32 pingame)
 
 #define FARTHESTCLUSDIS (4224)
 
-static UINT32 K_UpdateDistanceFromCluster(player_t* player)
+static uint32_t K_UpdateDistanceFromCluster(player_t* player)
 {
 	if (!player)
 	{
@@ -10894,13 +12091,13 @@ static UINT32 K_UpdateDistanceFromCluster(player_t* player)
 	}
 
 	player_t* cluster_p;
-	UINT32 i, pingame;
-	SINT8 first, second, bestpid, bestpidcluster, worstloser, tinypoptarget;
+	uint32_t i, pingame;
+	int8_t first, second, bestpid, bestpidcluster, worstloser, tinypoptarget;
 
-	INT16 bestpos, worstloserpos;
-	INT16 bestposcluster = INT16_MAX;
+	int16_t bestpos, worstloserpos;
+	int16_t bestposcluster = INT16_MAX;
 
-	INT32 divmul;
+	int32_t divmul;
 
 	pingame = 0;
 
@@ -10948,7 +12145,7 @@ static UINT32 K_UpdateDistanceFromCluster(player_t* player)
 			{
 				// This player is the best fit, per the cluster filter
 				bestposcluster = players[i].position;
-				bestpidcluster = (SINT8)i;
+				bestpidcluster = (int8_t)i;
 			}
 
 			if ((players[i].position < bestpos) && (players[i].position < pingame) &&
@@ -10956,14 +12153,14 @@ static UINT32 K_UpdateDistanceFromCluster(player_t* player)
 			{
 				// This player is the highest-ranking best-fit.
 				bestpos = players[i].position;
-				bestpid = (SINT8)i;
+				bestpid = (int8_t)i;
 			}
 			else if ((players[i].position > worstloserpos) &&
 				 (players[i].position < pingame) && (K_IsPlayerLosing(&players[i])))
 			{
 				// This player is the lowest-ranking "loser".
 				worstloserpos = players[i].position;
-				worstloser = (SINT8)i;
+				worstloser = (int8_t)i;
 			}
 		}
 	}
@@ -11016,11 +12213,11 @@ static UINT32 K_UpdateDistanceFromCluster(player_t* player)
 		}
 	}
 
-	boolean usedbestfit = false;
+	dboolean usedbestfit = false;
 
-	UINT32 bestfitid = clusterid;
+	uint32_t bestfitid = clusterid;
 
-	UINT32 distancetobest = 0;
+	uint32_t distancetobest = 0;
 
 	// We're not done yet! Get the best-fitting node from the global cluster database, and
 	// compare ourselves to them
@@ -11039,7 +12236,7 @@ static UINT32 K_UpdateDistanceFromCluster(player_t* player)
 				// Ignore the best-fit if we're actually AHEAD of it
 				if (players[clusterid].position > bestfit.nucleus.player->position)
 				{
-					bestfitid = (UINT32)(bestfit.nucleus.player - players);
+					bestfitid = (uint32_t)(bestfit.nucleus.player - players);
 
 					if (K_LegacyOddsMode())
 					{
@@ -11055,7 +12252,7 @@ static UINT32 K_UpdateDistanceFromCluster(player_t* player)
 					if (distancetobest > FARTHESTCLUSDIS)
 					{
 						// We're way too far away! Let the best-fit take over...
-						clusterid = (UINT32)(bestfit.nucleus.player - players);
+						clusterid = (uint32_t)(bestfit.nucleus.player - players);
 
 						if (clustermode != CLSMODE_BESTFIT)
 						{
@@ -11070,7 +12267,7 @@ static UINT32 K_UpdateDistanceFromCluster(player_t* player)
 			else
 			{
 				// Cluster player is nonexistent, but we exist. By default, we're the cluster player!
-				clusterid = (UINT32)(bestfit.nucleus.player - players);
+				clusterid = (uint32_t)(bestfit.nucleus.player - players);
 
 				if (clustermode != CLSMODE_BESTFIT)
 				{
@@ -11143,10 +12340,10 @@ static UINT32 K_UpdateDistanceFromCluster(player_t* player)
 	}
 
 	// Compare against best-fit first
-	INT32 bestfitdiv = divmul;
+	int32_t bestfitdiv = divmul;
 
-	SINT8 tinypopbest = 0;
-	UINT8 bestfit_pos = -1;
+	int8_t tinypopbest = 0;
+	uint8_t bestfit_pos = -1;
 
 	player->distancefrombestfit = 0;
 
@@ -11309,7 +12506,7 @@ static UINT32 K_UpdateDistanceFromCluster(player_t* player)
 
 		// Return the 3D distance from the cluster player.
 		// Multiply by a multiplier to make up for shoddy euclidean distance checks.
-		UINT8 cluster_pos = cluster_p->position;
+		uint8_t cluster_pos = cluster_p->position;
 
 		if (bestfitid == clusterid)
 			player->distancefrombestfit =
@@ -11362,18 +12559,18 @@ static UINT32 K_UpdateDistanceFromCluster(player_t* player)
 						players[tinypoptarget].distancetofinish);
 		}
 
-		UINT32 targetdtf;
+		uint32_t targetdtf;
 
 		if (clusterid != UINT32_MAX)
 		{
 			// Use the cluster player's DtF.
 
-			clusterdtf.x = (INT32)(players[clusterid].distancetofinish);
+			clusterdtf.x = (int32_t)(players[clusterid].distancetofinish);
 			targetdtf = players[clusterid].distancetofinish;
 		}
 		else
 		{
-			targetdtf = (UINT32)(clusterdtf.x);
+			targetdtf = (uint32_t)(clusterdtf.x);
 		}
 
 		if (player->distancetofinish <= targetdtf)
@@ -11395,7 +12592,7 @@ static UINT32 K_UpdateDistanceFromCluster(player_t* player)
 
 #undef FARTHESTCLUSDIS
 
-UINT32 K_GetClusterDistanceForPlayer(player_t * player)
+uint32_t K_GetClusterDistanceForPlayer(player_t * player)
 {
 	if (clusterjustchanged)
 	{
@@ -11409,6 +12606,18 @@ UINT32 K_GetClusterDistanceForPlayer(player_t * player)
 }
 
 #undef MINCLUSTERPLAYERS
+
+// Determines if the S Monitor is not allowed to begin decaying yet.
+dboolean K_SMonitorNoDecay(uint16_t pingame, uint8_t pos, uint32_t usedist)
+{
+	// First place is an S-Monitor candidate in 4P lobbies and lower, so anything in that
+	// range is "tinypop"
+	dboolean tinypop = (pingame <= 4);
+
+	int16_t podium = (tinypop) ? 1 : max(2, min(4, (3 * pingame / 8)));
+
+	return ((usedist > (uint32_t)SMONITORDECAYDIST) && (pos > podium));
+}
 
 //
 // K_KartUpdatePosition
@@ -11462,10 +12671,9 @@ void K_KartUpdatePosition(player_t *player)
 				}
 				else
 				{
-					// I have less points than but the same bumpers as this player OR
-					// I have less bumpers than this player
-					if ((players[i].bumper == player->bumper && players[i].roundscore > player->roundscore)
-						|| (players[i].bumper > player->bumper))
+					if (players[i].bumper == player->bumper && players[i].roundscore > player->roundscore)
+						position++;
+					else if (players[i].bumper > player->bumper)
 						position++;
 				}
 			}
@@ -11503,8 +12711,8 @@ void K_KartLegacyUpdatePosition(player_t *player)
 
 		if (gametypes[gametype]->rules & GTR_CIRCUIT)
 		{
-			const INT32 iplayerlaps = (players[i].starpostnum + (numstarposts + 1) * players[i].laps);
-			const INT32 pplayerlaps = (player->starpostnum + (numstarposts + 1) * player->laps);
+			const int32_t iplayerlaps = (players[i].starpostnum + (numstarposts + 1) * players[i].laps);
+			const int32_t pplayerlaps = (player->starpostnum + (numstarposts + 1) * player->laps);
 
 			if (iplayerlaps > pplayerlaps)
 				position++;
@@ -11518,8 +12726,8 @@ void K_KartLegacyUpdatePosition(player_t *player)
 				// This checks every thing on the map, and looks for MT_BOSS3WAYPOINT (the thing we're using for checkpoint wp's, for now)
 				for (mo = boss3cap; mo != NULL; mo = mo->tracer)
 				{
-					const boolean isprevcheckpointp = mo->health == player->starpostnum;
-					const boolean isnextcheckpointp = mo->health == (player->starpostnum + 1);
+					const dboolean isprevcheckpointp = mo->health == player->starpostnum;
+					const dboolean isnextcheckpointp = mo->health == (player->starpostnum + 1);
 
 					if ((isprevcheckpointp || isnextcheckpointp) && (!mo->movecount || mo->movecount == player->laps))
 					{
@@ -11549,8 +12757,8 @@ void K_KartLegacyUpdatePosition(player_t *player)
 					if (player == &players[i])
 						continue;
 
-					const boolean isprevcheckpointi = mo->health == players[i].starpostnum;
-					const boolean isnextcheckpointi = mo->health == (players[i].starpostnum + 1);
+					const dboolean isprevcheckpointi = mo->health == players[i].starpostnum;
+					const dboolean isnextcheckpointi = mo->health == (players[i].starpostnum + 1);
 
 					if ((isprevcheckpointi || isnextcheckpointi) && (!mo->movecount || mo->movecount == players[i].laps))
 					{
@@ -11606,19 +12814,19 @@ void K_KartLegacyUpdatePosition(player_t *player)
 	player->position = position;
 }
 
-UINT32 clusterid = 0;
+uint32_t clusterid = 0;
 clustermode_e clustermode = CLSMODE_AVERAGES;
 tic_t clusterjustchanged = 0;
 
 // Uses distance averaging to find a player cluster.
 static vector3_t* K_FindPlayerCluster(vector3_t* out)
 {
-	INT32 i;
+	int32_t i;
 	player_t *player = NULL;
 	player_t *leader = NULL;
 
-	INT32 nump = 0;
-	INT64 distavg = 0;
+	int32_t nump = 0;
+	int64_t distavg = 0;
 
 	out->x = 0;
 	out->y = 0;
@@ -11674,11 +12882,11 @@ static vector3_t* K_FindPlayerCluster(vector3_t* out)
 
 		if (K_LegacyOddsMode())
 		{
-			distavg += (INT64)(K_GetCongaLineDistance(player, 1));
+			distavg += (int64_t)(K_GetCongaLineDistance(player, 1));
 		}
 		else
 		{
-			distavg += max(0, (INT64)(player->distancetofinish) - (INT64)(leader->distancetofinish));
+			distavg += max(0, (int64_t)(player->distancetofinish) - (int64_t)(leader->distancetofinish));
 		}
 	}
 
@@ -11687,8 +12895,8 @@ static vector3_t* K_FindPlayerCluster(vector3_t* out)
 		distavg /= nump;
 	}
 
-	INT64 distsample = 0;
-	INT64 bestsample = INT64_MAX;
+	int64_t distsample = 0;
+	int64_t bestsample = INT64_MAX;
 
 	// Find the player closest to the sample.
 	for (i = 0; i < MAXPLAYERS; i++)
@@ -11706,11 +12914,11 @@ static vector3_t* K_FindPlayerCluster(vector3_t* out)
 
 		if (K_LegacyOddsMode())
 		{
-			distsample = (INT64)(K_GetCongaLineDistance(player, 1)) - distavg;
+			distsample = (int64_t)(K_GetCongaLineDistance(player, 1)) - distavg;
 		}
 		else
 		{
-			distsample = max(0, (INT64)(player->distancetofinish) - (INT64)(leader->distancetofinish)) - distavg;
+			distsample = max(0, (int64_t)(player->distancetofinish) - (int64_t)(leader->distancetofinish)) - distavg;
 		}
 
 		if ((distsample < bestsample))
@@ -11761,12 +12969,12 @@ void K_UpdateClusterPoints(void)
 		return;
 	}
 
-	INT32 i = 0;
+	int32_t i = 0;
 
 	// FIXME: CAN WE GET A **FUCKING** GENERALIZED FUNCTION ALREADY?!
 	// I'LL PORT THE SHIT FROM `gprank` IF I HAVE TO
 	// THERE ARE T W O OF THESE STUPID ASS PLAYER HEADCOUNT LOOPS IN THIS ROUTINE *ALONE*!
-	INT32 pcount = 0;
+	int32_t pcount = 0;
 
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
@@ -11821,9 +13029,53 @@ void K_UpdateClusterPoints(void)
 	K_FindPlayerCluster(&clusterpoint);
 }
 
+/** \brief Calculates the average rate of change of position grade for Potential.
+ *
+ * Weighed more heavily towards the old value if the given player isn't ganing as many points as
+ their peak.
+
+	\param player   (player_t) player to check
+
+	\param addend	(int32_t) value to add
+
+	\param maximum_progress	(uint32_t) potential stops updating past this
+*/
+void K_UpdatePlayerPotential(player_t* player, int32_t posfactor, int32_t addend, uint32_t maximum_progress)
+{
+	(void)addend;
+
+	if (!player)
+		return;
+
+	if (leveltime > starttime)
+	{
+		if (player->progressthrumap <= maximum_progress)
+		{
+			if (posfactor > player->rankscorefactor.potential)
+			{
+				// exact average rate of change
+				player->rankscorefactor.potential =
+					(player->rankscorefactor.potential + posfactor) / 2;
+			}
+			else
+			{
+				// gradual easing from the previous best rate of change
+				player->rankscorefactor.potential =
+					(9 * player->rankscorefactor.potential + posfactor) / 10;
+			}
+		}
+
+		// Use the best between these two
+		int32_t usemul = min(32, max(player->rankscorefactor.potential, posfactor));
+
+		player->ranklog.potentialbestscore += (player->progressdelta * usemul);
+		player->ranklog.realvspotential = max(0, (int64_t)(player->ranklog.potentialbestscore) - (int64_t)(player->ranklog.leaderscore));
+	}
+}
+
 void K_UpdateAllPlayerPositions(void)
 {
-	INT32 i;
+	int32_t i;
 	if (!K_UsingLegacyCheckpoints())
 	{
 		// First loop: Ensure all players' distance to the finish line are all accurate
@@ -11837,6 +13089,81 @@ void K_UpdateAllPlayerPositions(void)
 			}
 
 			K_UpdatePlayerWaypoints(player);
+
+			if (player->progressupdate)
+			{
+				// Sprint/section maps ALWAYS force playergradelap to think it's lap 1
+				const dboolean sprintmap = ((mapheaderinfo[gamemap-1]->levelflags & LF_SECTIONRACE) == LF_SECTIONRACE);
+
+				// Even for circuit-based sprint-races, this updating is fine
+				int32_t checklap = (sprintmap) ? 1 : player->laps;
+
+				if (waypointcap != NULL)
+				{
+					// player->progressupdate will likely be false if there's no current waypoint, but just in case...
+					if (player->currentwaypoint)
+					{
+						if (checklap > player->currentwaypoint->playergradelap[i])
+						{
+							player->currentwaypoint->playergradelap[i] = checklap;
+
+							if (player->progressthrumap >= (uint32_t)((RANK_MINPROGRESS << BIGTOSTDBITS) / 100))
+							{
+								// Progress updated; update leaderscore
+								const fixed_t leadermul = (K_GetPositionMultiplier(player->position) >> BIGTOSTDBITS);
+								int32_t difference = (player->progressdelta * FixedMul(32, leadermul));
+								player->ranklog.leaderscore += difference;
+
+								K_UpdatePlayerPotential(player, FixedMul(32, leadermul), difference, ((RANK_MAXPOTENTIALPROGRESS << BIGTOSTDBITS) / 100));
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	else
+	{
+		// Just do a quick loop for legacy WPs
+		for (i = 0; i < MAXPLAYERS; i++)
+		{
+			player_t* player = &players[i];
+			if (!playeringame[i] || player->spectator || !player->mo ||
+			    P_MobjWasRemoved(player->mo))
+			{
+				continue;
+			}
+
+			if (player->progressupdate)
+			{
+				if (waypointcap == NULL)
+				{
+					if (legacygradelap)
+					{
+						const uint32_t idx = (max(0, player->starpostnum) * MAXPLAYERS) + i;
+
+						if (idx > legacygradelap_size)
+						{
+							I_Error("K_UpdateAllPlayerPositions: Legacy progression index is larger then legacy lap grade size.");
+						}
+
+						if (player->laps > legacygradelap[idx])
+						{
+							legacygradelap[idx] = player->laps;
+
+							if (player->progressthrumap >= (uint32_t)((RANK_MINPROGRESS << BIGTOSTDBITS) / 100))
+							{
+								// Progress updated; update leaderscore
+								const fixed_t leadermul = (K_GetPositionMultiplier(player->position) >> BIGTOSTDBITS);
+								const int32_t difflegacy = (player->progressdelta * FixedMul(32, leadermul));
+								player->ranklog.leaderscore += difflegacy;
+
+								K_UpdatePlayerPotential(player, FixedMul(32, leadermul), difflegacy, ((RANK_MAXPOTENTIALPROGRESS << BIGTOSTDBITS) / 100));
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -11845,7 +13172,7 @@ void K_UpdateAllPlayerPositions(void)
 	{
 		if (playeringame[i] && players[i].mo && !P_MobjWasRemoved(players[i].mo))
 		{
-			if (K_UsingLegacyCheckpoints())
+			if (K_UsingLegacyCheckpoints() && !(gametypes[gametype]->rules & (GTR_POINTS|GTR_BUMPERS)))
 				K_KartLegacyUpdatePosition(&players[i]);
 			else
 				K_KartUpdatePosition(&players[i]);
@@ -11853,6 +13180,54 @@ void K_UpdateAllPlayerPositions(void)
 			// Get the cluster distance.
 			players[i].distancefromcluster =
 			    K_UpdateDistanceFromCluster(&players[i]);
+		}
+	}
+}
+
+// An 8.24 fixed-point integer that calculates a grading factor, based on the players
+// currently racing.
+//
+// NOTE: To use this as a standard fracunit, divide it by 256, or shift right 8 bits.
+fixed_t positionfactor = 0;
+
+// Updates `positionfactor`, then grades all players with a rank (`p->rankscore`).
+void K_UpdatePositionFactorAndPlayerRanks(void)
+{
+	cannotrank = false;
+	dboolean disterror = ((!K_UsingLegacyCheckpoints()) && (K_GetCircuitLength() == 0));
+
+	if (!rankingactive || (!(gametypes[gametype]->rules & GTR_CIRCUIT)) || (players_racing <= 1) || (modeattacking) || (disterror))
+	{
+		// Can't do nuthin'
+		positionfactor = 0;
+		cannotrank = true;
+		return;
+	}
+
+	// Calculate position factor
+	positionfactor = (POSGRADEFACTOR / max(1, players_racing - 1)); // Forgot about zero-indexing...
+
+	// And then update ranks
+	K_UpdateRankScore();
+
+	// ...and THEN update the ranking positions
+	K_GetRankBasedPositions();
+}
+
+int32_t players_racing = 0;
+
+// Counts all racing players and saves it to a global number.
+void K_GetPlayerNumber(void)
+{
+	int32_t i = 0;
+	players_racing = 0;
+
+	// Loop 1: count all players and measure a "position factor" for lap grading
+	for (i = 0; i < MAXPLAYERS; i++)
+	{
+		if (playeringame[i] && !players[i].spectator && players[i].mo && !P_MobjWasRemoved(players[i].mo))
+		{
+			players_racing++;
 		}
 	}
 }
@@ -11870,8 +13245,8 @@ void K_StripItems(player_t *player)
 	player->itemtype = KITEM_NONE;
 	player->equippeditem = KITEM_NONE;
 	player->itemamount = 0;
-	player->itemreservetype = KITEM_NONE;
-	player->itemreserveamount = 0;
+	player->subitemtype = KITEM_NONE;
+	player->subitemamount = 0;
 	player->itemflags &= ~IF_EGGMANOUT;
 	K_DisableSeekingReticule(player);
 	K_UnsetItemOut(player);
@@ -11925,7 +13300,7 @@ void K_StripOther(player_t *player)
 	}
 }
 
-SINT8 K_Sliptiding(const player_t *player)
+int8_t K_Sliptiding(const player_t *player)
 {
 	return player->drift ? 0 : player->aizdriftstrat;
 }
@@ -11980,7 +13355,7 @@ fixed_t K_PlayerBaseFriction(const player_t *player, fixed_t original)
 	);
 	fixed_t frict = original;
 
-	if (player->dashpadcooldown == 0 && player->spinouttimer == 0) // attempt to fix Hot Shelter. Also Prevent spinout cheese.
+	if (player->dashpadcooldown == 0 && !P_PlayerInPain(player)) // attempt to fix Hot Shelter. Also Prevent spinout cheese.
 	{
 		if (K_PlayerUsesBotMovement(player) == true)
 		{
@@ -12028,7 +13403,7 @@ static inline void K_RecalculateMovefactor(mobj_t *mobj)
 //
 static void K_AdjustPlayerFriction(player_t *player)
 {
-	boolean onground = P_IsObjectOnGround(player->mo);
+	dboolean onground = P_IsObjectOnGround(player->mo);
 	const fixed_t prevfriction = K_PlayerBaseFriction(player, player->mo->friction);
 
 	if (!onground)
@@ -12093,7 +13468,7 @@ static void K_AdjustPlayerFriction(player_t *player)
 	}
 
 	// smon simple lateral tyre friction
-	if (K_SMonitorSliptideCondition(player) && player->speed > 10*player->mo->scale)
+	if (K_SMonitorSliptideCondition(player) && player->speed >= 10*player->mo->scale)
 	{
 		angle_t pangle = player->mo->angle;
 		vector2_t facingdirection = {P_ReturnThrustX(NULL, pangle, FRACUNIT), P_ReturnThrustY(NULL, pangle, FRACUNIT)};
@@ -12103,8 +13478,8 @@ static void K_AdjustPlayerFriction(player_t *player)
 		// this makes slipping backwards also treated as moving parallel to your facing direction
 		// maybe use the difference and compare to a threshold instead if we only want to count forwards as forwards?
 		fixed_t sliprate = abs(FV2_Dot(&movedirection, &facingdirection));
-		fixed_t speedrate = CLAMP(FixedDiv(player->speed, K_GetKartSpeed(player, false, false)), FRACUNIT/2, 2*FRACUNIT);
-		player->mo->friction -= Easing_InOutQuad(sliprate, FixedMul(2500, speedrate), 0);
+		fixed_t speedrate = CLAMP(FixedDiv(player->speed, K_GetKartSpeed(player, false, false)), 0, FRACUNIT);
+		player->mo->friction -= FixedMul(Easing_InQuart(sliprate, SMNTRGRIPBOOSTMAX, SMNTRGRIPBOOSTMIN), speedrate);
 
 		K_RecalculateMovefactor(player->mo);
 	}
@@ -12127,14 +13502,14 @@ void K_SetTireGrease(player_t *player, tic_t tics)
 	player->tiregrease = tics;
 }
 
-boolean K_SlopeResistance(const player_t *player)
+dboolean K_SlopeResistance(const player_t *player)
 {
 	if (player->tiregrease)
 		return true;
 	return false;
 }
 
-INT32 K_GetShieldFromPlayer(const player_t *player)
+int32_t K_GetShieldFromPlayer(const player_t *player)
 {
 	if (P_MobjWasRemoved(player->shieldtracer))
 		return KSHIELD_NONE;
@@ -12149,7 +13524,7 @@ INT32 K_GetShieldFromPlayer(const player_t *player)
 	}
 }
 
-INT32 K_GetShieldFromItem(INT32 item)
+int32_t K_GetShieldFromItem(int32_t item)
 {
 	switch (item)
 	{
@@ -12163,22 +13538,192 @@ INT32 K_GetShieldFromItem(INT32 item)
 	}
 }
 
-boolean K_SMonitorSlotHogging(player_t *player)
+dboolean K_SMonitorSlotHogging(player_t *player)
 {
 	return (K_SMonitorGradient(player->smonitortimer) >= FRACUNIT);
+}
+
+#define MAXSTRETCHDIV 17476977
+
+static void K_StretchPlayerGravity(player_t *player)
+{
+	fixed_t stretchScaleFactor;
+
+	I_Assert(player != NULL);
+	I_Assert(!P_MobjWasRemoved(player->mo));
+
+	mobj_t *pmo = player->mo;
+
+	fixed_t tempxscale = player->mo->realxscale;
+	fixed_t tempyscale =  player->mo->realyscale;
+
+	stretchScaleFactor = FixedDiv(mapobjectscale*60, cv_gravstretch.value);
+	stretchScaleFactor = min(stretchScaleFactor, MAXSTRETCHDIV);
+
+	if (pmo->slamsoundtimer)
+		pmo->slamsoundtimer--;
+
+	if (!P_IsObjectOnGround(pmo))
+	{
+		const fixed_t pzmom = abs(pmo->momz);
+		const fixed_t stretchDiv = FixedDiv(pzmom, stretchScaleFactor);
+
+		if (abs(pzmom/mapobjectscale) != 0)
+		{
+			if ((tempxscale - stretchDiv) > (tempxscale / 5))
+			{
+				pmo->spritexscale = (tempxscale - stretchDiv);
+				pmo->stretchslam = pzmom;
+			}
+			else
+				pmo->spritexscale = (tempxscale / 5);
+
+			pmo->spriteyscale = (tempyscale + ((stretchDiv * 2) / 3));
+		}
+	}
+	else if (pmo->stretchslam > 0)
+	{
+		// Funni slam sound when landing
+		if (cv_slamsound.value && (pmo->eflags & MFE_JUSTHITFLOOR) && !pmo->slamsoundtimer && (pmo->stretchslam > 4*mapobjectscale))
+		{
+			S_StartSound(pmo, sfx_s3k4c);
+			pmo->slamsoundtimer = TICRATE;
+		}
+
+		const fixed_t slamDiv = FixedDiv(pmo->stretchslam, stretchScaleFactor);
+
+		pmo->spritexscale = (tempxscale + (((slamDiv * 2) / 3 ) * 2));
+		pmo->spriteyscale = (tempyscale - slamDiv);
+		pmo->stretchslam -= (4*mapobjectscale);
+	}
+	else
+		pmo->stretchslam = 0;
+}
+
+// copy pasted from above
+// but here to allow salty squish to work when gravstretch is disabled
+static void K_SaltySquish(player_t *player)
+{
+	I_Assert(player != NULL);
+	I_Assert(!P_MobjWasRemoved(player->mo));
+
+	mobj_t *pmo = player->mo;
+
+	fixed_t tempxscale =  player->mo->realxscale;
+	fixed_t tempyscale =  player->mo->realyscale;
+
+	if (pmo->stretchslam > 0)
+	{
+		const fixed_t slamDiv = FixedDiv(pmo->stretchslam, mapobjectscale*60); // stretchScaleFactor = FixedDiv(mapobjectscale*60, FRACUNIT)
+
+		pmo->spritexscale = (tempxscale + (((slamDiv * 2) / 3) * 2));
+		pmo->spriteyscale = (tempyscale - slamDiv);
+		pmo->stretchslam -= (4*mapobjectscale);
+	}
+	else
+		pmo->stretchslam = 0;
+}
+
+void K_QuiteSaltyHop(player_t *player)
+{
+	if (player->mo == NULL || P_MobjWasRemoved(player->mo))
+		return;
+
+	if (cv_saltyhop.value == 0 || player->spectator)
+	{
+		// reset before we leave
+		player->salty.jump = player->salty.ready = player->salty.tapping = false;
+		player->salty.momz = player->salty.zoffset = 0;
+		return;
+	}
+
+	const dboolean onground = P_IsObjectOnGround(player->mo);
+
+	// k_jmp is gone so just check for drift here
+	// TODO: Rework this shit. this is awful
+	if (!(player->pflags & PF_DRIFTINPUT))
+	{
+		player->salty.ready = true;
+		player->salty.tapping = false;
+	}
+	else if (player->salty.ready)
+	{
+		player->salty.ready = false;
+		player->salty.tapping = true;
+	}
+	else
+	{
+		player->salty.tapping = false;
+	}
+
+	if (player->salty.jump)
+	{
+		if (player->mo->eflags & MFE_JUSTHITFLOOR)
+			player->salty.zoffset = 0;
+		else if (onground)
+		{
+			player->salty.zoffset += player->salty.momz;
+			player->salty.momz -= (3*FRACUNIT)/2;
+		}
+		else
+		{
+			// Originally (49/50)*FRACUNIT. tf was i on
+			player->salty.zoffset *= FRACUNIT;
+			player->salty.momz = 0;
+		}
+
+		// zoffset is back to zero...
+		if (player->salty.zoffset <= 0)
+		{
+			// play the sound
+			if (!(player->mo->eflags & MFE_JUSTHITFLOOR) && onground)
+				S_StartSound(player->mo, sfx_s268);
+			player->salty.jump = false;
+			player->salty.zoffset = 0;
+			player->salty.momz = 0;
+			// shlamma damma
+			if (cv_saltysquish.value)
+				player->mo->stretchslam += 8*mapobjectscale;
+		}
+		else if (cv_saltysquish.value && player->salty.zoffset >= 0)
+		{
+			// goofy ahh hack
+			player->mo->spriteyscale += (FRACUNIT/8);
+			player->mo->spritexscale -= (FRACUNIT/8);
+		}
+		// Apply the z offset!
+		player->mo->spriteyoffset += player->salty.zoffset;
+
+		if (cv_saltyhopsfx.value)
+		{
+			// Stop any and all drift sounds when hopping.
+			if (S_SoundPlaying(player->mo, sfx_screec))
+				S_StopSoundByID(player->mo, sfx_screec);
+			if (S_SoundPlaying(player->mo, sfx_drift))
+				S_StopSoundByID(player->mo, sfx_drift);
+		}
+	}
+	else if (player->salty.tapping && onground && !P_PlayerInPain(player))
+	{
+		player->salty.jump = true;
+		player->salty.zoffset = 0;
+		player->salty.momz = 6*FRACUNIT;
+		if (cv_saltyhopsfx.value)
+			S_StartSound(player->mo, sfx_s25a);
+	}
 }
 
 //
 // K_MoveKartPlayer
 //
-void K_MoveKartPlayer(player_t *player, boolean onground)
+void K_MoveKartPlayer(player_t *player, dboolean onground)
 {
 	TracyCZone(__zone, true);
 
-	UINT16 buttons = K_GetKartButtons(player);
-	boolean ATTACK_IS_DOWN = ((buttons & BT_ATTACK) && !(player->oldcmd.buttons & BT_ATTACK));
-	boolean HOLDING_ITEM = (player->itemflags & (IF_ITEMOUT|IF_EGGMANOUT));
-	boolean NO_HYUDORO = (player->stealingtimer == 0 && player->stolentimer == 0);
+	uint16_t buttons = K_GetKartButtons(player);
+	dboolean ATTACK_IS_DOWN = ((buttons & BT_ATTACK) && !(player->oldcmd.buttons & BT_ATTACK));
+	dboolean HOLDING_ITEM = (player->itemflags & (IF_ITEMOUT|IF_EGGMANOUT));
+	dboolean NO_HYUDORO = (player->stealingtimer == 0 && player->stolentimer == 0);
 
 	if (!player->exiting)
 	{
@@ -12266,8 +13811,8 @@ void K_MoveKartPlayer(player_t *player, boolean onground)
 
 					if (P_IsDisplayPlayer(player))
 					{
-						UINT8 startfade = 220;
-						UINT8 transfactor = 10 * (min(startfade, player->ringtransparency)) / startfade;
+						uint8_t startfade = 220;
+						uint8_t transfactor = 10 * (min(startfade, player->ringtransparency)) / startfade;
 						if (transfactor < 10)
 						{
 							transfactor = max(transfactor, 4);
@@ -12387,7 +13932,7 @@ void K_MoveKartPlayer(player_t *player, boolean onground)
 
 	if (player->hyudorotimer > 0)
 	{
-		INT32 hyu = hyudorotime;
+		int32_t hyu = hyudorotime;
 
 		if (leveltime & 1)
 		{
@@ -12430,6 +13975,12 @@ void K_MoveKartPlayer(player_t *player, boolean onground)
 
 	K_RecoveryDash(player);
 
+	// funneh Saturn sprite stuff
+	if (cv_gravstretch.value)
+		K_StretchPlayerGravity(player);
+	else if (cv_saltyhop.value && cv_saltysquish.value)
+		K_SaltySquish(player);
+
 	// Quick Turning
 	// You can't turn your kart when you're not moving.
 	// So now it's time to burn some rubber!
@@ -12462,11 +14013,11 @@ void K_MoveKartPlayer(player_t *player, boolean onground)
 	TracyCZoneEnd(__zone);
 }
 
-void K_CheckSpectateStatus(boolean considermapreset)
+void K_CheckSpectateStatus(dboolean considermapreset)
 {
-	UINT8 respawnlist[MAXPLAYERS];
-	UINT8 i, j, numingame = 0, numjoiners = 0;
-	UINT8 numhumans = 0, numbots = 0;
+	uint8_t respawnlist[MAXPLAYERS];
+	uint8_t i, j, numingame = 0, numjoiners = 0;
+	uint8_t numhumans = 0, numbots = 0;
 
 	// Maintain spectate wait timer
 	for (i = 0; i < MAXPLAYERS; i++)
@@ -12580,16 +14131,16 @@ void K_CheckSpectateStatus(boolean considermapreset)
 	// Organize by spectate wait timer (if there's more than one to sort)
 	if (cv_ingamecap.value && numjoiners > 1)
 	{
-		UINT8 oldrespawnlist[MAXPLAYERS];
+		uint8_t oldrespawnlist[MAXPLAYERS];
 		memcpy(oldrespawnlist, respawnlist, numjoiners);
 		for (i = 0; i < numjoiners; i++)
 		{
-			UINT8 pos = 0;
-			INT32 ispecwait = players[oldrespawnlist[i]].spectatewait;
+			uint8_t pos = 0;
+			int32_t ispecwait = players[oldrespawnlist[i]].spectatewait;
 
 			for (j = 0; j < numjoiners; j++)
 			{
-				INT32 jspecwait = players[oldrespawnlist[j]].spectatewait;
+				int32_t jspecwait = players[oldrespawnlist[j]].spectatewait;
 				if (j == i)
 					continue;
 				if (jspecwait > ispecwait)
@@ -12602,8 +14153,8 @@ void K_CheckSpectateStatus(boolean considermapreset)
 		}
 	}
 
-	const UINT8 previngame = numingame;
-	INT16 removeBotID = MAXPLAYERS - 1;
+	const uint8_t previngame = numingame;
+	int16_t removeBotID = MAXPLAYERS - 1;
 
 	// Finally, we can de-spectate everyone!
 	for (i = 0; i < numjoiners; i++)
@@ -12657,9 +14208,9 @@ void K_CheckSpectateStatus(boolean considermapreset)
 	}
 }
 
-boolean K_IsSPBInGame(void)
+dboolean K_IsSPBInGame(void)
 {
-	UINT8 i;
+	uint8_t i;
 	thinker_t *think;
 
 	// is there an SPB chasing anyone?
@@ -12689,7 +14240,7 @@ boolean K_IsSPBInGame(void)
 	return false;
 }
 
-boolean K_RingsActive(void)
+dboolean K_RingsActive(void)
 {
 	if (!(gametypes[gametype]->rules & GTR_RINGS))
 	{
@@ -12706,7 +14257,7 @@ boolean K_RingsActive(void)
 	return true;
 }
 
-boolean K_PurpleDriftActive(void)
+dboolean K_PurpleDriftActive(void)
 {
 	if (purpledriftactive)
 	{
@@ -12717,7 +14268,7 @@ boolean K_PurpleDriftActive(void)
 	return false;
 }
 
-boolean K_StackingActive(void)
+dboolean K_StackingActive(void)
 {
 	if (stackingactive)
 	{
@@ -12728,7 +14279,7 @@ boolean K_StackingActive(void)
 	return false;
 }
 
-boolean K_ChainingActive(void)
+dboolean K_ChainingActive(void)
 {
 	if (chainingactive)
 	{
@@ -12739,7 +14290,7 @@ boolean K_ChainingActive(void)
 	return false;
 }
 
-boolean K_SlipdashActive(void)
+dboolean K_SlipdashActive(void)
 {
 	if (slipdashactive)
 	{
@@ -12750,7 +14301,7 @@ boolean K_SlipdashActive(void)
 	return false;
 }
 
-boolean K_SlopeBoostActive(void)
+dboolean K_SlopeBoostActive(void)
 {
 	if (slopeboostactive)
 	{
@@ -12761,7 +14312,7 @@ boolean K_SlopeBoostActive(void)
 	return false;
 }
 
-boolean K_DraftingActive(void)
+dboolean K_DraftingActive(void)
 {
 	if (draftingactive)
 	{
@@ -12772,17 +14323,17 @@ boolean K_DraftingActive(void)
 	return false;
 }
 
-SINT8 K_AirDropActive(void)
+int8_t K_AirDropActive(void)
 {
 	return airdropactive;
 }
 
-SINT8 K_AirThrustActive(void)
+int8_t K_AirThrustActive(void)
 {
 	return airthrustactive;
 }
 
-boolean K_RecoveryDashActive(void)
+dboolean K_RecoveryDashActive(void)
 {
 	if (recoverydashactive)
 	{
@@ -12793,7 +14344,7 @@ boolean K_RecoveryDashActive(void)
 	return false;
 }
 
-boolean K_KeepStuffActive(void)
+dboolean K_KeepStuffActive(void)
 {
 	if (keepstuffactive)
 	{
@@ -12805,7 +14356,7 @@ boolean K_KeepStuffActive(void)
 }
 
 
-boolean K_WaterskipBricksActive(void)
+dboolean K_WaterskipBricksActive(void)
 {
 	if (waterskipbricks)
 	{
@@ -12816,7 +14367,7 @@ boolean K_WaterskipBricksActive(void)
 	return false;
 }
 
-boolean K_ItemLitterActive(void)
+dboolean K_ItemLitterActive(void)
 {
 	if (itemlittering)
 	{
@@ -12827,7 +14378,7 @@ boolean K_ItemLitterActive(void)
 	return false;
 }
 
-boolean K_ItemListActive(void)
+dboolean K_ItemListActive(void)
 {
 	if (itemlistactive)
 	{
@@ -12838,12 +14389,12 @@ boolean K_ItemListActive(void)
 	return false;
 }
 
-boolean K_ItemPushingActive(void)
+dboolean K_ItemPushingActive(void)
 {
 	return itempushing;
 }
 
-boolean K_TrailSlowActive(void)
+dboolean K_TrailSlowActive(void)
 {
 	if (trailslow_active)
 	{
@@ -12854,7 +14405,343 @@ boolean K_TrailSlowActive(void)
 	return false;
 }
 
-boolean K_UsingLegacyCheckpoints(void)
+dboolean K_RankingsActive(void)
+{
+	return rankingactive;
+}
+
+dboolean K_RankPenaltiesActive(void)
+{
+	return ranking_penaltyactive;
+}
+
+dboolean K_RankDriftBonusActive(void)
+{
+	return ranking_driftbonusactive;
+}
+
+dboolean K_RankHitBonusActive(void)
+{
+	return ranking_hitbonusactive;
+}
+
+#define WALLBONKPENALTYDIV (3) // Every 3 bumps, since hitting walls is inevitable.
+
+static int32_t K_GetDriftBoostRankScore(player_t * player)
+{
+	const int32_t bluepoints = (player->ranklog.driftboostcount[0] / 2); // 0.5
+	const int32_t redpoints = (player->ranklog.driftboostcount[1]); // 1.0
+	const int32_t purplepoints = (3 * player->ranklog.driftboostcount[2] / 2); // 1.5
+	const int32_t rainbowpoints = (2 * player->ranklog.driftboostcount[3]); // 2.0
+	return bluepoints + redpoints + purplepoints + rainbowpoints;
+}
+
+// Only really kept for very specific systems at this point...
+void K_CalculateLapGrading(player_t *player)
+{
+	// Calculate rank score.
+	const int64_t posfac_64 = min(POSGRADEFACTOR, (int64_t)(positionfactor) * max(0, players_racing - player->position));
+	const fixed_t realposfac = (fixed_t)(posfac_64 / 256);
+
+	// +100 for leading, -100 for trailing
+	// Before: +100 for leading, -50 for trailing
+	int32_t lapgrade_addend = FixedMul(200, realposfac) - 100;
+
+	if (player->ranklog.prankeligible && player->position > 1)
+	{
+		// No P-rank, buddy. You biffed it!
+		player->ranklog.prankeligible = false;
+
+		if (P_IsDisplayPlayer(player))
+		{
+			S_StartSound(NULL, sfx_gprnf);
+		}
+	}
+
+	player->ranklog.numlapgrades++;
+
+	// The rank thinker will zero this out; just blind-set it
+	player->ranklog.lapwasgraded = true;
+
+	// Update gaining values
+	player->ranklog.gaining += intsign(lapgrade_addend);
+}
+
+// Gets a tier value based on the provided ranking score.
+ranktier_e K_GetRankTier(int32_t rank_score, int8_t prankoverride)
+{
+	// Rank scores can go as low as the host wants
+	int32_t _rank_score = rank_score + LOWESTRANKSCORE_ABS;
+
+	dboolean prankcondition =
+		(grandprixinfo.gp && prankoverride >= 0) ?
+			((dboolean)prankoverride) :
+				(_rank_score >= BEST_SCORE_BEFORE_P_RANK);
+
+	if (prankcondition)
+	{
+		// P-rank: perfect play! You're CRAZY good!
+		return RTIER_P;
+	}
+	
+	// Cap the rank score
+	_rank_score = min(BEST_SCORE_BEFORE_P_RANK, _rank_score);
+
+	// All other ranks are decided by dividing the score by a multipler
+	return (ranktier_e)(max(0, min(NUMSTDRANKTIERS - 1, _rank_score / RANKSCORE_DIVISOR)));
+}
+
+int32_t K_GetScoreForRankTier(ranktier_e rank_tier)
+{
+	// Rank scores can go as low as the host wants
+	int32_t _rank_score = LOWESTRANKSCORE;
+
+	if (rank_tier == RTIER_P)
+		return BEST_SCORE_BEFORE_P_RANK;
+
+	// If we're not looking for a P-rank, get the score via basic math
+	_rank_score += (RANKSCORE_DIVISOR * rank_tier);
+
+	return _rank_score;
+}
+
+// Updates the rank score of an individual player, based on a series of factors within their ranklog
+// struct.
+void K_UpdateIndividualPlayerRank(player_t* player)
+{
+	dboolean penalizing = K_RankPenaltiesActive();
+
+	if (!player)
+	{
+		// No player
+		return;
+	}
+
+	const uint16_t pid = (uint16_t)(player - players);
+
+	int32_t raceStarRankScore = 0;
+	int64_t krtTime = 0;
+
+	if (!playeringame[pid] || player->spectator)
+	{
+		// Not in the game
+		return;
+	}
+
+	if (!player->mo)
+	{
+		// No object
+		return;
+	}
+
+	if (player->exiting || (player->pflags & PF_NOCONTEST))
+	{
+		// We finished, doofus!
+		return;
+	}
+
+	if (LUA_HookPlayerPreRank(player))
+	{
+		// If this returns true, the scripter PROBABLY wanted to skip the whole mess below
+		return;
+	}
+
+	// Get this map's time limit
+	int32_t engineClass = (grandprixinfo.gp) ? grandprixinfo.gamespeed : gamespeed;
+
+	krtTime = mapheaderinfo[gamemap - 1]->par_time[engineClass];
+
+	if (krtTime <= 0)
+	{
+		// No par time? Try seeing if we have an auto-generated one.
+		if (autopartime)
+		{
+			// We do, use that
+			krtTime = autopartime;
+		}
+		else
+		{
+			// Nope? Use a flat rate.
+			const double generic_time = DoubleToTicrate(FixedToDouble(GENERICPARTIME));
+			krtTime = (int64_t)(generic_time / FixedToDouble(K_GetKartGameSpeedScalar(engineClass)));
+		}
+	}
+
+	const double progpoints = FixedToDouble(max(0, RANKPOINTS_PROGRESS));
+
+	// Calculate position bonus; the more you lead, the higher the gain
+	// Frontrun the whole race for the full bonus :)
+
+	const fixed_t racepercentage = BIGFRACUNIT - ((RANK_MINPROGRESS << BIGTOSTDBITS) / 100);
+
+	//I_OutputMsg("percentage for race: %f (%d)\n", BigFixedToDouble(racepercentage) * 100.0, racepercentage);
+	const fixed_t scoring_mult = BigFixedDiv(BIGFRACUNIT, racepercentage);
+
+	//I_OutputMsg("scoring multiplier: %f (%d)\n", BigFixedToDouble(scoring_mult) * 100.0, scoring_mult);
+	const fixed_t real_leaderscore = BigFixedMul(player->ranklog.leaderscore, scoring_mult);
+	//const double real_leaderscore = FixedToDouble(((player->ranklog.leaderscore / 32) >> BIGTOSTDBITS));
+	player->rankscorefactor.posgradescore = LOWESTRANKSCORE + (FixedToDouble((real_leaderscore / 32) >> BIGTOSTDBITS) * progpoints);
+
+	if (leveltime > (starttime + TIMECHECKOFFSET))
+	{
+		const float spbtimepoints = FIXED_TO_FLOAT(RANKPOINTS_SPBTIME);
+		const float spbtimepoints_lunatic = (spbtimepoints / 1.8);
+
+		// Calculate time bonus corresponding to the time spent being targeted by an SPB.
+		player->rankscorefactor.spbattackbonus =
+		    (player->ranklog.spbattack *
+		     ((grandprixinfo.lunaticmode) ? spbtimepoints_lunatic : spbtimepoints)) /
+		    krtTime;
+	}
+
+	// Apply bonus for successful rocket start.
+	// yama: On second thought: Start Bonus sucks ass, let's... not
+
+	if (ranking_driftbonusactive)
+	{
+		// Apply bonus for number of miniturbos performed.
+		int32_t miniturbos = K_GetDriftBoostRankScore(player);
+		player->rankscorefactor.driftbonus = (miniturbos * RANKPOINTS_DRIFTBOOST);
+	}
+	else
+	{
+		player->rankscorefactor.driftbonus = 0;
+	}
+
+	if (ranking_hitbonusactive)
+	{
+		// Apply bonus for number of times the player hits another player with items.
+		uint16_t hitOthersWithItemsCount = player->ranklog.numhitconfirms;
+		player->rankscorefactor.hitbonus = (hitOthersWithItemsCount * RANKPOINTS_HITCONFIRM);
+	}
+	else
+	{
+		player->rankscorefactor.hitbonus = 0;
+	}
+
+	if (penalizing)
+	{
+		// Apply penalty for the time spent offroad.
+		player->rankscorefactor.offroadpenalty =
+		    (player->ranklog.timeoffroadtotal / OFFROADPENALTYDIV);
+
+		// Apply penalty for number of times the player hits a wall.
+		// Adjusting this because you're going to hit walls in BlanKart... a LOT.
+		int32_t numWallCollision = (player->ranklog.wallbonks / WALLBONKPENALTYDIV);
+		player->rankscorefactor.wallpenalty = (numWallCollision * RANKPOINTS_WALLPENALTY);
+
+		// Apply penalty for number of times the player gets damaged by a course object.
+		// Some maps will force you to tank hits (looking at you, UINST Hell!), so we need a
+		// mercy system like respawns.
+		const int32_t hazardMercy = RANKPOINTS_HZRDMERCY;
+
+		uint16_t numObjectCollision =
+		    (uint16_t)(max(0, (int32_t)(player->ranklog.hitdamagingsector) - hazardMercy));
+		player->rankscorefactor.hazardpenalty =
+		    (numObjectCollision * RANKPOINTS_HZRDPENALTY);
+
+		// Let's allow you to respawn a few times before they're counted against you.
+		// This is BlanKart; some stupid thing WILL force you to eat a respawn or two.
+		const int32_t respawnMercy = RANKPOINTS_RSPWMERCY;
+
+		// Apply penalty for number of times the player respawned during a race.
+		// Also adjusting this because letting people freely rank-grief by weightchecking
+		// does not sound fun.
+		int32_t outOfBounds = max(0, player->ranklog.numrespawns - respawnMercy);
+		player->rankscorefactor.respawnpenalty = (outOfBounds * RANKPOINTS_RSPWPENALTY);
+	}
+
+	// FINALLY, apply all bonuses, penalties, and volatile scores...
+	raceStarRankScore =
+	    (player->rankscorefactor.posgradescore + player->rankscorefactor.finishgrading) +
+	    (player->rankscorefactor.spbattackbonus + player->rankscorefactor.driftbonus +
+	    player->rankscorefactor.hitbonus) -
+	    (player->rankscorefactor.offroadpenalty + player->rankscorefactor.wallpenalty +
+	     player->rankscorefactor.hazardpenalty + player->rankscorefactor.respawnpenalty);
+
+	// ...and let Lua scripters mess with this a bit...
+	int32_t luascore = LUA_HookPlayerRank(player, raceStarRankScore);
+
+	if (luascore)
+	{
+		raceStarRankScore += luascore;
+	}
+
+	// ...and make that our total
+	player->realrankscore = raceStarRankScore;
+
+	// Clamp the star rank score for this race between [LOWESTRANKSCORE, HIGHESTRANKSCORE]
+	if (raceStarRankScore < LOWESTRANKSCORE)
+	{
+		raceStarRankScore = LOWESTRANKSCORE;
+	}
+
+	if (raceStarRankScore > HIGHESTRANKSCORE)
+	{
+		raceStarRankScore = HIGHESTRANKSCORE;
+	}
+
+	// Save the new star rank score
+	player->rankscore = raceStarRankScore;
+
+	// Get the tier we're about to swap the player to
+	ranktier_e newtier =
+	    K_GetRankTier(raceStarRankScore,
+			  (player->ranklog.prankeligible &&
+			   ((raceStarRankScore + 200) >= BEST_SCORE_BEFORE_P_RANK)));
+
+	// NEW P-RANK ALGORITHM:
+	// - Must be leading by rankscore
+	// - Must lead before the next lap
+	// It's tougher to start with Star ranks with this new system
+
+	if (grandprixinfo.gp && player->position <= 1 && player->ranklog.numlapgrades < 2 &&
+	    player->ranklog.lapwasgraded && (ranksort_positions[player - players] < 2))
+	{
+		// This player is officially in the running for a P-Rank; set it as so and update
+		// their tier again
+		player->ranklog.prankeligible = true;
+
+		if (P_IsDisplayPlayer(player))
+		{
+			// Play a neat sound
+			S_StartSound(NULL, sfx_gprnk);
+		}
+		newtier = K_GetRankTier(raceStarRankScore,
+					(player->ranklog.prankeligible &&
+					 ((raceStarRankScore + 200) >= BEST_SCORE_BEFORE_P_RANK)));
+	}
+
+	player->ranklog.lapwasgraded = false;
+
+	// Finally: set their tier
+	player->ranktier = newtier;
+}
+
+// Updates rank data for all players, based on factors within their ranklog structs.
+void K_UpdateRankScore(void)
+{
+	int32_t i = 0;
+	if (cannotrank || !rankingactive || (gametypes[gametype]->rules & GTR_BUMPERS) || (players_racing <= 1))
+	{
+		// If ranking is disabled, or we're in Battle, we can't rank
+		for (i = 0; i < MAXPLAYERS; i++)
+    	{
+			// Zero out the rank scores, since they don't really matter
+			players[i].rankscore = 0;
+		}
+
+		return;
+	}
+
+    for (i = 0; i < MAXPLAYERS; i++)
+    {
+		player_t *p = &players[i];
+        K_UpdateIndividualPlayerRank(p);
+    }
+}
+
+dboolean K_UsingLegacyCheckpoints(void)
 {
 	if (K_UsingPatchedMap() && waypointcap != NULL)
 	{
@@ -12870,7 +14757,7 @@ boolean K_UsingLegacyCheckpoints(void)
 	return false;
 }
 
-boolean K_UsingPatchedMap(void)
+dboolean K_UsingPatchedMap(void)
 {
 	if (patch_version)
 	{
@@ -12881,7 +14768,7 @@ boolean K_UsingPatchedMap(void)
 	return false;
 }
 
-INT32 K_CheckpointThreshold(boolean roundup)
+int32_t K_CheckpointThreshold(dboolean roundup)
 {
 	if (K_UsingLegacyCheckpoints() || K_UsingPatchedMap())
 		return roundup ? numstarposts - numstarposts/2 : numstarposts/2;
@@ -12889,10 +14776,10 @@ INT32 K_CheckpointThreshold(boolean roundup)
 		return numstarposts;
 }
 
-boolean K_NotFreePlay(void)
+dboolean K_NotFreePlay(void)
 {
-	UINT8 i;
-	UINT8 nump = 0;
+	uint8_t i;
+	uint8_t nump = 0;
 
 	if (K_CanChangeRules(true) == false)
 	{
@@ -12924,92 +14811,7 @@ boolean K_NotFreePlay(void)
 	return false;
 }
 
-void K_QuiteSaltyHop(player_t *player)
-{
-	if (player->mo == NULL || P_MobjWasRemoved(player->mo))
-		return;
-
-	if (cv_saltyhop.value == 0)
-	{
-		// reset before we leave
-		player->salty.jump = player->salty.ready = player->salty.tapping = false;
-		player->salty.momz = player->salty.zoffset = 0;
-		return;
-	}
-
-	const boolean onground = P_IsObjectOnGround(player->mo);
-
-	// k_jmp is gone so just check for drift here
-	// TODO: Rework this shit. this is awful
-	if (!(player->pflags & PF_DRIFTINPUT))
-	{
-		player->salty.ready = true;
-		player->salty.tapping = false;
-	}
-	else if (player->salty.ready)
-	{
-		player->salty.ready = false;
-		player->salty.tapping = true;
-	}
-	else
-	{
-		player->salty.tapping = false;
-	}
-
-	if (player->salty.jump)
-	{
-		if (player->mo->eflags & MFE_JUSTHITFLOOR)
-			player->salty.zoffset = 0;
-		else if (onground)
-		{
-			player->salty.zoffset += player->salty.momz;
-			player->salty.momz -= (3*FRACUNIT)/2;
-		}
-		else
-		{
-			// Originally (49/50)*FRACUNIT. tf was i on
-			player->salty.zoffset *= FRACUNIT;
-			player->salty.momz = 0;
-		}
-
-		// zoffset is back to zero...
-		if (player->salty.zoffset <= 0)
-		{
-			// play the sound
-			if (!(player->mo->eflags & MFE_JUSTHITFLOOR) && onground)
-				S_StartSound(player->mo, sfx_s268);
-			player->salty.jump = false;
-			player->salty.zoffset = 0;
-			player->salty.momz = 0;
-			// small squish upon landing
-			//player->mo->spritexscale = FRACUNIT*14/10;
-			//player->mo->spriteyscale = FRACUNIT*6/10;
-		}
-		else if (player->salty.zoffset > 0)
-		{
-			// stretch the funny
-			//player->mo->spritexscale -= (FRACUNIT/30);
-			//player->mo->spriteyscale += (FRACUNIT/30);
-		}
-		// Apply the z offset!
-		player->mo->spriteyoffset += player->salty.zoffset;
-
-		// Stop any and all drift sounds when hopping.
-		if (S_SoundPlaying(player->mo, sfx_screec))
-			S_StopSoundByID(player->mo, sfx_screec);
-		if (S_SoundPlaying(player->mo, sfx_drift))
-			S_StopSoundByID(player->mo, sfx_drift);
-	}
-	else if (player->salty.tapping && onground && !P_PlayerInPain(player))
-	{
-		player->salty.jump = true;
-		player->salty.zoffset = 0;
-		player->salty.momz = 6*FRACUNIT;
-		S_StartSound(player->mo, sfx_s25a);
-	}
-}
-
-boolean K_CheckWaterskipLockout(player_t *player)
+dboolean K_CheckWaterskipLockout(player_t *player)
 {
 	if (player->airdropflags & PAF_AIRDROP_HEAVY)
 	{
@@ -13027,7 +14829,7 @@ boolean K_CheckWaterskipLockout(player_t *player)
 }
 
 // Check to render the tilt VFX for null-drifts.
-boolean K_NullDriftTiltEnabled(void)
+dboolean K_NullDriftTiltEnabled(void)
 {
 	return ((cv_nulldriftefx.value) && (cv_nulldrifttilt.value));
 }
@@ -13038,7 +14840,7 @@ void K_KartAttractHomingAttack(player_t *player)
 	fixed_t influence = 0;
 	fixed_t angleassist = 0;
 	fixed_t targetangleassist = cv_kartattraction_assistpower.value;
-	INT32 lastTarg = player->lastitemtarget;
+	int32_t lastTarg = player->lastitemtarget;
 
 	if (lastTarg >= 0 && lastTarg < MAXPLAYERS)
 	{
@@ -13078,10 +14880,10 @@ void K_KartAttractHomingAttack(player_t *player)
 	{
 		mobj_t *mo;
 		angle_t effectangle = player->mo->angle;
-		boolean raceFirst = ((gametypes[gametype]->rules & GTR_CIRCUIT) && player->position <= 1);
+		dboolean raceFirst = ((gametypes[gametype]->rules & GTR_CIRCUIT) && player->position <= 1);
 		if (player->speed > 0)
 		{
-			effectangle = R_PointToAngle2(0,0, player->mo->momx, player->mo->momy);
+			effectangle = R_PointToAngle2(0, 0, player->mo->momx, player->mo->momy);
 		}
 
 		mo = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_THOK);
@@ -13097,8 +14899,8 @@ void K_KartAttractHomingAttack(player_t *player)
 			player->attractionboost = Easing_InCubic(influence, ATTRACTIONSPEEDHIMIN, ATTRACTIONSPEEDHIMAX);
 
 			mo = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_THOK);
-			mo->angle = P_RandomRange(-15, 15)*ANG1 + (effectangle - ANGLE_180);
-			mo->fuse = P_RandomRange(10, 20);
+			mo->angle = P_RandomRange(PR_ITEM_BOOST, -15, 15)*ANG1 + (effectangle - ANGLE_180);
+			mo->fuse = P_RandomRange(PR_ITEM_BOOST, 10, 20);
 			P_SetScale(mo, player->mo->scale/2);
 			mo->destscale = mo->scale/3;
 			P_SetTarget(&mo->target, player->mo);
@@ -13154,14 +14956,15 @@ void K_KartPlayerBumpyRoad(player_t *player)
 			S_StartSoundAtVolume(player->mo, sfx_s3k56, CLAMP((180*rate)/FRACUNIT, 0, 180));
 		}
 
-		// dust ptcl
+		// dust ptcl (not netsynched)
 		{
-			INT32 speedrange = 1;
+			int32_t speedrange = 1;
 			fixed_t sidex = P_ReturnThrustX(NULL, player->mo->angle + (ANGLE_90 * player->bumpyroadside), player->mo->radius);
 			fixed_t sidey = P_ReturnThrustY(NULL, player->mo->angle + (ANGLE_90 * player->bumpyroadside), player->mo->radius);
 			fixed_t backoffsetx = P_ReturnThrustX(NULL, player->mo->angle + ANGLE_180, player->mo->radius);
 			fixed_t backoffsety = P_ReturnThrustY(NULL, player->mo->angle + ANGLE_180, player->mo->radius);
 			mobj_t *dust = P_SpawnMobj(player->mo->x + sidex + backoffsetx, player->mo->y + sidey + backoffsety, player->mo->z, MT_WIPEOUTTRAIL);
+			dust->flags2 |= MF2_DONTSYNC;
 
 			dust->angle = K_MomentumAngle(player->mo);
 			K_FlipFromObject(dust, player->mo);
@@ -13170,10 +14973,8 @@ void K_KartPlayerBumpyRoad(player_t *player)
 			P_SetTarget(&dust->target, player->mo);
 			dust->renderflags |= RF_GHOSTLY;
 			
-			dust->momx = FixedMul(player->mo->momx + (P_RandomRange(-speedrange, speedrange)<<FRACBITS), 3*(player->mo->scale)/4);
-			dust->momy = FixedMul(player->mo->momy + (P_RandomRange(-speedrange, speedrange)<<FRACBITS), 3*(player->mo->scale)/4);
-
-			dust->flags2 |= MF2_DONTSYNC;
+			dust->momx = FixedMul(player->mo->momx + (M_RandomRange(-speedrange, speedrange)<<FRACBITS), 3*(player->mo->scale)/4);
+			dust->momy = FixedMul(player->mo->momy + (M_RandomRange(-speedrange, speedrange)<<FRACBITS), 3*(player->mo->scale)/4);
 		}
 	}
 }
@@ -13183,7 +14984,13 @@ void K_ShoveObject(mobj_t *victim, mobj_t *source, fixed_t force)
 	vector3_t fwd = {P_ReturnThrustX(victim, victim->angle, FRACUNIT), P_ReturnThrustY(victim, victim->angle, FRACUNIT), 0};
 	vector3_t side = {source->x - victim->x, source->y - victim->y, 0};
 	vector3_t cross = {0};
-	SINT8 direction = 0;
+	int8_t direction = 0;
+
+	if (victim->player && victim->player->justshoved) 
+	{
+		victim->player->justshoved = min(shovetime, victim->player->justshoved + 1);
+		return;
+	}
 
 	FV3_Cross(&fwd, &side, &cross);
 	// pick using victim's left/right (negative is right of the victim here)
@@ -13191,16 +14998,19 @@ void K_ShoveObject(mobj_t *victim, mobj_t *source, fixed_t force)
 	if (direction == 0) direction = 1;
 
 	P_Thrust(victim, victim->angle + (direction * ANGLE_90), force);
-	
-	if (victim->player && (!victim->player->justbumped))
+
+	if (victim->player)
 	{
-		S_StartSound(victim, sfx_vclgna);
+		S_StartSound(victim, (force <= 12 * victim->scale) ? sfx_nchmmw : sfx_nchmms);
+
 		FV3_Load(&fwd, P_ReturnThrustX(victim, victim->angle + (direction * ANGLE_90), FRACUNIT), P_ReturnThrustY(victim, victim->angle + (direction * ANGLE_90), FRACUNIT), 0);
 		// intentionally not normalized, we wanna keep magnitude too
 		FV3_Load(&side, victim->momx, victim->momy, 0);
 		FV3_Load(&cross, source->momx, source->momy, 0);
 		K_AddTiltImpulse(victim->player, victim->radius, CLAMP(abs(FixedMul(FV3_Dot(&side, &fwd), FV3_Magnitude(&cross)))/2, 8*victim->scale, 32*victim->scale)*direction);
 		K_SetPlayerBumped(victim->player, source);
+
+		victim->player->justshoved = shovetime;
 	}
 }
 //}

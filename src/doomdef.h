@@ -37,15 +37,9 @@
 #endif
 #include <locale.h> // locale should not be dependent on GETTEXT -- 11/01/20 Monster Iestyn
 
-#include <sys/types.h>
-#include <sys/stat.h>
 #include <ctype.h>
 
 #include "fastcmp.h"
-
-#ifdef _WIN32
-#include <io.h>
-#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -71,6 +65,14 @@ extern char logfilename[1024];
 #endif
 
 #define BOOTDEVNAG
+
+#if defined (HAVE_LIBBACKTRACE)
+#define CRASH_LOGFILE_NAME "blankart-crash-log.txt"
+#elif defined (HAVE_DRMINGW)
+#define CRASH_LOGFILE_NAME "blankart-crash-log.RPT"
+#else
+#define CRASH_LOGFILE_NAME "(unknown crash log)"
+#endif
 
 #define BLANNAME "BlanKart"
 
@@ -100,7 +102,7 @@ extern char logfilename[1024];
 #define VERSIONSTRINGW WSTRING (VERSIONSTRING)
 
 /* A custom URL protocol for server links. */
-#define SERVER_URL_PROTOCOL "srb2kart://"
+#define SERVER_URL_PROTOCOL "blankart://"
 
 // Does this version require an added patch file?
 // Comment or uncomment this as necessary.
@@ -122,8 +124,8 @@ extern char logfilename[1024];
 // The string used in the alert that pops up in the event of an update being available.
 // Please change to apply to your modification (we don't want everyone asking where your mod is on SRB2.org!).
 #define UPDATE_ALERT_STRING \
-"A new update is available for SRB2Kart.\n"\
-"Please visit kartkrew.org to download it.\n"\
+"A new update is available for BlanKart.\n"\
+"(or the master server you are using is reporting a bad version)\n"\
 "\n"\
 "You are using version: %s\n"\
 "The newest version is: %s\n"\
@@ -139,7 +141,7 @@ extern char logfilename[1024];
 // to an increment in MODVERSION. This might never happen in practice.
 // If MODVERSION increases, set MINOREXECVERSION to 0.
 #define MAJOREXECVERSION MODVERSION
-#define MINOREXECVERSION 2
+#define MINOREXECVERSION 3
 // (It would have been nice to use VERSION and SUBVERSION but those are zero'd out for DEVELOP builds)
 
 // Macros
@@ -262,7 +264,7 @@ typedef enum
 
 void CONS_Printf(const char *fmt, ...) FUNCPRINTF;
 void CONS_Alert(alerttype_t level, const char *fmt, ...) FUNCDEBUG;
-void CONS_Debug(UINT32 debugflags, const char *fmt, ...) FUNCDEBUG;
+void CONS_Debug(uint32_t debugflags, const char *fmt, ...) FUNCDEBUG;
 
 // For help debugging functions.
 #define POTENTIALLYUNUSED CONS_Alert(CONS_WARNING, "(%s:%d) Unused code appears to be used.\n", __FILE__, __LINE__)
@@ -287,14 +289,14 @@ char *va(const char *format, ...) FUNCPRINTF;
 
 char *M_GetToken(const char *inputString);
 void M_UnGetToken(void);
-UINT32 M_GetTokenPos(void);
+uint32_t M_GetTokenPos(void);
 
 void M_TokenizerOpen(const char *inputString, size_t inputLength);
 void M_TokenizerClose(void);
-const char *M_TokenizerRead(UINT32 i);
-UINT32 M_TokenizerGetEndPos(void);
-void M_TokenizerSetEndPos(UINT32 newPos);
-boolean M_TokenizerJustReadString(void);
+const char *M_TokenizerRead(uint32_t i);
+uint32_t M_TokenizerGetEndPos(void);
+void M_TokenizerSetEndPos(uint32_t newPos);
+dboolean M_TokenizerJustReadString(void);
 
 char *sizeu1(size_t num);
 char *sizeu2(size_t num);
@@ -313,13 +315,13 @@ extern int SUBVERSION;
 // P.S. 8 is also what comptime generates
 // #ifdef COMMITVERSION
 #define GIT_SHA_ABBREV (4)
-extern UINT8 comprevision_abbrev_bin[GIT_SHA_ABBREV];
+extern uint8_t comprevision_abbrev_bin[GIT_SHA_ABBREV];
 // #endif
 
-extern boolean devparm; // development mode (-debug)
+extern dboolean devparm; // development mode (-debug)
 
 // m_cheat.c
-extern UINT32 cht_debug;
+extern uint32_t cht_debug;
 
 typedef enum
 {
@@ -359,24 +361,24 @@ extern struct debugFlagNames_s const debug_flag_names[];
 #define ANG2RAD(angle) ((float)((angle)*M_PI)/ANGLE_180)
 
 // Modifier key variables, accessible anywhere
-extern UINT8 shiftdown, ctrldown, altdown;
-extern boolean capslock;
+extern uint8_t shiftdown, ctrldown, altdown;
+extern dboolean capslock;
 
 // WARNING: a should be unsigned but to add with 2048, it isn't!
-#define AIMINGTODY(a) FixedDiv((FINETANGENT((2048+(((INT32)a)>>ANGLETOFINESHIFT)) & FINEMASK)*160), fovtan[viewssnum])
+#define AIMINGTODY(a) FixedDiv((FINETANGENT((2048+(((int32_t)a)>>ANGLETOFINESHIFT)) & FINEMASK)*160), fovtan[viewssnum])
 
 // if we ever make our alloc stuff...
 #define ZZ_Alloc(x) Z_Malloc(x, PU_STATIC, NULL)
 #define ZZ_Calloc(x) Z_Calloc(x, PU_STATIC, NULL)
 
 // i_system.c, replace getchar() once the keyboard has been appropriated
-INT32 I_GetKey(void);
+int32_t I_GetKey(void);
 
 // Standard Hashing Functions (tm)
 // see W_MakeFileHash for hashing files
 #include "xxhash.h"
-#define HASH64(p, n) ((UINT64)XXH3_64bits(p, n))
-#define HASH32(p, n) ((UINT32)(XXH3_64bits(p, n) & UINT32_MAX))
+#define HASH64(p, n) ((uint64_t)XXH3_64bits(p, n))
+#define HASH32(p, n) ((uint32_t)(XXH3_64bits(p, n) & UINT32_MAX))
 #define HASHFMT "%016jx"
 
 #ifndef __cplusplus
@@ -466,6 +468,12 @@ INT32 I_GetKey(void);
 	#define PATHSEP "\\"
 #else
 	#define PATHSEP "/"
+#endif
+
+#if defined (_WIN32)
+	#define PATHSEPCHAR '\\'
+#else
+	#define PATHSEPCHAR '/'
 #endif
 
 #define PUNCTUATION "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"

@@ -44,6 +44,8 @@ TYPEDEF (discordRequest_t);
 // d_player.h
 TYPEDEF (botvars_t);
 TYPEDEF (boostinfo_t);
+TYPEDEF (ranklog_t);
+TYPEDEF (rankscorefactor_t);
 TYPEDEF (player_t);
 TYPEDEF (sonicloopcamvars_t);
 TYPEDEF (sonicloopvars_t);
@@ -56,6 +58,7 @@ TYPEDEF (clientcmd_pak);
 TYPEDEF (client2cmd_pak);
 TYPEDEF (client3cmd_pak);
 TYPEDEF (client4cmd_pak);
+TYPEDEF (rngdiagnosis_pak);
 TYPEDEF (servertics_pak);
 TYPEDEF (serverconfig_pak);
 TYPEDEF (filetx_pak);
@@ -233,8 +236,14 @@ TYPEDEF (kartroulette_t);
 // lua_hudlib_drawlist.h
 typedef struct huddrawlist_s *huddrawlist_h;
 
+// lua_profile.h
+TYPEDEF (lua_timer_t);
+
 // m_aatree.h
 TYPEDEF (aatree_t);
+
+// m_animkeyframe.h
+TYPEDEF (animkeyframe_t);
 
 // m_cond.h
 TYPEDEF (condition_t);
@@ -278,8 +287,11 @@ TYPEDEF (BasicFF_t);
 TYPEDEF (divline_t);
 TYPEDEF (intercept_t);
 TYPEDEF(opening_t);
+TYPEDEF (bthingit_hash_entry_t);
+TYPEDEF (bthingit_t);
 
 // p_mobj.h
+TYPEDEF (blocknode_t);
 TYPEDEF (mobj_t);
 TYPEDEF (precipmobj_t);
 TYPEDEF (actioncache_t);
@@ -425,8 +437,6 @@ TYPEDEF (musicstack_t);
 
 // screen.h
 TYPEDEF (viddef_t);
-TYPEDEF (vesa_extra_t);
-TYPEDEF (vmode_t);
 
 // sounds.h
 TYPEDEF (sfxinfo_t);

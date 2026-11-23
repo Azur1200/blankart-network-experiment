@@ -22,16 +22,16 @@
 //
 // e6y: Check whether the player can look beyond this line
 //
-boolean checkforemptylines = true;
+dboolean checkforemptylines = true;
 
 // Don't modify anything here, just check
 // Kalaron: Modified for sloped linedefs
-static boolean CheckClip(seg_t * seg, sector_t * afrontsector, sector_t * abacksector)
+static dboolean CheckClip(seg_t * seg, sector_t * afrontsector, sector_t * abacksector)
 {
 	fixed_t frontf1,frontf2, frontc1, frontc2; // front floor/ceiling ends
 	fixed_t backf1, backf2, backc1, backc2; // back floor ceiling ends
 
-	boolean bothceilingssky = false, bothfloorssky = false;
+	dboolean bothceilingssky = false, bothfloorssky = false;
 
 	if (mapnamespace != MNS_SRB2KART)
 	{
@@ -214,7 +214,7 @@ static boolean CheckClip(seg_t * seg, sector_t * afrontsector, sector_t * abacks
 
 // returns true if the point is on the correct (viewable) side of the
 // portal destination line
-static boolean HWR_PortalCheckPointSide(fixed_t x, fixed_t y)
+static dboolean HWR_PortalCheckPointSide(fixed_t x, fixed_t y)
 {
 	// we are checking if the point is on the viewable side of the portal exit.
 	// being exactly on the portal exit line is not enough to pass the test.
@@ -235,7 +235,7 @@ static boolean HWR_PortalCheckPointSide(fixed_t x, fixed_t y)
 static void HWR_AddLine(seg_t * line)
 {
 	angle_t angle1, angle2;
-	boolean skipseg = false;
+	dboolean skipseg = false;
 
 	// SoM: Backsector needs to be run through R_FakeFlat
 	static sector_t tempsec;
@@ -300,8 +300,8 @@ static void HWR_AddLine(seg_t * line)
 		if (line->side == 0)
 		{
 			mtag_t tag = Tag_FGet(&line->linedef->tags);
-			INT32 li1 = line->linedef-lines;
-			INT32 li2;
+			int32_t li1 = line->linedef-lines;
+			int32_t li2;
 
 			// Find the other side!
 			li2 = P_FindSpecialLineFromTag(40, tag, -1);
@@ -332,7 +332,7 @@ static void HWR_AddLine(seg_t * line)
 	}
 	else
 	{
-		boolean bothceilingssky = false, bothfloorssky = false;
+		dboolean bothceilingssky = false, bothfloorssky = false;
 
 		gl_backsector = R_FakeFlat(gl_backsector, &tempsec, NULL, NULL, true);
 
@@ -380,9 +380,9 @@ static void HWR_AddLine(seg_t * line)
 //
 // modified to use local variables
 
-static boolean HWR_CheckBBox(const fixed_t *bspcoord)
+static dboolean HWR_CheckBBox(const fixed_t *bspcoord)
 {
-	INT32 boxpos;
+	int32_t boxpos;
 	fixed_t px1, py1, px2, py2;
 	angle_t angle1, angle2;
 
@@ -418,7 +418,7 @@ static boolean HWR_CheckBBox(const fixed_t *bspcoord)
 
 // Check if bounding box is (partially or fully) in the correct side
 // of the portal destination.
-static boolean HWR_PortalCheckBBox(const fixed_t *bspcoord)
+static dboolean HWR_PortalCheckBBox(const fixed_t *bspcoord)
 {
 	if (!gl_portalclipline)
 		return true;
@@ -476,9 +476,9 @@ static void HWR_AddPolyObjectPlanes(void)
 {
 	size_t i;
 	sector_t *polyobjsector;
-	INT32 light = 0;
+	int32_t light = 0;
 
-	// Polyobject Planes need their own function for drawing because they don't have poly_subsectors by themselves
+	// Polyobject Planes need their own function for drawing because they don't have extrasubsectors by themselves
 	// It should be okay because polyobjects should always be convex anyway
 
 	for (i  = 0; i < numpolys; i++)
@@ -537,7 +537,7 @@ static void HWR_AddPolyObjectPlanes(void)
 	}
 }
 
-static FBITFIELD HWR_RippleBlend(sector_t *sector, ffloor_t *rover, boolean ceiling)
+static FBITFIELD HWR_RippleBlend(sector_t *sector, ffloor_t *rover, dboolean ceiling)
 {
 	return R_IsRipplePlane(sector, rover, ceiling) ? PF_Ripple : 0;
 }
@@ -550,31 +550,26 @@ static FBITFIELD HWR_RippleBlend(sector_t *sector, ffloor_t *rover, boolean ceil
 // -----------------+
 static void HWR_Subsector(size_t num)
 {
-	INT16 count;
+	int16_t count;
 	seg_t *line;
 	subsector_t *sub;
 	static sector_t tempsec; //SoM: 4/7/2000
-	INT32 floorlightlevel;
-	INT32 ceilinglightlevel;
-	INT32 locFloorHeight, locCeilingHeight;
-	INT32 cullFloorHeight, cullCeilingHeight;
-	INT32 light = 0;
+	int32_t floorlightlevel;
+	int32_t ceilinglightlevel;
+	int32_t locFloorHeight, locCeilingHeight;
+	int32_t cullFloorHeight, cullCeilingHeight;
+	int32_t light = 0;
 	extracolormap_t *floorcolormap;
 	extracolormap_t *ceilingcolormap;
 	ffloor_t *rover;
 
 	//if (gl_printportals && gl_portalclipline)
-	//	CONS_Printf("subsector %d in portal\n", (INT32)num);
+	//	CONS_Printf("subsector %d in portal\n", (int32_t)num);
 
 #ifdef PARANOIA //no risk while developing, enough debugging nights!
-	if (num >= num_poly_subsector)
+	if (num >= num_extrasubsectors)
 		I_Error("HWR_Subsector: ss %s with numss = %s, addss = %s\n",
-			sizeu1(num), sizeu2(numsubsectors), sizeu3(num_poly_subsector));
-
-	/*if (num >= numsubsectors)
-		I_Error("HWR_Subsector: ss %i with numss = %i",
-		        num,
-		        numsubsectors);*/
+			sizeu1(num), sizeu2(numsubsectors), sizeu3(num_extrasubsectors));
 #endif
 
 	if (num < numsubsectors)
@@ -622,7 +617,7 @@ static void HWR_Subsector(size_t num)
 
 	if (gl_frontsector->ffloors)
 	{
-		boolean anyMoved = gl_frontsector->moved;
+		dboolean anyMoved = gl_frontsector->moved;
 
 		if (anyMoved == false)
 		{
@@ -668,7 +663,7 @@ static void HWR_Subsector(size_t num)
 			if (sub->validcount != validcount)
 			{
 				HWR_GetLevelFlat(&levelflats[gl_frontsector->floorpic], R_NoEncore(gl_frontsector, &levelflats[gl_frontsector->floorpic], false));
-				HWR_RenderPlane(sub, &poly_subsectors[num], false,
+				HWR_RenderPlane(sub, &extrasubsectors[num], false,
 					// Hack to make things continue to work around slopes.
 					locFloorHeight == cullFloorHeight ? locFloorHeight : gl_frontsector->floorheight,
 					// We now return you to your regularly scheduled rendering.
@@ -685,7 +680,7 @@ static void HWR_Subsector(size_t num)
 			if (sub->validcount != validcount)
 			{
 				HWR_GetLevelFlat(&levelflats[gl_frontsector->ceilingpic], R_NoEncore(gl_frontsector, &levelflats[gl_frontsector->ceilingpic], true));
-				HWR_RenderPlane(sub, &poly_subsectors[num], true,
+				HWR_RenderPlane(sub, &extrasubsectors[num], true,
 					// Hack to make things continue to work around slopes.
 					locCeilingHeight == cullCeilingHeight ? locCeilingHeight : gl_frontsector->ceilingheight,
 					// We now return you to your regularly scheduled rendering.
@@ -719,18 +714,18 @@ static void HWR_Subsector(size_t num)
 			{
 				if (rover->fofflags & FOF_FOG)
 				{
-					UINT8 alpha;
+					uint8_t alpha;
 
 					light = R_GetPlaneLight(gl_frontsector, centerHeight, viewz < cullHeight ? true : false);
 					alpha = HWR_FogBlockAlpha(*gl_frontsector->lightlist[light].lightlevel, rover->master->frontsector->extra_colormap);
 
 					HWR_AddTransparentFloor(0,
-					                       &poly_subsectors[num],
-										   false,
-					                       *rover->bottomheight,
-					                       *gl_frontsector->lightlist[light].lightlevel,
-					                       alpha, rover->master->frontsector, PF_Fog|PF_NoTexture,
-										   true, rover->master->frontsector->extra_colormap);
+											&extrasubsectors[num],
+											false,
+											*rover->bottomheight,
+											*gl_frontsector->lightlist[light].lightlevel,
+											alpha, rover->master->frontsector, PF_Fog|PF_NoTexture,
+											true, rover->master->frontsector->extra_colormap, sub);
 				}
 				else if (rover->fofflags & FOF_TRANSLUCENT
 					&& (rover->alpha < 256 || rover->blend)) // SoM: Flags are more efficient
@@ -740,19 +735,19 @@ static void HWR_Subsector(size_t num)
 					light = R_GetPlaneLight(gl_frontsector, centerHeight, viewz < cullHeight ? true : false);
 
 					HWR_AddTransparentFloor(&levelflats[*rover->bottompic],
-					                       &poly_subsectors[num],
-										   false,
-					                       *rover->bottomheight,
-					                       *gl_frontsector->lightlist[light].lightlevel,
-					                       max(0, min(rover->alpha, 255)), rover->master->frontsector, blendmode,
-					                       false, *gl_frontsector->lightlist[light].extra_colormap);
+											&extrasubsectors[num],
+											false,
+											*rover->bottomheight,
+											*gl_frontsector->lightlist[light].lightlevel,
+											max(0, min(rover->alpha, 255)), rover->master->frontsector, blendmode,
+											false, *gl_frontsector->lightlist[light].extra_colormap, sub);
 				}
 				else
 				{
-					HWR_GetLevelFlat(&levelflats[*rover->bottompic], R_NoEncore(gl_frontsector, &levelflats[*rover->bottompic], false));
+					HWR_GetLevelFlat(&levelflats[*rover->bottompic], R_NoEncore(rover->master->frontsector, &levelflats[*rover->bottompic], true));
 					light = R_GetPlaneLight(gl_frontsector, centerHeight, viewz < cullHeight ? true : false);
-					HWR_RenderPlane(sub, &poly_subsectors[num], false, *rover->bottomheight, HWR_RippleBlend(gl_frontsector, rover, false) | PF_Occlude, *gl_frontsector->lightlist[light].lightlevel, &levelflats[*rover->bottompic],
-					                rover->master->frontsector, 255, *gl_frontsector->lightlist[light].extra_colormap);
+					HWR_RenderPlane(sub, &extrasubsectors[num], false, *rover->bottomheight, HWR_RippleBlend(gl_frontsector, rover, false) | PF_Occlude, *gl_frontsector->lightlist[light].lightlevel, &levelflats[*rover->bottompic],
+									rover->master->frontsector, 255, *gl_frontsector->lightlist[light].extra_colormap);
 				}
 			}
 
@@ -767,18 +762,18 @@ static void HWR_Subsector(size_t num)
 			{
 				if (rover->fofflags & FOF_FOG)
 				{
-					UINT8 alpha;
+					uint8_t alpha;
 
 					light = R_GetPlaneLight(gl_frontsector, centerHeight, viewz < cullHeight ? true : false);
 					alpha = HWR_FogBlockAlpha(*gl_frontsector->lightlist[light].lightlevel, rover->master->frontsector->extra_colormap);
 
 					HWR_AddTransparentFloor(0,
-					                       &poly_subsectors[num],
-										   true,
-					                       *rover->topheight,
-					                       *gl_frontsector->lightlist[light].lightlevel,
-					                       alpha, rover->master->frontsector, PF_Fog|PF_NoTexture,
-										   true, rover->master->frontsector->extra_colormap);
+											&extrasubsectors[num],
+											true,
+											*rover->topheight,
+											*gl_frontsector->lightlist[light].lightlevel,
+											alpha, rover->master->frontsector, PF_Fog|PF_NoTexture,
+											true, rover->master->frontsector->extra_colormap, sub);
 				}
 				else if (rover->fofflags & FOF_TRANSLUCENT
 					&& (rover->alpha < 256 || rover->blend)) // SoM: Flags are more efficient
@@ -788,19 +783,19 @@ static void HWR_Subsector(size_t num)
 					light = R_GetPlaneLight(gl_frontsector, centerHeight, viewz < cullHeight ? true : false);
 
 					HWR_AddTransparentFloor(&levelflats[*rover->toppic],
-					                        &poly_subsectors[num],
+											&extrasubsectors[num],
 											true,
-					                        *rover->topheight,
-					                        *gl_frontsector->lightlist[light].lightlevel,
-					                        max(0, min(rover->alpha, 255)), rover->master->frontsector, blendmode,
-					                        false, *gl_frontsector->lightlist[light].extra_colormap);
+											*rover->topheight,
+											*gl_frontsector->lightlist[light].lightlevel,
+											max(0, min(rover->alpha, 255)), rover->master->frontsector, blendmode,
+											false, *gl_frontsector->lightlist[light].extra_colormap, sub);
 				}
 				else
 				{
-					HWR_GetLevelFlat(&levelflats[*rover->toppic], R_NoEncore(gl_frontsector, &levelflats[*rover->toppic], true));
+					HWR_GetLevelFlat(&levelflats[*rover->toppic], R_NoEncore(rover->master->frontsector, &levelflats[*rover->toppic], false));
 					light = R_GetPlaneLight(gl_frontsector, centerHeight, viewz < cullHeight ? true : false);
-					HWR_RenderPlane(sub, &poly_subsectors[num], true, *rover->topheight, HWR_RippleBlend(gl_frontsector, rover, true) | PF_Occlude, *gl_frontsector->lightlist[light].lightlevel, &levelflats[*rover->toppic],
-					                  rover->master->frontsector, 255, *gl_frontsector->lightlist[light].extra_colormap);
+					HWR_RenderPlane(sub, &extrasubsectors[num], true, *rover->topheight, HWR_RippleBlend(gl_frontsector, rover, true) | PF_Occlude, *gl_frontsector->lightlist[light].lightlevel, &levelflats[*rover->toppic],
+										rover->master->frontsector, 255, *gl_frontsector->lightlist[light].extra_colormap);
 				}
 			}
 		}
@@ -836,7 +831,7 @@ static void HWR_Subsector(size_t num)
 		}
 	}
 
-// Hurder ici se passe les choses INT32�essantes!
+// Hurder ici se passe les choses int32_t�essantes!
 // on vient de tracer le sol et le plafond
 // on trace �pr�ent d'abord les sprites et ensuite les murs
 // hurdler: faux: on ajoute seulement les sprites, le murs sont trac� d'abord
@@ -872,10 +867,10 @@ static void HWR_Subsector(size_t num)
 // Renders all subsectors below a given node,
 //  traversing subtree recursively.
 // Just call with BSP root.
-void HWR_RenderBSPNode(INT32 bspnum)
+void HWR_RenderBSPNode(int32_t bspnum)
 {
 	const node_t *bsp;
-	INT32 side;
+	int32_t side;
 	ps_numbspcalls.value.i++;
 
 	while (!(bspnum & NF_SUBSECTOR))  // Found a subsector?

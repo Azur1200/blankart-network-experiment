@@ -50,34 +50,31 @@
 #include "lua_hud.h"
 #include "lua_hook.h"
 
-//static INT16 dscredits_idx = 0;
+//static int16_t dscredits_idx = 0;
 
 static longtic_t elapsed = 0;
 static longtic_t lastelapsed = 0;
 static longtic_t elapsed_diff;
 
-static longtic_t kartcredits_start = 13335000;
-static longtic_t kartcredits_end = 186384000;
-static longtic_t kartcredits_length = (kartcredits_end - kartcredits_start);
-static fixed_t kartcredits_dividend = kartcredits_length / FRACUNIT;
-static fixed_t kartcredits_height;
-
-static longtic_t blancredits_start = 195977000;
-static longtic_t blancredits_end = 294593000;
+static longtic_t blancredits_start = 13335000;
+static longtic_t blancredits_end = 186384000;
 static longtic_t blancredits_length = (blancredits_end - blancredits_start);
 static fixed_t blancredits_dividend = blancredits_length / FRACUNIT;
 static fixed_t blancredits_height;
 
-static longtic_t finalescene;
-static INT32 finalesecs, finalespeed;
+static longtic_t kartcredits_start = 195977000;
+static longtic_t kartcredits_end = 294593000;
+static longtic_t kartcredits_length = (kartcredits_end - kartcredits_start);
+static fixed_t kartcredits_dividend = kartcredits_length / FRACUNIT;
+static fixed_t kartcredits_height;
 
-static boolean dscredits_running = false;
+static longtic_t finalescene;
+static int32_t finalesecs, finalespeed;
+
+static dboolean dscredits_running = false;
 
 // Title Screen
-static patch_t *ttbanner; // SONIC ROBO BLAST 2
-static patch_t *ttkart; // *vroom* KART
-static patch_t *ttcheckers; // *vroom* KART
-static patch_t *ttkflash; // flash screen
+static patch_t *ttblanoverlay;
 
 // Scenery
 #define NUMDSBUILDINGS 6
@@ -117,7 +114,7 @@ std::chrono::high_resolution_clock::time_point start, curr;
 #define LASTSCENE (21)
 
 // Converts microseconds to fixed-point values.
-#define UsecToFixed(x) (static_cast<fixed_t>((static_cast<INT64>(x / 1000) * FRACUNIT) / 1000))
+#define UsecToFixed(x) (static_cast<fixed_t>((static_cast<int64_t>(x / 1000) * FRACUNIT) / 1000))
 
 static fixed_t scroll_slow = (5033164); // 192 pixels in 2.5 seconds
 static fixed_t scroll_fast = (12582912); // 192 pixels in 1 second
@@ -132,33 +129,33 @@ static longtic_t hityler;
 static longtic_t building_delay;
 static longtic_t player_delay;
 
-static UINT16 numbuildings;
-static UINT16 numplayerobjs;
+static uint16_t numbuildings;
+static uint16_t numplayerobjs;
 
-static boolean spawnplayers;
-static INT32 playersadded;
-static INT32 player_iterate;
+static dboolean spawnplayers;
+static int32_t playersadded;
+static int32_t player_iterate;
 
 
-static UINT16 specialiterate;
+static uint16_t specialiterate;
 
-static inline INT64 LongFixedMul(fixed_t a, fixed_t b)
+static inline int64_t LongFixedMul(fixed_t a, fixed_t b)
 {
 	// Need to cast to unsigned before shifting to avoid undefined behaviour
 	// for negative integers
-	return (INT64)(((UINT64)((INT64)a * b)) >> FRACBITS);
+	return (int64_t)(((uint64_t)((int64_t)a * b)) >> FRACBITS);
 }
 
 // Handles interpolating microseconds into a scroll offset.
 #define CreditsScrollFx(x,y) (static_cast<fixed_t>(LongFixedMul(UsecToFixed(x), y)))
 #define CreditsScroll(x,y) (CreditsScrollFx(x,y) >> FRACBITS)
 
-static UINT16 credits_skins[CREDSKINCOUNT];
-static UINT16 credits_colors[CREDSKINCOUNT];
+static uint16_t credits_skins[CREDSKINCOUNT];
+static uint16_t credits_colors[CREDSKINCOUNT];
 
-static UINT16 player1_idx, rival_idx, special_idx, specialp, tylermemoriam;
+static uint16_t player1_idx, rival_idx, special_idx, specialp, tylermemoriam;
 
-static const char* gamettl = "SRB2KART";
+static const char* gamettl = "BLANKART";
 
 dscredits_t dscredits;
 
@@ -219,151 +216,11 @@ longtic_t creditstimings[] = {
     INFLONGTICS // Dummy (Let's *not* crash the game...)
 };
 
-// Basically just trims the "Thanks for playing!" text
-static const char *credits[] = {
-	"\1SRB2Kart",
-	"\1Credits",
-	"",
-	"\1Game Design",
-	"Sally \"TehRealSalt\" Cochenour",
-	"Jeffery \"Chromatian\" Scott",
-	"\"VelocitOni\"",
-	"",
-	"\1Lead Programming",
-	"Sally \"TehRealSalt\" Cochenour",
-	"Vivian \"toaster\" Grannell",
-	"Ronald \"Eidolon\" Kinard",
-	"James Robert Roman",
-	"Sean \"Sryder\" Ryder",
-	"Ehab \"wolfs\" Saeed",
-	"\"ZarroTsu\"",
-	"",
-	"\1Support Programming",
-	"\"Lach\"",
-	"\"Lat\'\"",
-	"AJ \"Tyron\" Martinez",
-	"\"Monster Iestyn\"",
-	"\"SteelT\"",
-	"",
-	"\1External Programming",
-	"Alam Ed Arias",
-	"\"alphaRexJames\"",
-	"\"Ashnal\"",
-	"\"filpAM\"",
-	"\"FlykeSpice\"",
-	"\"Hannu Hanhi\"",
-	"\"himie\"",
-	"\"JugadorXEI\"",
-	"\"Kimberly\"",
-	"\"Lighto97\"",
-	"\"Lonsfor\"",
-	"\"mazmazz\"",
-	"\"minenice\"",
-	"\"Shuffle\"",
-	"\"Snu\"",
-	"\"X.organic\"",
-	"",
-	"\1Lead Artists",
-	"Desmond \"Blade\" DesJardins",
-	"\"VelocitOni\"",
-	"",
-	"\1Support Artists",
-	"Sally \"TehRealSalt\" Cochenour",
-	"\"Chengi\"",
-	"\"Chrispy\"",
-	"Sherman \"CoatRack\" DesJardins",
-	"\"DrTapeworm\"",
-	"Jesse \"Jeck Jims\" Emerick",
-	"Wesley \"Charyb\" Gillebaard",
-	"\"Nev3r\"",
-	"Vivian \"toaster\" Grannell",
-	"James \"SeventhSentinel\" Hall",
-	"\"Lat\'\"",
-	"\"rairai104n\"",
-	"\"Tyrannosaur Chao\"",
-	"\"ZarroTsu\"",
-	"",
-	"\1External Artists",
-	"\"1-Up Mason\"",
-	"\"DirkTheHusky\"",
-	"\"LJSTAR\"",
-	"\"MotorRoach\"",
-	"\"Ritz\"",
-	"\"Rob\"",
-	"\"SmithyGNC\"",
-	"\"Snu\"",
-	"\"Spherallic\"",
-	"\"TelosTurntable\"",
-	"\"VAdaPEGA\"",
-	"\"Virt\"",
-	"\"Voltrix\"",
-	"",
-	"\1Sound Design",
-	"James \"SeventhSentinel\" Hall",
-	"Sonic Team",
-	"\"VAdaPEGA\"",
-	"\"VelocitOni\"",
-	"",
-	"\1Original Music",
-	"\"DrTapeworm\"",
-	"Wesley \"Charyb\" Gillebaard",
-	"James \"SeventhSentinel\" Hall",
-	"",
-	"\1Lead Level Design",
-	"\"Blitz-T\"",
-	"Sally \"TehRealSalt\" Cochenour",
-	"Desmond \"Blade\" DesJardins",
-	"Jeffery \"Chromatian\" Scott",
-	"\"Tyrannosaur Chao\"",
-	"",
-	"\1Support Level Design",
-	"\"Chaos Zero 64\"",
-	"\"D00D64\"",
-	"\"DrTapeworm\"",
-	"Paul \"Boinciel\" Clempson",
-	"Sherman \"CoatRack\" DesJardins",
-	"Vivian \"toaster\" Grannell",
-	"\"Gunla\"",
-	"James \"SeventhSentinel\" Hall",
-	"\"Lat\'\"",
-	"\"MK\"",
-	"\"Ninferno\"",
-	"Sean \"Sryder\" Ryder",
-	"\"Ryuspark\"",
-	"\"Simsmagic\"",
-	"Ivo Solarin",
-	"\"SP47\"",
-	"\"TG\"",
-	"\"Victor Rush Turbo\"",
-	"\"ZarroTsu\"",
-	"",
-	"\1Testing",
-	"RKH License holders",
-	"The KCS",
-	"\"CyberIF\"",
-	"\"Dani\"",
-	"Karol \"Fooruman\" D""\x1E""browski", // Dąbrowski, <Sryder> accents in srb2 :ytho:
-	"\"Virt\"",
-	"",
-	"\1Special Thanks",
-	"SEGA",
-	"Sonic Team",
-	"SRB2 & Sonic Team Jr. (www.srb2.org)",
-	"\"Chaos Zero 64\"",
-	"",
-	"\1Produced By",
-	"Kart Krew",
-	"",
-	"\1In Memory of",
-	"\2\"Tyler52\"",
-	NULL
-};
-
 tic_t dscreditsticks = 0;
 
-static INT32 F_FindFirstFreeObj()
+static int32_t F_FindFirstFreeObj()
 {
-    INT32 i = 0;
+    int32_t i = 0;
     for (i = 0; i < MAXMISCOBJS; i++)
     {
         // Found one.
@@ -376,7 +233,7 @@ static INT32 F_FindFirstFreeObj()
     return i;
 }
 
-static void F_SpawnCreditsObject(INT32 id, INT32 x, INT32 y, fixed_t scale, patch_t *patch, INT64 stopat)
+static void F_SpawnCreditsObject(int32_t id, int32_t x, int32_t y, fixed_t scale, patch_t *patch, int64_t stopat)
 {
     dscredits.creditsobj[id].active = true;
 
@@ -389,9 +246,9 @@ static void F_SpawnCreditsObject(INT32 id, INT32 x, INT32 y, fixed_t scale, patc
     dscredits.creditsobj[id].movestop = stopat;
 }
 
-static INT32 F_FindFirstFreePlayer()
+static int32_t F_FindFirstFreePlayer()
 {
-    INT32 i = 0;
+    int32_t i = 0;
     for (i = MAXMISCOBJS; i < MAXDSOBJECTS; i++)
     {
         // Found one.
@@ -404,7 +261,7 @@ static INT32 F_FindFirstFreePlayer()
     return i;
 }
 
-static void F_SpawnCreditsPlayer(INT32 id, INT32 x, INT32 y, fixed_t scale, UINT16 skin, UINT16 color, INT64 stopat)
+static void F_SpawnCreditsPlayer(int32_t id, int32_t x, int32_t y, fixed_t scale, uint16_t skin, uint16_t color, int64_t stopat)
 {
     dscredits.creditsobj[id].active = true;
 
@@ -426,9 +283,9 @@ static fixed_t F_FixedLerp(fixed_t v0, fixed_t v1, fixed_t t)
 
 void F_SecretCreditsTicker(void)
 {
-    UINT16 i;
-    INT32 credskins;
-    UINT16 pskin, pcol;
+    uint16_t i;
+    int32_t credskins;
+    uint16_t pskin, pcol;
 
     if (dscreditsticks < 1)
     {
@@ -463,11 +320,7 @@ void F_SecretCreditsTicker(void)
 
         credskins = CREDSKINCOUNT - 1;
 
-        // SRB2K logo
-        ttbanner = static_cast<patch_t*>(W_CachePatchName("TTKBANNR", PU_PATCH_LOWPRIORITY));
-		ttkart = static_cast<patch_t*>(W_CachePatchName("TTKART", PU_PATCH_LOWPRIORITY));
-		ttcheckers = static_cast<patch_t*>(W_CachePatchName("TTCHECK", PU_PATCH_LOWPRIORITY));
-		ttkflash = static_cast<patch_t*>(W_CachePatchName("TTKFLASH", PU_PATCH_LOWPRIORITY));
+        ttblanoverlay = static_cast<patch_t*>(W_CachePatchName("BKLOGOOV", PU_PATCH_LOWPRIORITY));
 
         // Scenery patches
         dsground = static_cast<patch_t*>(W_CachePatchName("EXCDGND", PU_PATCH_LOWPRIORITY));
@@ -520,12 +373,12 @@ void F_SecretCreditsTicker(void)
         }
 
         // Allocate the rival's skin, if possible.
-        UINT16 grabskins[MAXSKINS];
-        UINT16 rand, rivalskin;
+        uint16_t grabskins[MAXSKINS];
+        uint16_t rand, rivalskin;
 
-        grabskins[0] = R_SkinAvailable(skins[pskin].rivals[0]);
-        grabskins[1] = R_SkinAvailable(skins[pskin].rivals[1]);
-        grabskins[2] = R_SkinAvailable(skins[pskin].rivals[2]);
+        grabskins[0] = R_SkinAvailable(skins[pskin]->rivals[0]);
+        grabskins[1] = R_SkinAvailable(skins[pskin]->rivals[1]);
+        grabskins[2] = R_SkinAvailable(skins[pskin]->rivals[2]);
 
         // Pick a random initial point to find the rival.
         rand = M_RandomKey(SKINRIVALS);
@@ -561,8 +414,8 @@ void F_SecretCreditsTicker(void)
         rival_idx = credskins;
         credits_skins[credskins--] = rivalskin;
 
-        UINT16 usableskins = 0;
-        UINT16 j;
+        uint16_t usableskins = 0;
+        uint16_t j;
 
         for (i = 0; i < numskins; i++)
         {
@@ -602,7 +455,7 @@ void F_SecretCreditsTicker(void)
         {
             // Allocate the remaining skins from the skin list.
             credits_skins[credskins] = grabskins[((rand + credskins) % usableskins)];
-            credits_colors[credskins] = skins[credits_skins[credskins]].prefcolor;
+            credits_colors[credskins] = skins[credits_skins[credskins]]->prefcolor;
             credskins--;
 
             if (credskins < 0)
@@ -651,11 +504,11 @@ void F_SecretCreditsTicker(void)
 
     dscreditsticks++;
 
-    INT32 w = vid.scaledwidth;
-    INT32 h = (vid.height / vid.dup);
+    int32_t w = vid.scaledwidth;
+    int32_t h = (vid.height / vid.dup);
 
-    const INT32 vidxdiff = (w - BASEVIDWIDTH) / 2;
-    const INT32 vidydiff = (h - BASEVIDHEIGHT) / 2;
+    const int32_t vidxdiff = (w - BASEVIDWIDTH) / 2;
+    const int32_t vidydiff = (h - BASEVIDHEIGHT) / 2;
 
     if (dscreditsticks == CREDITSDELAY)
     {
@@ -664,7 +517,7 @@ void F_SecretCreditsTicker(void)
 
         F_SpawnCreditsPlayer(player1_idx + MAXMISCOBJS,
                              (-vidxdiff) + w - 77,
-                             (-vidydiff) + h - (SHORT(dsground->height) >> 1) - 1,
+                             (-vidydiff) + h - (LSBF_SHORT(dsground->height) >> 1) - 1,
                              FRACUNIT >> 1,
                              credits_skins[player1_idx],
                              credits_colors[player1_idx],
@@ -751,12 +604,12 @@ void F_SecretCreditsTicker(void)
 
     if (dscredits.creditsscene > 2)
     {
-        INT16 idx;
+        int16_t idx;
 
         numbuildings = 0;
         numplayerobjs = 0;
 
-        building_delay = static_cast<longtic_t>(std::max(static_cast<INT64>(0), static_cast<INT64>(building_delay) - static_cast<INT64>(elapsed_diff)));
+        building_delay = static_cast<longtic_t>(std::max(static_cast<int64_t>(0), static_cast<int64_t>(building_delay) - static_cast<int64_t>(elapsed_diff)));
 
         if (!building_delay)
         {
@@ -765,8 +618,8 @@ void F_SecretCreditsTicker(void)
             patch_t *bld = dsbuildings[M_RandomKey(NUMDSBUILDINGS)];
 
             F_SpawnCreditsObject(idx,
-                                 (-vidxdiff) - SHORT(bld->width),
-                                 (-vidydiff) + h - (SHORT(dsground->height) >> 1) - SHORT(bld->height),
+                                 (-vidxdiff) - LSBF_SHORT(bld->width),
+                                 (-vidydiff) + h - (LSBF_SHORT(dsground->height) >> 1) - LSBF_SHORT(bld->height),
                                  FRACUNIT,
                                  bld,
                                  INFLONGTICS);
@@ -782,7 +635,7 @@ void F_SecretCreditsTicker(void)
 
         if (spawnplayers)
         {
-            player_delay = static_cast<longtic_t>(std::max(static_cast<INT64>(0), static_cast<INT64>(player_delay) - static_cast<INT64>(elapsed_diff)));
+            player_delay = static_cast<longtic_t>(std::max(static_cast<int64_t>(0), static_cast<int64_t>(player_delay) - static_cast<int64_t>(elapsed_diff)));
 
             if (!player_delay)
             {
@@ -790,7 +643,7 @@ void F_SecretCreditsTicker(void)
 
                 F_SpawnCreditsPlayer(idx,
                                     (-vidxdiff) + w + 128,
-                                    (-vidydiff) + h - (SHORT(dsground->height) >> 1) - 1,
+                                    (-vidydiff) + h - (LSBF_SHORT(dsground->height) >> 1) - 1,
                                     FRACUNIT >> 1,
                                     credits_skins[player_iterate],
                                     credits_colors[player_iterate],
@@ -838,10 +691,10 @@ void F_SecretCreditsTicker(void)
             {
                 F_SpawnCreditsPlayer(rival_idx + MAXMISCOBJS,
                                     (-vidxdiff) + w + 128,
-                                    (-vidydiff) + h - (SHORT(dsground->height) >> 1) - 1,
+                                    (-vidydiff) + h - (LSBF_SHORT(dsground->height) >> 1) - 1,
                                     FRACUNIT >> 1,
                                     credits_skins[rival_idx],
-                                    skins[credits_skins[rival_idx]].prefcolor,
+                                    skins[credits_skins[rival_idx]]->prefcolor,
                                     INFLONGTICS);
 
                 dscredits.creditsobj[rival_idx + MAXMISCOBJS].speed[0] = -RIVALAPPROACH;
@@ -855,9 +708,9 @@ void F_SecretCreditsTicker(void)
             if (dscredits.creditsobj[rival_idx + MAXMISCOBJS].movestop > 0)
             {
                 dscredits.creditsobj[rival_idx + MAXMISCOBJS].movestop = std::max(
-                        static_cast<INT64>(0),
-                        static_cast<INT64>(dscredits.creditsobj[rival_idx + MAXMISCOBJS].movestop) -
-                            static_cast<INT64>(elapsed_diff));
+                        static_cast<int64_t>(0),
+                        static_cast<int64_t>(dscredits.creditsobj[rival_idx + MAXMISCOBJS].movestop) -
+                            static_cast<int64_t>(elapsed_diff));
 
                 if (!dscredits.creditsobj[rival_idx + MAXMISCOBJS].movestop)
                 {
@@ -902,7 +755,7 @@ void F_SecretCreditsTicker(void)
             idx = F_FindFirstFreePlayer();
             F_SpawnCreditsPlayer(idx,
                                  (-vidxdiff) + w + 128,
-                                 (-vidydiff) + h - (SHORT(dsground->height) >> 1) - 1,
+                                 (-vidydiff) + h - (LSBF_SHORT(dsground->height) >> 1) - 1,
                                  FRACUNIT >> 1,
                                  credits_skins[player_iterate],
                                  credits_colors[player_iterate],
@@ -928,7 +781,7 @@ void F_SecretCreditsTicker(void)
 
             F_SpawnCreditsPlayer(idx,
                                  (-vidxdiff) + w + 128,
-                                 (-vidydiff) + h - (SHORT(dsground->height) >> 1) - 1,
+                                 (-vidydiff) + h - (LSBF_SHORT(dsground->height) >> 1) - 1,
                                  FRACUNIT >> 1,
                                  credits_skins[special_idx],
                                  credits_colors[special_idx],
@@ -991,7 +844,7 @@ void F_SecretCreditsTicker(void)
 
                     F_SpawnCreditsPlayer(idx,
                                         (-vidxdiff) - 128,
-                                        (-vidydiff) + h - (SHORT(dsground->height) >> 1) - 1,
+                                        (-vidydiff) + h - (LSBF_SHORT(dsground->height) >> 1) - 1,
                                         FRACUNIT >> 1,
                                         credits_skins[player_iterate],
                                         credits_colors[player_iterate],
@@ -1051,9 +904,9 @@ void F_SecretCreditsTicker(void)
             if (dscredits.creditsobj[i].movestop > 0)
             {
                 dscredits.creditsobj[i].movestop = std::max(
-                        static_cast<INT64>(0),
-                        static_cast<INT64>(dscredits.creditsobj[i].movestop) -
-                            static_cast<INT64>(elapsed_diff));
+                        static_cast<int64_t>(0),
+                        static_cast<int64_t>(dscredits.creditsobj[i].movestop) -
+                            static_cast<int64_t>(elapsed_diff));
 
                 if (!dscredits.creditsobj[i].movestop)
                 {
@@ -1065,9 +918,9 @@ void F_SecretCreditsTicker(void)
             if (dscredits.creditsobj[i].movestart > 0)
             {
                 dscredits.creditsobj[i].movestart = std::max(
-                        static_cast<INT64>(0),
-                        static_cast<INT64>(dscredits.creditsobj[i].movestart) -
-                            static_cast<INT64>(elapsed_diff));
+                        static_cast<int64_t>(0),
+                        static_cast<int64_t>(dscredits.creditsobj[i].movestart) -
+                            static_cast<int64_t>(elapsed_diff));
 
                 if (!dscredits.creditsobj[i].movestart)
                 {
@@ -1115,6 +968,7 @@ void F_SecretCreditsTicker(void)
     // After ALL THAT, check if the credits are finished.
     if (dscredits.creditsscene >= LASTSCENE)
     {
+        sawfullcredits = true;
         F_StartGameEvaluation();
     }
     
@@ -1157,11 +1011,11 @@ void F_SecretCreditsTicker(void)
 #define absmod(x,y) ((abs(x) % y) * sign(x))
 
 // Repeats horizontally until it reaches across the screen.
-static void F_DrawBannerPatch(fixed_t x, fixed_t y, fixed_t scale, INT32 scrn, patch_t *patch, const UINT8 *colormap)
+static void F_DrawBannerPatch(fixed_t x, fixed_t y, fixed_t scale, int32_t scrn, patch_t *patch, const uint8_t *colormap)
 {
     fixed_t w = vid.scaledwidth;
     fixed_t vidxdiff = ((w - BASEVIDWIDTH) << FRACBITS) / 2;
-    fixed_t pw = (static_cast<fixed_t>(SHORT(patch->width)) * scale);
+    fixed_t pw = (static_cast<fixed_t>(LSBF_SHORT(patch->width)) * scale);
 
     fixed_t xx = ((-vidxdiff + absmod(x * FRACUNIT, pw)) - (pw << 1));
     
@@ -1175,18 +1029,18 @@ static void F_DrawBannerPatch(fixed_t x, fixed_t y, fixed_t scale, INT32 scrn, p
 #undef sign
 
 // returns false if the character couldn't be rendered
-static boolean M_DrawCharacterSprite(INT16 x, INT16 y, fixed_t scale, UINT8 fade, INT16 skin, UINT8 spr2, UINT8 rotation, UINT32 frame, INT32 addflags, UINT8 *colormap)
+static dboolean M_DrawCharacterSprite(int16_t x, int16_t y, fixed_t scale, uint8_t fade, int16_t skin, uint8_t spr2, uint8_t rotation, uint32_t frame, int32_t addflags, uint8_t *colormap)
 {
-	UINT8 spr;
+	uint8_t spr;
 	spritedef_t *sprdef;
 	spriteframe_t *sprframe;
 	patch_t *sprpatch;
 
-	spr = P_GetSkinSprite2(&skins[skin], spr2, NULL);
-	sprdef = &skins[skin].sprites[spr];
+	spr = P_GetSkinSprite2(skins[skin], spr2, NULL);
+	sprdef = &skins[skin]->sprites[spr];
 
-    UINT8 *fademap = R_GetTranslationColormap(TC_BLINK, SKINCOLOR_BLACK, GTC_MENUCACHE);
-    INT16 fadealpha = 10 - fade;
+    uint8_t *fademap = R_GetTranslationColormap(TC_BLINK, SKINCOLOR_BLACK, GTC_MENUCACHE);
+    int16_t fadealpha = 10 - fade;
 
 	if (!sprdef->numframes) // No frames ??
 		return false; // Can't render!
@@ -1201,18 +1055,18 @@ static boolean M_DrawCharacterSprite(INT16 x, INT16 y, fixed_t scale, UINT8 fade
 		addflags ^= V_FLIP; // This sprite is left/right flipped!
 	}
 
-	if ((skins[skin].highresscale != FRACUNIT)||(scale != FRACUNIT))
+	if ((skins[skin]->highresscale != FRACUNIT)||(scale != FRACUNIT))
 	{
 		V_DrawFixedPatch(x<<FRACBITS,
 					y<<FRACBITS,
-					FixedMul(scale, skins[skin].highresscale),
+					FixedMul(scale, skins[skin]->highresscale),
 					addflags, sprpatch, colormap);
 
         if (fadealpha < 10)
         {
             V_DrawFixedPatch(x<<FRACBITS,
 					y<<FRACBITS,
-					FixedMul(scale, skins[skin].highresscale),
+					FixedMul(scale, skins[skin]->highresscale),
 					addflags|(fadealpha << V_ALPHASHIFT), sprpatch, fademap);
         }
 	}
@@ -1232,9 +1086,9 @@ static boolean M_DrawCharacterSprite(INT16 x, INT16 y, fixed_t scale, UINT8 fade
 
 static void F_DrawCreditsObjects()
 {
-    INT32 ticker = FixedMul(TICRATE, UsecToFixed(elapsed));
+    int32_t ticker = FixedMul(TICRATE, UsecToFixed(elapsed));
 
-    INT32 i;
+    int32_t i;
     for (i = 0; i < MAXDSOBJECTS + DSUNIQUEPLAYERS; i++)
     {
         if (!dscredits.creditsobj[i].active)
@@ -1246,15 +1100,15 @@ static void F_DrawCreditsObjects()
         {
             // Player object.
             //char debug[256];
-            UINT8 *colormap = R_GetTranslationColormap(dscredits.creditsobj[i].skin,
+            uint8_t *colormap = R_GetTranslationColormap(dscredits.creditsobj[i].skin,
                                                        static_cast<skincolornum_t>(dscredits.creditsobj[i].color),
                                                        GTC_MENUCACHE);
 
-            /*sprintf(debug,
+            /*snprintf(debug, sizeof(debug),
                 "xspd: %f\nstopat: %d\nspinout: %d\n",
                 FIXED_TO_FLOAT(CreditsScrollFx((elapsed_diff), dscredits.creditsobj[i].speed[0])),
                 dscredits.creditsobj[i].movestop,
-                static_cast<UINT8>(dscredits.creditsobj[i].spinout));*/
+                static_cast<uint8_t>(dscredits.creditsobj[i].spinout));*/
 
             M_DrawCharacterSprite(dscredits.creditsobj[i].position[0] >> FRACBITS,
                                   dscredits.creditsobj[i].position[1] >> FRACBITS,
@@ -1290,10 +1144,10 @@ static void F_DrawCreditsArea(fixed_t y_root, fixed_t height, fixed_t xdiff)
     y = y_root;
 
     // Store the ground area
-    y -= static_cast<fixed_t>(SHORT(dsground->height) >> 1);
+    y -= static_cast<fixed_t>(LSBF_SHORT(dsground->height) >> 1);
     ground_y = sky_y = y;
 
-    sky_y -= static_cast<fixed_t>(SHORT(dssky->height) >> 1);
+    sky_y -= static_cast<fixed_t>(LSBF_SHORT(dssky->height) >> 1);
 
     // Draw the sky
     F_DrawBannerPatch(scene_scroll[0] >> 1, sky_y, FRACUNIT >> 1, 0, dssky, NULL);
@@ -1301,7 +1155,7 @@ static void F_DrawCreditsArea(fixed_t y_root, fixed_t height, fixed_t xdiff)
     // Draw Tyler
     if (tylermemoriam)
     {
-        V_DrawPatch(-xdiff - SHORT(tylergag->width) + ((tylerscroll * 3) >> 1), ground_y - (height >> 1), V_TRANSLUCENT, tylergag);
+        V_DrawPatch(-xdiff - LSBF_SHORT(tylergag->width) + ((tylerscroll * 3) >> 1), ground_y - (height >> 1), V_TRANSLUCENT, tylergag);
     }
 
     // Draw the game objects (buildings, players)
@@ -1310,7 +1164,7 @@ static void F_DrawCreditsArea(fixed_t y_root, fixed_t height, fixed_t xdiff)
     // Draw the ground and grass
     F_DrawBannerPatch(scene_scroll[0], ground_y, FRACUNIT >> 1, 0, dsground, NULL);
 
-    ground_y -= static_cast<fixed_t>(SHORT(dsgrass->height) >> 1);
+    ground_y -= static_cast<fixed_t>(LSBF_SHORT(dsgrass->height) >> 1);
 
     F_DrawBannerPatch(scene_scroll[0], ground_y, FRACUNIT >> 1, 0, dsgrass, NULL);
 }
@@ -1318,62 +1172,32 @@ static void F_DrawCreditsArea(fixed_t y_root, fixed_t height, fixed_t xdiff)
 // Not really "fake" considering this is the actual title sequence.
 static void F_FakeTitleScreen(tic_t count)
 {
-    INT32 w, h;
+    int32_t transval = CLAMP((count - 50)>>1, 0, 10);
+    int32_t alphaflags = (transval<<V_ALPHASHIFT);
 
-    w = vid.scaledwidth;
-    h = (vid.height / vid.dup);
-
-    const INT32 vidxdiff = (w - BASEVIDWIDTH) / 2;
-    const INT32 vidydiff = (h - BASEVIDHEIGHT) / 2;
-
-	if (count < 50)
-	{
-        V_DrawSmallScaledPatch(84, 36, 0, ttbanner);
-
-        if (count >= 20)
-            V_DrawSmallScaledPatch(84, 87, 0, ttkart);
-        else if (count >= 10)
-            V_DrawSciencePatch((84<<FRACBITS) - 18*(((20 - count)<<FRACBITS) - R_GetTimeFrac(RTF_MENU)), 87<<FRACBITS, 0, ttkart, FRACUNIT/2);
-	}
-	else if (count < 52)
-	{
-		V_DrawFill(-vidxdiff - 2, -vidydiff - 2, w + 2, h + 2, 0);
-		V_DrawSmallScaledPatch(84, 36, 0, ttkflash);
-	}
-	else
-	{
-		INT32 transval = 0;
-
-		if (count <= (50+(9<<1)))
-			transval = (count - 50)>>1;
-
-		if (transval)
-        {
-            V_DrawFill(-vidxdiff - 2, -vidydiff - 2, w + 2, h + 2, ((10 - transval) << V_ALPHASHIFT)|0);
-        }
-
-        V_DrawSmallScaledPatch(84, 36, 0, ttbanner);
-
-		V_DrawSmallScaledPatch(84, 87, 0, ttkart);
-
-		if (!transval)
-			return;
-
-		V_DrawSmallScaledPatch(84, 36, transval<<V_ALPHASHIFT, ttkflash);
-	}
+    if (transval && (10 - transval))
+    {
+        V_DrawFadeScreen(0, 10 - transval);
+    }
+    
+    F_DrawCompositeGameLogo(count - 25, 48);
+    if (alphaflags)
+    {
+        V_DrawFixedPatch(30<<FRACBITS, 64<<FRACBITS, FRACUNIT, V_SNAPTOTOP|V_ADD|alphaflags, ttblanoverlay, NULL);
+    }
 }
 
 void F_SecretCreditsDrawer(void)
 {
-    INT32 alpha = 0, titlealpha = 0, titlefade = 0;
-    INT32 w, h;
-    UINT8 bgcolor = 31;
+    int32_t alpha = 0, titlealpha = 0, titlefade = 0;
+    int32_t w, h;
+    uint8_t bgcolor = 31;
 
     w = vid.scaledwidth;
     h = (vid.height / vid.dup);
 
-    const INT32 vidxdiff = (w - BASEVIDWIDTH) / 2;
-    const INT32 vidydiff = (h - BASEVIDHEIGHT) / 2;
+    const int32_t vidxdiff = (w - BASEVIDWIDTH) / 2;
+    const int32_t vidydiff = (h - BASEVIDHEIGHT) / 2;
 
     if (!dscredits_running)
     {
@@ -1422,11 +1246,7 @@ void F_SecretCreditsDrawer(void)
         V_DrawFill(-vidxdiff - 2, -vidydiff - 2, w + 2, h + 2, ((10 - alpha) << V_ALPHASHIFT)|31);
     }
 
-    if ((titlealpha) && (dscredits.creditsscene < 18))
-    {
-        V_DrawSmallScaledPatch(84, 36, ((10 - titlealpha) << V_ALPHASHIFT), ttbanner);
-    }
-    else if (dscredits.creditsscene >= 18)
+    if (dscredits.creditsscene >= 18)
     {
         tic_t fakefinalecount = static_cast<tic_t>(std::max(static_cast<longtic_t>(0),
                                                             elapsed - creditstimings[17]) /
@@ -1440,9 +1260,37 @@ void F_SecretCreditsDrawer(void)
         }
     }
 
-    INT32 y, i;
+    int32_t y, i;
     // The credits text overlays everything.
     if ((dscredits.creditsscene > 1) && (dscredits.creditsscene < 8))
+    {
+        y = ((BASEVIDHEIGHT + vidydiff) << FRACBITS) -
+            FixedMul(blancredits_height + (h << FRACBITS), std::min(std::max(blancredits_start, elapsed) - blancredits_start, blancredits_end) / blancredits_dividend);
+
+        // Draw credits text on top
+        for (i = 0; blancredits[i]; i++)
+        {
+            switch(blancredits[i][0])
+            {
+            case 0:
+                y += 50<<FRACBITS;
+                break;
+            case 1:
+                if (y>>FRACBITS > -(10 + vidydiff))
+                    V_DrawString(8 - vidxdiff, y >> FRACBITS, V_ORANGEMAP, &blancredits[i][1]);
+                y += 16<<FRACBITS;
+                break;
+            default:
+                if (y>>FRACBITS > -(10 + vidydiff))
+                    V_DrawRightAlignedThinString(248 - vidxdiff, y >> FRACBITS, V_ALLOWLOWERCASE, blancredits[i]);
+                y += 20<<FRACBITS;
+                break;
+            }
+            if (((y>>FRACBITS) * vid.dup) > vid.height)
+                break;
+        }
+    }
+    else if (dscredits.creditsscene > 7)
     {
         y = ((BASEVIDHEIGHT + vidydiff) << FRACBITS) -
             FixedMul(kartcredits_height + (h << FRACBITS), std::min(std::max(kartcredits_start, elapsed) - kartcredits_start, kartcredits_end) / kartcredits_dividend);
@@ -1477,38 +1325,10 @@ void F_SecretCreditsDrawer(void)
                 break;
         }
     }
-    else if (dscredits.creditsscene > 7)
-    {
-        y = ((BASEVIDHEIGHT + vidydiff) << FRACBITS) -
-            FixedMul(blancredits_height + (h << FRACBITS), std::min(std::max(blancredits_start, elapsed) - blancredits_start, blancredits_end) / blancredits_dividend);
-
-        // Draw credits text on top
-        for (i = 0; blancredits[i]; i++)
-        {
-            switch(blancredits[i][0])
-            {
-            case 0:
-                y += 50<<FRACBITS;
-                break;
-            case 1:
-                if (y>>FRACBITS > -(10 + vidydiff))
-                    V_DrawString(8 - vidxdiff, y >> FRACBITS, V_ORANGEMAP, &blancredits[i][1]);
-                y += 16<<FRACBITS;
-                break;
-            default:
-                if (y>>FRACBITS > -(10 + vidydiff))
-                    V_DrawRightAlignedThinString(248 - vidxdiff, y >> FRACBITS, V_ALLOWLOWERCASE, blancredits[i]);
-                y += 20<<FRACBITS;
-                break;
-            }
-            if (((y>>FRACBITS) * vid.dup) > vid.height)
-                break;
-        }
-    }
 
     /*char debug[256];
 
-    sprintf(debug,"Tics: %d\n",static_cast<tic_t>(elapsed / MICROSEC_TICS));
+    snprintf(debug, sizeof(debug), "Tics: %d\n",static_cast<tic_t>(elapsed / MICROSEC_TICS));
 
     V_DrawRightAlignedThinString(-vidxdiff + w, -vidydiff, V_ALLOWLOWERCASE, debug);*/
 }

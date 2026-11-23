@@ -95,7 +95,7 @@ void P_RunCachedActions(void)
 	}
 }
 
-void P_AddCachedAction(mobj_t *mobj, INT32 statenum)
+void P_AddCachedAction(mobj_t *mobj, int32_t statenum)
 {
 	actioncache_t *newaction = Z_Calloc(sizeof(actioncache_t), PU_LEVEL, NULL);
 	newaction->mobj = mobj;
@@ -106,11 +106,11 @@ void P_AddCachedAction(mobj_t *mobj, INT32 statenum)
 	actioncachehead.prev = newaction;
 }
 
-static inline INT32 randomframe (mobj_t *mobj, INT32 n)
+static inline int32_t randomframe (mobj_t *mobj, int32_t n)
 {
 	// Only mobj thinkers should use synced RNG
 	if (mobj->thinker.function == (actionf_p1)P_MobjThinker)
-		return P_RandomKey(n);
+		return P_RandomKey(PR_RANDOMANIM, n);
 	else
 		return M_RandomKey(n);
 }
@@ -120,8 +120,8 @@ static inline INT32 randomframe (mobj_t *mobj, INT32 n)
 //
 static void P_SetupStateAnimation(mobj_t *mobj, state_t *st)
 {
-	INT32 animlength = (mobj->sprite == SPR_PLAY && mobj->skin)
-		? (INT32)(((skin_t *)mobj->skin)->sprites[mobj->sprite2].numframes) - 1
+	int32_t animlength = (mobj->sprite == SPR_PLAY && mobj->skin)
+		? (int32_t)(((skin_t *)mobj->skin)->sprites[mobj->sprite2].numframes) - 1
 		: st->var1;
 
 	if (!(st->frame & FF_ANIMATE))
@@ -133,7 +133,7 @@ static void P_SetupStateAnimation(mobj_t *mobj, state_t *st)
 		return; // Crash/stupidity prevention
 	}
 
-	mobj->anim_duration = (UINT16)st->var2;
+	mobj->anim_duration = (uint16_t)st->var2;
 
 	if (st->frame & FF_GLOBALANIM)
 	{
@@ -158,13 +158,13 @@ FUNCINLINE static ATTRINLINE void P_CycleStateAnimation(mobj_t *mobj)
 	if (!(mobj->frame & FF_ANIMATE) || --mobj->anim_duration != 0)
 		return;
 
-	mobj->anim_duration = (UINT16)mobj->state->var2;
+	mobj->anim_duration = (uint16_t)mobj->state->var2;
 
 	if (mobj->sprite != SPR_PLAY)
 	{
-		const UINT8 start = mobj->state->frame & FF_FRAMEMASK;
+		const uint8_t start = mobj->state->frame & FF_FRAMEMASK;
 
-		UINT8 frame = mobj->frame & FF_FRAMEMASK;
+		uint8_t frame = mobj->frame & FF_FRAMEMASK;
 
 		// compare the current sprite frame to the one we started from
 		// if more than var1 away from it, swap back to the original
@@ -178,7 +178,7 @@ FUNCINLINE static ATTRINLINE void P_CycleStateAnimation(mobj_t *mobj)
 	}
 
 	// sprite2 version of above
-	if (mobj->skin && (((++mobj->frame) & FF_FRAMEMASK) >= (UINT32)(((skin_t *)mobj->skin)->sprites[mobj->sprite2].numframes)))
+	if (mobj->skin && (((++mobj->frame) & FF_FRAMEMASK) >= (uint32_t)(((skin_t *)mobj->skin)->sprites[mobj->sprite2].numframes)))
 		mobj->frame &= ~FF_FRAMEMASK;
 }
 
@@ -230,7 +230,7 @@ static void P_CyclePlayerMobjState(mobj_t *mobj)
 //
 // Separate from P_SetMobjState because of the flashing check and Super states
 //
-boolean P_SetPlayerMobjState(mobj_t *mobj, statenum_t state)
+dboolean P_SetPlayerMobjState(mobj_t *mobj, statenum_t state)
 {
 	state_t *st;
 	player_t *player = mobj->player;
@@ -238,7 +238,7 @@ boolean P_SetPlayerMobjState(mobj_t *mobj, statenum_t state)
 	// remember states seen, to detect cycles:
 	static statenum_t seenstate_tab[NUMSTATES]; // fast transition table
 	statenum_t *seenstate = seenstate_tab; // pointer to table
-	static INT32 recursion; // detects recursion
+	static int32_t recursion; // detects recursion
 	statenum_t i; // initial state
 	statenum_t tempstate[NUMSTATES]; // for use with recursion
 
@@ -317,8 +317,8 @@ boolean P_SetPlayerMobjState(mobj_t *mobj, statenum_t state)
 		if (st->sprite == SPR_PLAY)
 		{
 			skin_t *skin = ((skin_t *)mobj->skin);
-			UINT16 frame = (mobj->frame & FF_FRAMEMASK)+1;
-			UINT8 numframes, spr2;
+			uint16_t frame = (mobj->frame & FF_FRAMEMASK)+1;
+			uint8_t numframes, spr2;
 
 			if (skin)
 			{
@@ -339,7 +339,7 @@ boolean P_SetPlayerMobjState(mobj_t *mobj, statenum_t state)
 			}
 			else if (mobj->sprite2 != spr2)
 			{
-				if ((st->frame & FF_SPR2MIDSTART) && numframes && P_RandomChance(FRACUNIT/2))
+				if ((st->frame & FF_SPR2MIDSTART) && numframes && P_RandomChance(PR_RANDOMANIM, FRACUNIT/2))
 					frame = numframes/2;
 				else
 					frame = 0;
@@ -408,14 +408,14 @@ boolean P_SetPlayerMobjState(mobj_t *mobj, statenum_t state)
 }
 
 
-boolean P_SetMobjState(mobj_t *mobj, statenum_t state)
+dboolean P_SetMobjState(mobj_t *mobj, statenum_t state)
 {
 	state_t *st;
 
 	// remember states seen, to detect cycles:
 	static statenum_t seenstate_tab[NUMSTATES]; // fast transition table
 	statenum_t *seenstate = seenstate_tab; // pointer to table
-	static INT32 recursion; // detects recursion
+	static int32_t recursion; // detects recursion
 	statenum_t i = state; // initial state
 	statenum_t tempstate[NUMSTATES]; // for use with recursion
 
@@ -443,8 +443,8 @@ boolean P_SetMobjState(mobj_t *mobj, statenum_t state)
 		if (st->sprite == SPR_PLAY)
 		{
 			skin_t *skin = ((skin_t *)mobj->skin);
-			UINT16 frame = (mobj->frame & FF_FRAMEMASK)+1;
-			UINT8 numframes, spr2;
+			uint16_t frame = (mobj->frame & FF_FRAMEMASK)+1;
+			uint8_t numframes, spr2;
 
 			if (skin)
 			{
@@ -465,7 +465,7 @@ boolean P_SetMobjState(mobj_t *mobj, statenum_t state)
 			}
 			else if (mobj->sprite2 != spr2)
 			{
-				if ((st->frame & FF_SPR2MIDSTART) && numframes && P_RandomChance(FRACUNIT/2))
+				if ((st->frame & FF_SPR2MIDSTART) && numframes && P_RandomChance(PR_RANDOMANIM, FRACUNIT/2))
 					frame = numframes/2;
 				else
 					frame = 0;
@@ -536,7 +536,7 @@ boolean P_SetMobjState(mobj_t *mobj, statenum_t state)
 //
 //----------------------------------------------------------------------------
 
-boolean P_SetMobjStateNF(mobj_t *mobj, statenum_t state)
+dboolean P_SetMobjStateNF(mobj_t *mobj, statenum_t state)
 {
 	state_t *st;
 
@@ -555,7 +555,7 @@ boolean P_SetMobjStateNF(mobj_t *mobj, statenum_t state)
 	return true;
 }
 
-static boolean P_SetPrecipMobjState(precipmobj_t *mobj, statenum_t state)
+static dboolean P_SetPrecipMobjState(precipmobj_t *mobj, statenum_t state)
 {
 	state_t *st;
 
@@ -579,7 +579,7 @@ static boolean P_SetPrecipMobjState(precipmobj_t *mobj, statenum_t state)
 //
 // Special utility to return +1 or -1 depending on mobj's gravity
 //
-SINT8 P_MobjFlip(mobj_t *mobj)
+int8_t P_MobjFlip(mobj_t *mobj)
 {
 	if (mobj && mobj->eflags & MFE_VERTICALFLIP)
 		return -1;
@@ -613,7 +613,7 @@ void P_ExplodeMissile(mobj_t *mo)
 // P_InsideANonSolidFFloor
 //
 // Returns TRUE if mobj is inside a non-solid 3d floor.
-boolean P_InsideANonSolidFFloor(mobj_t *mobj, ffloor_t *rover)
+dboolean P_InsideANonSolidFFloor(mobj_t *mobj, ffloor_t *rover)
 {
 	fixed_t topheight, bottomheight;
 	if (!(rover->fofflags & FOF_EXISTS))
@@ -641,7 +641,7 @@ boolean P_InsideANonSolidFFloor(mobj_t *mobj, ffloor_t *rover)
 // Supply boundsec ONLY when checking for specials! It should be the "in-level" sector, and sector the control sector (if separate).
 // If set, then this function will iterate through boundsec's linedefs to find the highest contact point on the slope. Non-special-checking
 // usage will handle that later.
-static fixed_t HighestOnLine(fixed_t radius, fixed_t x, fixed_t y, const line_t *line, const pslope_t *slope, boolean actuallylowest)
+static fixed_t HighestOnLine(fixed_t radius, fixed_t x, fixed_t y, const line_t *line, const pslope_t *slope, dboolean actuallylowest)
 {
 	// Alright, so we're sitting on a line that contains our slope sector, and need to figure out the highest point we're touching...
 	// The solution is simple! Get the line's vertices, and pull each one in along its line until it touches the object's bounding box
@@ -739,7 +739,7 @@ static fixed_t HighestOnLine(fixed_t radius, fixed_t x, fixed_t y, const line_t 
 		);
 }
 
-fixed_t P_MobjFloorZ(const mobj_t *mobj, const sector_t *sector, const sector_t *boundsec, fixed_t x, fixed_t y, const line_t *line, boolean lowest, boolean perfect)
+fixed_t P_MobjFloorZ(const mobj_t *mobj, const sector_t *sector, const sector_t *boundsec, fixed_t x, fixed_t y, const line_t *line, dboolean lowest, dboolean perfect)
 {
 	I_Assert(mobj != NULL);
 	I_Assert(sector != NULL);
@@ -816,7 +816,7 @@ fixed_t P_MobjFloorZ(const mobj_t *mobj, const sector_t *sector, const sector_t 
 		return sector->floorheight;
 }
 
-fixed_t P_MobjCeilingZ(const mobj_t *mobj, const sector_t *sector, const sector_t *boundsec, fixed_t x, fixed_t y, const line_t *line, boolean lowest, boolean perfect)
+fixed_t P_MobjCeilingZ(const mobj_t *mobj, const sector_t *sector, const sector_t *boundsec, fixed_t x, fixed_t y, const line_t *line, dboolean lowest, dboolean perfect)
 {
 	I_Assert(mobj != NULL);
 	I_Assert(sector != NULL);
@@ -894,7 +894,7 @@ fixed_t P_MobjCeilingZ(const mobj_t *mobj, const sector_t *sector, const sector_
 }
 
 // Now do the same as all above, but for cameras because apparently cameras are special?
-fixed_t P_CameraFloorZ(camera_t *mobj, sector_t *sector, sector_t *boundsec, fixed_t x, fixed_t y, line_t *line, boolean lowest, boolean perfect)
+fixed_t P_CameraFloorZ(camera_t *mobj, sector_t *sector, sector_t *boundsec, fixed_t x, fixed_t y, line_t *line, dboolean lowest, dboolean perfect)
 {
 	I_Assert(mobj != NULL);
 	I_Assert(sector != NULL);
@@ -971,7 +971,7 @@ fixed_t P_CameraFloorZ(camera_t *mobj, sector_t *sector, sector_t *boundsec, fix
 		return sector->floorheight;
 }
 
-fixed_t P_CameraCeilingZ(camera_t *mobj, sector_t *sector, sector_t *boundsec, fixed_t x, fixed_t y, line_t *line, boolean lowest, boolean perfect)
+fixed_t P_CameraCeilingZ(camera_t *mobj, sector_t *sector, sector_t *boundsec, fixed_t x, fixed_t y, line_t *line, dboolean lowest, dboolean perfect)
 {
 	I_Assert(mobj != NULL);
 	I_Assert(sector != NULL);
@@ -1049,11 +1049,11 @@ fixed_t P_CameraCeilingZ(camera_t *mobj, sector_t *sector, sector_t *boundsec, f
 }
 
 
-INT32 P_FloorPicAtPos(fixed_t x, fixed_t y, fixed_t z, fixed_t height)
+int32_t P_FloorPicAtPos(fixed_t x, fixed_t y, fixed_t z, fixed_t height)
 {
 	sector_t *sector = R_PointInSubsector(x, y)->sector;
 
-	INT32 floorpic = sector->floorpic;
+	int32_t floorpic = sector->floorpic;
 
 	if (sector->ffloors)
 	{
@@ -1090,7 +1090,7 @@ static void P_PlayerFlip(mobj_t *mo)
 
 	if (mo->player->pflags & PF_FLIPCAM)
 	{
-		UINT8 i;
+		uint8_t i;
 
 		mo->player->aiming = InvAngle(mo->player->aiming);
 
@@ -1109,7 +1109,7 @@ static void P_PlayerFlip(mobj_t *mo)
 		}
 	}
 
-	G_GhostAddFlip((INT32) (mo->player - players));
+	G_GhostAddFlip((int32_t) (mo->player - players));
 	// Flip aiming to match!
 }
 
@@ -1118,8 +1118,8 @@ fixed_t P_GetMobjGravity(mobj_t *mo)
 	fixed_t gravityadd = 0;
 	fixed_t gravitymul = FRACUNIT;
 	sector_t *gravsector = NULL; // Custom gravity
-	boolean goopgravity = false;
-	boolean wasflip;
+	dboolean goopgravity = false;
+	dboolean wasflip;
 
 	I_Assert(mo != NULL);
 	I_Assert(!P_MobjWasRemoved(mo));
@@ -1296,7 +1296,7 @@ fixed_t P_GetMobjGravity(mobj_t *mo)
 // of the object. If affect is true,
 // a gravity force will be applied.
 //
-void P_CheckGravity(mobj_t *mo, boolean affect)
+void P_CheckGravity(mobj_t *mo, dboolean affect)
 {
 	fixed_t gravityadd = P_GetMobjGravity(mo);
 
@@ -1316,6 +1316,41 @@ void P_CheckGravity(mobj_t *mo, boolean affect)
 //
 // P_SetPitchRollFromSlope
 //
+#define SLOPEROLL_DIV (4)
+void P_UpdatePitchRollFromSlope(mobj_t *mo, pslope_t *slope)
+{
+	angle_t an;
+	if (slope)
+	{
+		fixed_t tempz = slope->normal.z;
+		fixed_t tempy = slope->normal.y;
+		fixed_t tempx = slope->normal.x;
+		fixed_t tempangle = 0;
+
+		// pitch
+		tempangle = R_PointToAngle2(0, 0, FixedSqrt(FixedMul(tempy, tempy) + FixedMul(tempz, tempz)), tempx);
+		an = (int32_t)((angle_t)tempangle - mo->slopepitch) / SLOPEROLL_DIV;
+		mo->slopepitch = an ? mo->slopepitch + an : (angle_t)tempangle;
+		
+		// roll
+		tempangle = R_PointToAngle2(0, 0, tempz, tempy);
+		an = (int32_t)((angle_t)tempangle - mo->sloperoll) / SLOPEROLL_DIV;
+		mo->sloperoll = an ? mo->sloperoll + an : (angle_t)tempangle;
+	}
+	else if (P_IsObjectOnGround(mo))
+	{
+		// pitch
+		an = (int32_t)(-mo->slopepitch) / SLOPEROLL_DIV;
+		mo->slopepitch = an ? mo->slopepitch + an : 0;
+		
+		// roll
+		an = (int32_t)(-mo->sloperoll) / SLOPEROLL_DIV;
+		mo->sloperoll = an ? mo->sloperoll + an : 0;
+	}
+	mo->pitch = mo->roll = 0;
+}
+#undef SLOPEROLL_DIV
+
 void P_SetPitchRollFromSlope(mobj_t *mo, pslope_t *slope)
 {
 	if (slope)
@@ -1541,7 +1576,7 @@ bustupdone:
 //
 // P_CheckSkyHit
 //
-static boolean P_CheckSkyHit(mobj_t *mo)
+static dboolean P_CheckSkyHit(mobj_t *mo)
 {
 	if (g_tm.ceilingline && g_tm.ceilingline->backsector
 		&& g_tm.ceilingline->backsector->ceilingpic == skyflatnum
@@ -1553,6 +1588,24 @@ static boolean P_CheckSkyHit(mobj_t *mo)
 	return false;
 }
 
+// P_LostSoulReset
+static dboolean P_SkullFlyReset(mobj_t *mo)
+{
+	if (!mo->momx && !mo->momy && (mo->flags2 & MF2_SKULLFLY))
+	{
+		// the skull slammed into something
+		mo->flags2 &= ~MF2_SKULLFLY;
+		mo->momx = mo->momy = mo->momz = 0;
+
+		// set in 'search new direction' state?
+		if (mo->type != MT_EGGMOBILE)
+			P_SetMobjState(mo, mo->info->spawnstate);
+		
+		return true;
+	}
+	return false;
+}
+
 //
 // P_XYMovement
 //
@@ -1561,7 +1614,7 @@ void P_XYMovement(mobj_t *mo)
 	player_t *player;
 	fixed_t xmove, ymove;
 	fixed_t oldx, oldy; // reducing bobbing/momentum on ice when up against walls
-	boolean moved;
+	dboolean moved;
 	pslope_t *oldslope = NULL;
 	vector3_t slopemom = {0,0,0};
 	fixed_t predictedz = 0;
@@ -1571,21 +1624,7 @@ void P_XYMovement(mobj_t *mo)
 	I_Assert(!P_MobjWasRemoved(mo));
 
 	// if it's stopped
-	if (!mo->momx && !mo->momy)
-	{
-		if (mo->flags2 & MF2_SKULLFLY)
-		{
-			// the skull slammed into something
-			mo->flags2 &= ~MF2_SKULLFLY;
-			mo->momx = mo->momy = mo->momz = 0;
-
-			// set in 'search new direction' state?
-			if (mo->type != MT_EGGMOBILE)
-				P_SetMobjState(mo, mo->info->spawnstate);
-
-			return;
-		}
-	}
+	if (P_SkullFlyReset(mo)) return;
 
 	player = mo->player; //valid only if player avatar
 
@@ -1730,8 +1769,8 @@ void P_XYMovement(mobj_t *mo)
 		}
 		else
 		{
-			boolean walltransfered = false;
-			boolean walltransferok = B_UseWallTransfer(mo);
+			dboolean walltransfered = false;
+			dboolean walltransferok = B_UseWallTransfer(mo);
 			//if (player || mo->flags & MF_SLIDEME|MF_PUSHABLE)
 			if (walltransferok)
 			{ // try to slide along it
@@ -1739,7 +1778,7 @@ void P_XYMovement(mobj_t *mo)
 				pslope_t *transferslope = NULL;
 				fixed_t transfermomz = 0;
 				// Wall transfer part 1.
-				if (oldslope && (P_MobjFlip(mo)*(predictedz - mo->z) > 0)) // Only for moving up (relative to gravity), otherwise there's a failed launch when going down slopes and hitting walls
+				if (oldslope && (P_MobjFlip(mo)*(predictedz - mo->z) > FRACUNIT>>8)) // Only for moving up (relative to gravity), otherwise there's a failed launch when going down slopes and hitting walls
 				{
 					transferslope = ((mo->standingslope) ? mo->standingslope : oldslope);
 					if (((transferslope->zangle < ANGLE_180) ? transferslope->zangle : InvAngle(transferslope->zangle)) >= ANGLE_45) // Prevent some weird stuff going on on shallow slopes.
@@ -1889,7 +1928,6 @@ void P_XYMovement(mobj_t *mo)
 			{
 				// Allow for a bit of sticking - this value can be adjusted later
 				mo->standingslope = oldslope;
-				P_SetPitchRollFromSlope(mo, mo->standingslope);
 				P_SlopeLaunch(mo);
 
 				//CONS_Printf("launched off of slope - ");
@@ -2021,7 +2059,7 @@ void P_SceneryXYMovement(mobj_t *mo)
 // 1 - forces false check for water (rings)
 // 2 - forces false check for water + different quicksand behaviour (scenery)
 //
-void P_AdjustMobjFloorZ_FFloors(mobj_t *mo, sector_t *sector, UINT8 motype)
+void P_AdjustMobjFloorZ_FFloors(mobj_t *mo, sector_t *sector, uint8_t motype)
 {
 	ffloor_t *rover;
 	fixed_t delta1, delta2, thingtop;
@@ -2179,7 +2217,7 @@ void P_RingZMovement(mobj_t *mo)
 	}
 }
 
-boolean P_CheckDeathPitCollide(const mobj_t *mo)
+dboolean P_CheckDeathPitCollide(const mobj_t *mo)
 {
 	I_Assert(mo != NULL);
 	I_Assert(!P_MobjWasRemoved(mo));
@@ -2191,7 +2229,7 @@ boolean P_CheckDeathPitCollide(const mobj_t *mo)
 
 	if (mo->subsector->sector->damagetype == SD_DEATHPIT)
 	{
-		const boolean flipped = (mo->eflags & MFE_VERTICALFLIP);
+		const dboolean flipped = (mo->eflags & MFE_VERTICALFLIP);
 		const sectorflags_t flags = mo->subsector->sector->flags;
 
 		if (((flags & MSF_TRIGGERSPECIAL_HEADBUMP) || !flipped) && (flags & MSF_FLIPSPECIAL_FLOOR))
@@ -2204,7 +2242,7 @@ boolean P_CheckDeathPitCollide(const mobj_t *mo)
 	return false;
 }
 
-boolean P_CheckSolidLava(ffloor_t *rover)
+dboolean P_CheckSolidLava(ffloor_t *rover)
 {
 	if ((rover->fofflags & FOF_SWIMMABLE) && (rover->master->frontsector->damagetype == SD_LAVA))
 	{
@@ -2214,7 +2252,7 @@ boolean P_CheckSolidLava(ffloor_t *rover)
 	return false;
 }
 
-boolean P_CheckDeathPitFOFs(const mobj_t *mo)
+dboolean P_CheckDeathPitFOFs(const mobj_t *mo)
 {
 	if (P_CheckDeathPitCollide(mo))
 		return true;
@@ -2237,11 +2275,11 @@ boolean P_CheckDeathPitFOFs(const mobj_t *mo)
 // P_ZMovement
 // Returns false if the mobj was killed/exploded/removed, true otherwise.
 //
-boolean P_ZMovement(mobj_t *mo)
+dboolean P_ZMovement(mobj_t *mo)
 {
 	fixed_t dist, delta;
-	boolean onground;
-	boolean wasonground;
+	dboolean onground;
+	dboolean wasonground;
 
 	I_Assert(mo != NULL);
 	I_Assert(!P_MobjWasRemoved(mo));
@@ -2467,7 +2505,7 @@ boolean P_ZMovement(mobj_t *mo)
 		if (((mo->eflags & MFE_VERTICALFLIP) ? g_tm.ceilingslope : g_tm.floorslope) && (mo->type != MT_STEAM))
 		{
 			mo->standingslope = (mo->eflags & MFE_VERTICALFLIP) ? g_tm.ceilingslope : g_tm.floorslope;
-			P_SetPitchRollFromSlope(mo, mo->standingslope);
+			// P_SetPitchRollFromSlope(mo, mo->standingslope);
 			P_ReverseQuantizeMomentumToSlope(&mom, mo->standingslope);
 		}
 
@@ -2478,7 +2516,7 @@ boolean P_ZMovement(mobj_t *mo)
 			;
 		else if (mo->type == MT_PLAYER) // only DEAD players
 		{
-			boolean lastdeathbounce = false;
+			dboolean lastdeathbounce = false;
 
 			if (!P_CheckDeathPitFOFs(mo))
 				mom.z = max(56 * mo->scale / 5, -4*mom.z/5);
@@ -2594,12 +2632,12 @@ boolean P_ZMovement(mobj_t *mo)
 							// Give the tumbleweed another random kick if it runs out of steam.
 							mom.z += P_MobjFlip(mo)*FixedMul(6*FRACUNIT, mo->scale);
 
-							if (P_RandomChance(FRACUNIT/2))
+							if (P_RandomChance(PR_FALLINGROCK, FRACUNIT/2))
 								mom.x += FixedMul(6*FRACUNIT, mo->scale);
 							else
 								mom.x -= FixedMul(6*FRACUNIT, mo->scale);
 
-							if (P_RandomChance(FRACUNIT/2))
+							if (P_RandomChance(PR_FALLINGROCK, FRACUNIT/2))
 								mom.y += FixedMul(6*FRACUNIT, mo->scale);
 							else
 								mom.y -= FixedMul(6*FRACUNIT, mo->scale);
@@ -2622,7 +2660,7 @@ boolean P_ZMovement(mobj_t *mo)
 				else if (mo->type == MT_FALLINGROCK)
 				{
 					if (P_MobjFlip(mo)*mom.z > FixedMul(2*FRACUNIT, mo->scale))
-						S_StartSound(mo, mo->info->activesound + P_RandomKey(mo->info->reactiontime));
+						S_StartSound(mo, mo->info->activesound + P_RandomKey(PR_FALLINGROCK, mo->info->reactiontime));
 
 					mom.z /= 2; // Rocks not so bouncy
 
@@ -2771,10 +2809,10 @@ static void P_CheckMarioBlocks(mobj_t *mo)
 }
 
 // Check if we're on a polyobject that triggers a linedef executor.
-static boolean P_PlayerPolyObjectZMovement(mobj_t *mo)
+static dboolean P_PlayerPolyObjectZMovement(mobj_t *mo)
 {
 	msecnode_t *node;
-	boolean stopmovecut = false;
+	dboolean stopmovecut = false;
 
 	if (!numPolyObjects)
 		return false;
@@ -2825,8 +2863,8 @@ static boolean P_PlayerPolyObjectZMovement(mobj_t *mo)
 
 void P_PlayerZMovement(mobj_t *mo)
 {
-	boolean onground;
-	boolean wasonground;
+	dboolean onground;
+	dboolean wasonground;
 
 	I_Assert(mo != NULL);
 	I_Assert(!P_MobjWasRemoved(mo));
@@ -2859,6 +2897,7 @@ void P_PlayerZMovement(mobj_t *mo)
 	if (mo->eflags & MFE_APPLYPMOMZ && !P_IsObjectOnGround(mo))
 	{
 		mo->momz += mo->pmomz;
+		mo->pmomz = 0;
 		mo->eflags &= ~MFE_APPLYPMOMZ;
 	}
 
@@ -2870,14 +2909,6 @@ void P_PlayerZMovement(mobj_t *mo)
 	|| mo->player->playerstate == PST_REBORN)
 		return;
 
-	if (mo->standingslope)
-	{
-		if (mo->flags & MF_NOCLIPHEIGHT)
-			mo->standingslope = NULL;
-		else if (!onground)
-			P_SlopeLaunch(mo);
-	}
-
 	// clip movement
 	if (onground && !(mo->flags & MF_NOCLIPHEIGHT))
 	{
@@ -2888,6 +2919,14 @@ void P_PlayerZMovement(mobj_t *mo)
 		else
 		{
 			mo->z = mo->floorz;
+		}
+
+		if (mo->standingslope)
+		{
+			if (mo->flags & MF_NOCLIPHEIGHT)
+				mo->standingslope = NULL;
+			else if (!onground)
+				P_SlopeLaunch(mo);
 		}
 
 		K_UpdateMobjTerrain(mo, (mo->eflags & MFE_VERTICALFLIP ? g_tm.ceilingpic : g_tm.floorpic));
@@ -2906,7 +2945,7 @@ void P_PlayerZMovement(mobj_t *mo)
 
 		if (P_MobjFlip(mo) * mo->momz < 0) // falling
 		{
-			boolean clipmomz = !(P_CheckDeathPitCollide(mo));
+			dboolean clipmomz = !(P_CheckDeathPitCollide(mo));
 
 			mo->pmomz = 0; // We're on a new floor, don't keep doing platform movement.
 			mo->eflags |= MFE_JUSTHITFLOOR; // Spin Attack
@@ -2947,6 +2986,14 @@ void P_PlayerZMovement(mobj_t *mo)
 			mo->eflags &= ~MFE_JUSTHITFLOOR;
 			P_CheckGravity(mo, true);
 		}
+		
+		if (mo->standingslope)
+		{
+			if (mo->flags & MF_NOCLIPHEIGHT)
+				mo->standingslope = NULL;
+			else if (!onground)
+				P_SlopeLaunch(mo);
+		}
 	}
 
 	if (((mo->eflags & MFE_VERTICALFLIP && mo->z < mo->floorz) || (!(mo->eflags & MFE_VERTICALFLIP) && mo->z + mo->height > mo->ceilingz))
@@ -2969,7 +3016,7 @@ void P_PlayerZMovement(mobj_t *mo)
 	P_CheckSectorTransitionalEffects(mo, mo->subsector->sector, wasonground);
 }
 
-boolean P_SceneryZMovement(mobj_t *mo)
+dboolean P_SceneryZMovement(mobj_t *mo)
 {
 	// Intercept the stupid 'fall through 3dfloors' bug
 	if (mo->subsector->sector->ffloors)
@@ -3025,11 +3072,11 @@ boolean P_SceneryZMovement(mobj_t *mo)
 			{
 				// split
 				mobj_t *explodemo = NULL;
-				UINT8 prandom, i;
+				uint8_t prandom, i;
 
 				for (i = 0; i < 4; ++i) // split into four
 				{
-					prandom = P_RandomByte();
+					prandom = P_RandomByte(PR_BUBBLE);
 					explodemo = P_SpawnMobj(mo->x, mo->y, mo->z, MT_SMALLBUBBLE);
 					explodemo->momx += ((prandom & 0x0F) << (FRACBITS-2)) * (i & 2 ? -1 : 1);
 					explodemo->momy += ((prandom & 0xF0) << (FRACBITS-6)) * (i & 1 ? -1 : 1);
@@ -3038,7 +3085,7 @@ boolean P_SceneryZMovement(mobj_t *mo)
 				}
 
 				if (mo->threshold != 42) // Don't make pop sound if threshold is 42.
-					S_StartSound(explodemo, sfx_bubbl1 + P_RandomKey(5));
+					S_StartSound(explodemo, sfx_bubbl1 + P_RandomKey(PR_BUBBLE, 5));
 				//note that we assign the bubble sound to one of the new bubbles.
 				// in other words, IT ACTUALLY GETS USED YAAAAAAAY
 
@@ -3061,7 +3108,7 @@ boolean P_SceneryZMovement(mobj_t *mo)
 			if ((!(mo->eflags & MFE_VERTICALFLIP) && mo->z <= mo->floorz)
 			|| (mo->eflags & MFE_VERTICALFLIP && mo->z+mo->height >= mo->ceilingz))
 			{
-				mobjtype_t flowertype = ((P_RandomChance(FRACUNIT/2)) ? MT_GFZFLOWER1 : MT_GFZFLOWER3);
+				mobjtype_t flowertype = ((P_RandomChance(PR_DECORATION, FRACUNIT/2)) ? MT_GFZFLOWER1 : MT_GFZFLOWER3);
 				mobj_t *flower = P_SpawnMobjFromMobj(mo, 0, 0, 0, flowertype);
 				if (flower)
 				{
@@ -3132,14 +3179,14 @@ boolean P_SceneryZMovement(mobj_t *mo)
 //
 // Returns true if mobj can water run on a 3D floor
 //
-boolean P_CanRunOnWater(mobj_t *mobj, ffloor_t *rover)
+dboolean P_CanRunOnWater(mobj_t *mobj, ffloor_t *rover)
 {
-	const boolean flip = (mobj->eflags & MFE_VERTICALFLIP);
+	const dboolean flip = (mobj->eflags & MFE_VERTICALFLIP);
 	fixed_t surfaceheight = INT32_MAX;
 	fixed_t playerbottom = INT32_MAX;
 	fixed_t surfDiff = INT32_MAX;
 	fixed_t maxStep = INT32_MAX;
-	boolean doifit = false;
+	dboolean doifit = false;
 
 	pslope_t *waterSlope = NULL;
 	angle_t ourZAng = 0;
@@ -3218,7 +3265,7 @@ boolean P_CanRunOnWater(mobj_t *mobj, ffloor_t *rover)
 }
 
 // Of course this shit is different.
-static boolean P_HandleSolidLavaCompat(mobj_t *mobj, ffloor_t *rover)
+static dboolean P_HandleSolidLavaCompat(mobj_t *mobj, ffloor_t *rover)
 {
 	if (mapnamespace == MNS_SRB2KART)
 	{
@@ -3235,7 +3282,7 @@ static boolean P_HandleSolidLavaCompat(mobj_t *mobj, ffloor_t *rover)
 	return P_CheckSolidLava(rover);
 }
 
-boolean P_CheckSolidFFloorSurface(mobj_t *mobj, ffloor_t *rover)
+dboolean P_CheckSolidFFloorSurface(mobj_t *mobj, ffloor_t *rover)
 {
 	if (!mobj->player)
 	{
@@ -3256,16 +3303,16 @@ boolean P_CheckSolidFFloorSurface(mobj_t *mobj, ffloor_t *rover)
 // This is called either by P_MobjThinker() or P_PlayerThink()
 void P_MobjCheckWater(mobj_t *mobj)
 {
-	boolean waterwasnotset = (mobj->watertop == INT32_MAX);
-	boolean wasinwater = (mobj->eflags & MFE_UNDERWATER) == MFE_UNDERWATER;
-	boolean wasingoo = (mobj->eflags & MFE_GOOWATER) == MFE_GOOWATER;
+	dboolean waterwasnotset = (mobj->watertop == INT32_MAX);
+	dboolean wasinwater = (mobj->eflags & MFE_UNDERWATER) == MFE_UNDERWATER;
+	dboolean wasingoo = (mobj->eflags & MFE_GOOWATER) == MFE_GOOWATER;
 	fixed_t thingtop = mobj->z + mobj->height;
 	sector_t *sector = mobj->subsector->sector;
 	ffloor_t *rover;
 	player_t *p = mobj->player; // Will just be null if not a player.
 	fixed_t height = mobj->height;
 	fixed_t halfheight = height / 2;
-	boolean wasgroundpounding = false;
+	dboolean wasgroundpounding = false;
 	fixed_t top2 = P_GetSectorCeilingZAt(sector, mobj->x, mobj->y);
 	fixed_t bot2 = P_GetSectorFloorZAt(sector, mobj->x, mobj->y);
 
@@ -3399,7 +3446,7 @@ void P_MobjCheckWater(mobj_t *mobj)
 		fixed_t diff = INT32_MAX;
 
 		fixed_t thingZ = INT32_MAX;
-		boolean splashValid = false;
+		dboolean splashValid = false;
 
 		if (mobj->eflags & MFE_VERTICALFLIP)
 		{
@@ -3420,9 +3467,9 @@ void P_MobjCheckWater(mobj_t *mobj)
 
 		// Time to spawn the bubbles!
 		{
-			INT32 i;
-			INT32 bubblecount;
-			UINT8 prandom[4];
+			int32_t i;
+			int32_t bubblecount;
+			uint8_t prandom[4];
 			mobj_t *bubble;
 			mobjtype_t bubbletype;
 
@@ -3444,10 +3491,10 @@ void P_MobjCheckWater(mobj_t *mobj)
 				// P_RandomByte()s are called individually to allow consistency
 				// across various compilers, since the order of function calls
 				// in C is not part of the ANSI specification.
-				prandom[0] = P_RandomByte();
-				prandom[1] = P_RandomByte();
-				prandom[2] = P_RandomByte();
-				prandom[3] = P_RandomByte();
+				prandom[0] = P_RandomByte(PR_BUBBLE);
+				prandom[1] = P_RandomByte(PR_BUBBLE);
+				prandom[2] = P_RandomByte(PR_BUBBLE);
+				prandom[3] = P_RandomByte(PR_BUBBLE);
 
 				bubbletype = MT_SMALLBUBBLE;
 				if (!(prandom[0] & 0x3)) // medium bubble chance up to 64 from 32
@@ -3630,7 +3677,7 @@ static void P_SceneryCheckWater(mobj_t *mobj)
 		mobj->eflags &= ~(MFE_UNDERWATER|MFE_TOUCHWATER);
 }
 
-static boolean P_CameraCheckHeat(camera_t *thiscam)
+static dboolean P_CameraCheckHeat(camera_t *thiscam)
 {
 	sector_t *sector;
 	fixed_t halfheight = thiscam->z + (thiscam->height >> 1);
@@ -3663,7 +3710,7 @@ static boolean P_CameraCheckHeat(camera_t *thiscam)
 	return false;
 }
 
-static boolean P_CameraCheckWater(camera_t *thiscam)
+static dboolean P_CameraCheckWater(camera_t *thiscam)
 {
 	sector_t *sector;
 	fixed_t halfheight = thiscam->z + (thiscam->height >> 1);
@@ -3695,8 +3742,8 @@ static boolean P_CameraCheckWater(camera_t *thiscam)
 // the below is chasecam only, if you're curious. check out P_CalcPostImg in p_user.c for first person
 void P_CalcChasePostImg(player_t *player, camera_t *thiscam)
 {
-	const boolean flipcam = ((player->pflags & PF_FLIPCAM) && (player->mo->eflags & MFE_VERTICALFLIP));
-	UINT8 postimgtype = 0;
+	const dboolean flipcam = ((player->pflags & PF_FLIPCAM) && (player->mo->eflags & MFE_VERTICALFLIP));
+	uint8_t postimgtype = 0;
 
 	// This can happen when joining
 	if (thiscam->subsector == NULL || thiscam->subsector->sector == NULL)
@@ -3747,7 +3794,7 @@ void P_CalcChasePostImg(player_t *player, camera_t *thiscam)
 // P_CameraThinker
 //
 // Process the mobj-ish required functions of the camera
-boolean P_CameraThinker(player_t *player, camera_t *thiscam, boolean resetcalled)
+dboolean P_CameraThinker(player_t *player, camera_t *thiscam, dboolean resetcalled)
 {
 	// This can happen when joining
 	if (thiscam->subsector == NULL || thiscam->subsector->sector == NULL)
@@ -3847,7 +3894,7 @@ static void P_CheckCrumblingPlatforms(mobj_t *mobj)
 	}
 }
 
-static boolean P_MobjTouchesSectorWithWater(mobj_t *mobj)
+static dboolean P_MobjTouchesSectorWithWater(mobj_t *mobj)
 {
 	msecnode_t *node;
 
@@ -3931,9 +3978,10 @@ static void P_PlayerMobjThinker(mobj_t *mobj)
 	// momentum movement
 	mobj->eflags &= ~MFE_JUSTSTEPPEDDOWN;
 
+	dboolean zoomtube = (mobj->player->carry == CR_ZOOMTUBE && mobj->tracer && !P_MobjWasRemoved(mobj->tracer));
+
 	// Zoom tube
-	if ((mobj->player->carry == CR_ZOOMTUBE && mobj->tracer && !P_MobjWasRemoved(mobj->tracer))
-		|| mobj->player->loop.radius != 0)
+	if (zoomtube || mobj->player->loop.radius != 0)
 	{
 		P_HitSpecialLines(mobj, mobj->x, mobj->y, mobj->momx, mobj->momy);
 		P_UnsetThingPosition(mobj);
@@ -3944,7 +3992,10 @@ static void P_PlayerMobjThinker(mobj_t *mobj)
 		P_CheckPosition(mobj, mobj->x, mobj->y, NULL);
 		mobj->floorz = g_tm.floorz;
 		mobj->ceilingz = g_tm.ceilingz;
-		mobj->standingslope = NULL;
+		if ((mapnamespace != MNS_SRB2KART ) || (mapnamespace == MNS_SRB2KART && !zoomtube))
+		{
+			mobj->standingslope = NULL;
+		}
 		mobj->terrain = NULL;
 		goto animonly;
 	}
@@ -3961,6 +4012,8 @@ static void P_PlayerMobjThinker(mobj_t *mobj)
 	}
 	else
 		P_TryMove(mobj, mobj->x, mobj->y, true, NULL);
+	
+	P_UpdatePitchRollFromSlope(mobj, mobj->standingslope);
 
 	P_CheckCrumblingPlatforms(mobj);
 
@@ -3995,7 +4048,7 @@ void P_CalculatePrecipFloor(precipmobj_t *mobj)
 {
 	// recalculate floorz each time
 	const sector_t *mobjsecsubsec;
-	boolean setWater = false;
+	dboolean setWater = false;
 
 	if (mobj && mobj->subsector && mobj->subsector->sector)
 		mobjsecsubsec = mobj->subsector->sector;
@@ -4083,9 +4136,9 @@ void P_NullPrecipThinker(precipmobj_t *mobj)
 
 }
 
-boolean P_PrecipThinker(precipmobj_t *mobj)
+dboolean P_PrecipThinker(precipmobj_t *mobj)
 {
-	boolean flip = (mobj->precipflags & PCF_FLIP);
+	dboolean flip = (mobj->precipflags & PCF_FLIP);
 
 	if (mobj->lastThink == leveltime)
 		return true; // already thinked this tick
@@ -4120,7 +4173,7 @@ boolean P_PrecipThinker(precipmobj_t *mobj)
 			{
 				// HACK: sprite changes are 1 tic late, so you would see splashes on the ceiling if not for this state.
 				// We need to use the settings from the previous state, since some of those are NOT 1 tic late.
-				INT32 frame = (mobj->frame & ~FF_FRAMEMASK);
+				int32_t frame = (mobj->frame & ~FF_FRAMEMASK);
 				if (!P_SetPrecipMobjState(mobj, S_RAINRETURN))
 					return false;
 				mobj->frame = frame;
@@ -4273,11 +4326,11 @@ static void P_ItemCapsulePartThinker(mobj_t *mobj)
 
 static void P_RefreshItemCapsuleParts(mobj_t *mobj)
 {
-	UINT8 numNumbers = 0;
-	INT32 count = 0;
-	INT32 itemType = mobj->threshold;
+	uint8_t numNumbers = 0;
+	int32_t count = 0;
+	int32_t itemType = mobj->threshold;
 	mobj_t *part;
-	UINT32 newRenderFlags = 0;
+	uint32_t newRenderFlags = 0;
 
 	if (itemType < 1 || itemType >= numkartitems)
 		itemType = MAXKARTITEMS;
@@ -4310,8 +4363,8 @@ static void P_RefreshItemCapsuleParts(mobj_t *mobj)
 			P_SetTarget(&part->tracer, P_SpawnMobjFromMobj(mobj, 0, 0, 0, MT_OVERLAY));
 			P_SetTarget(&part->tracer->target, part);
 			P_SetMobjState(part->tracer, S_INVISIBLE);
-			part->tracer->spriteyoffset = 10*FRACUNIT;
-			part->tracer->spritexoffset = 13*numNumbers*FRACUNIT;
+			part->tracer->realyoffset = part->tracer->spriteyoffset = 10*FRACUNIT;
+			part->tracer->realxoffset = part->tracer->spritexoffset = 13*numNumbers*FRACUNIT;
 			part->tracer->threshold = OV_DONTSCREENOFFSET;
 		}
 		part = part->tracer;
@@ -4354,16 +4407,16 @@ static void P_SpawnItemCapsuleParts(mobj_t *mobj)
 // If closest is true, find the closest player.
 // Returns true if a player is targeted.
 //
-boolean P_BossTargetPlayer(mobj_t *actor, boolean closest)
+dboolean P_BossTargetPlayer(mobj_t *actor, dboolean closest)
 {
-	INT32 stop = -1, c = 0;
-	INT32 i, pcount = 0;
+	int32_t stop = -1, c = 0;
+	int32_t i, pcount = 0;
 	player_t *player;
 	fixed_t dist, lastdist = 0;
 
 	// first time init, this allow minimum lastlook changes
 	if (actor->lastlook < 0)
-		actor->lastlook = P_RandomByte();
+		actor->lastlook = P_RandomByte(PR_LOOKFORPLAYERS);
 	actor->lastlook %= MAXPLAYERS;
 
 	// No players? Don't bother.
@@ -4424,9 +4477,9 @@ boolean P_BossTargetPlayer(mobj_t *actor, boolean closest)
 }
 
 // Finds the player no matter what they're hiding behind (even lead!)
-boolean P_SupermanLook4Players(mobj_t *actor)
+dboolean P_SupermanLook4Players(mobj_t *actor)
 {
-	INT32 c, stop = 0;
+	int32_t c, stop = 0;
 	player_t *playersinthegame[MAXPLAYERS];
 
 	for (c = 0; c < MAXPLAYERS; c++)
@@ -4450,7 +4503,7 @@ boolean P_SupermanLook4Players(mobj_t *actor)
 	if (!stop)
 		return false;
 
-	P_SetTarget(&actor->target, playersinthegame[P_RandomKey(stop)]->mo);
+	P_SetTarget(&actor->target, playersinthegame[P_RandomKey(PR_LOOKFORPLAYERS, stop)]->mo);
 	return true;
 }
 
@@ -4610,7 +4663,7 @@ static void P_Boss3Thinker(mobj_t *mobj)
 
 	if (mobj->reactiontime) // Shock mode
 	{
-		UINT32 i;
+		uint32_t i;
 
 		if (mobj->state != &states[mobj->info->spawnstate])
 			P_SetMobjState(mobj, mobj->info->spawnstate);
@@ -4655,9 +4708,9 @@ static void P_Boss3Thinker(mobj_t *mobj)
 				}
 			}
 
-			if ((UINT32)mobj->extravalue1 + TICRATE*2 < leveltime)
+			if ((uint32_t)mobj->extravalue1 + TICRATE*2 < leveltime)
 			{
-				mobj->extravalue1 = (INT32)leveltime;
+				mobj->extravalue1 = (int32_t)leveltime;
 				S_StartSound(0, sfx_buzz1);
 			}
 
@@ -4687,8 +4740,8 @@ static void P_Boss3Thinker(mobj_t *mobj)
 			thinker_t *th;
 			mobj_t *mo2;
 			mobj_t *dummy;
-			SINT8 way = mobj->threshold - 1; // 0 through 4.
-			SINT8 way2;
+			int8_t way = mobj->threshold - 1; // 0 through 4.
+			int8_t way2;
 
 			i = 0; // reset i to 0 so we can check how many clones we've removed
 
@@ -4709,14 +4762,14 @@ static void P_Boss3Thinker(mobj_t *mobj)
 					break;
 			}
 
-			way = (way + P_RandomRange(1,3)) % 5; // dummy 1 at one of the first three options after eggmobile
+			way = (way + P_RandomRange(PR_BOSSBATTLE,1,3)) % 5; // dummy 1 at one of the first three options after eggmobile
 			dummy = P_SpawnMobj(mobj->x, mobj->y, mobj->z, mobj->info->mass);
 			dummy->angle = mobj->angle;
 			dummy->threshold = way + 1;
 			P_SetTarget(&dummy->tracer, mobj);
 
 			do
-				way2 = (way + P_RandomRange(1,3)) % 5; // dummy 2 has to be careful,
+				way2 = (way + P_RandomRange(PR_BOSSBATTLE,1,3)) % 5; // dummy 2 has to be careful,
 			while (way2 == mobj->threshold - 1); // to make sure it doesn't try to go the Eggman Way if dummy 1 rolled high.
 			dummy = P_SpawnMobj(mobj->x, mobj->y, mobj->z, mobj->info->mass);
 			dummy->angle = mobj->angle;
@@ -4729,7 +4782,7 @@ static void P_Boss3Thinker(mobj_t *mobj)
 	}
 	else if (mobj->movecount) // Firing mode
 	{
-		UINT32 i;
+		uint32_t i;
 
 		// look for a new target
 		P_BossTargetPlayer(mobj, false);
@@ -4865,7 +4918,7 @@ static void P_Boss3Thinker(mobj_t *mobj)
 			{
 				// From the center point, choose one of the five paths
 				if (mobj->target->spawnpoint->angle == 0)
-					mobj->threshold = P_RandomRange(1,5);
+					mobj->threshold = P_RandomRange(PR_BOSSBATTLE,1,5);
 				else
 					mobj->threshold = mobj->target->spawnpoint->extrainfo;
 
@@ -4880,11 +4933,11 @@ static void P_Boss3Thinker(mobj_t *mobj)
 }
 
 // Move Boss4's sectors by delta.
-static boolean P_Boss4MoveCage(mobj_t *mobj, fixed_t delta)
+static dboolean P_Boss4MoveCage(mobj_t *mobj, fixed_t delta)
 {
-	INT32 snum;
+	int32_t snum;
 	sector_t *sector;
-	boolean gotcage = false;
+	dboolean gotcage = false;
 
 	if (!mobj->spawnpoint)
 		return false;
@@ -4903,7 +4956,7 @@ static boolean P_Boss4MoveCage(mobj_t *mobj, fixed_t delta)
 // Move Boss4's arms to angle
 static void P_Boss4MoveSpikeballs(mobj_t *mobj, angle_t angle, fixed_t fz)
 {
-	INT32 s;
+	int32_t s;
 	mobj_t *base = mobj, *seg;
 	fixed_t dist, bz = mobj->watertop+(16<<FRACBITS);
 	while ((base = base->tracer))
@@ -4917,7 +4970,7 @@ static void P_Boss4MoveSpikeballs(mobj_t *mobj, angle_t angle, fixed_t fz)
 // Pull them closer.
 static void P_Boss4PinchSpikeballs(mobj_t *mobj, angle_t angle, fixed_t fz)
 {
-	INT32 s;
+	int32_t s;
 	mobj_t *base = mobj, *seg;
 	fixed_t dist, bz = mobj->watertop+(16<<FRACBITS);
 	while ((base = base->tracer))
@@ -4934,7 +4987,7 @@ static void P_Boss4PinchSpikeballs(mobj_t *mobj, angle_t angle, fixed_t fz)
 // Destroy cage FOFs.
 static void P_Boss4DestroyCage(mobj_t *mobj)
 {
-	INT32 snum;
+	int32_t snum;
 	size_t a;
 	sector_t *sector, *rsec;
 	ffloor_t *rover;
@@ -5025,7 +5078,7 @@ static void P_Boss4Thinker(mobj_t *mobj)
 		if (mobj->movecount == 0) // Initialize stage!
 		{
 			fixed_t z;
-			INT32 i, arm;
+			int32_t i, arm;
 			mobj_t *seg, *base = mobj;
 			// First frame init, spawn all the things.
 			mobj->watertop = mobj->z;
@@ -5189,7 +5242,7 @@ static void P_Boss4Thinker(mobj_t *mobj)
 		{
 			if (mobj->reactiontime == 1) // Cage is raised?
 				mobj->reactiontime = 0; // Drop it!
-			switch(P_RandomKey(10))
+			switch(P_RandomKey(PR_BOSSBATTLE, 10))
 			{
 				// Telegraph Right (Speed Up!!)
 				case 1:
@@ -5257,7 +5310,7 @@ static void P_Boss7Thinker(mobj_t *mobj)
 
 	if (mobj->state == &states[S_BLACKEGG_STND] && mobj->tics == mobj->state->tics)
 	{
-		mobj->reactiontime += P_RandomByte();
+		mobj->reactiontime += P_RandomByte(PR_BRAKEGGMAN);
 
 		if (mobj->health <= mobj->info->damage)
 			mobj->reactiontime /= 4;
@@ -5278,7 +5331,7 @@ static void P_Boss7Thinker(mobj_t *mobj)
 
 		if (mobj->health <= 0)
 		{
-			INT32 i;
+			int32_t i;
 
 			P_KillMobj(mobj, NULL, NULL, DMG_INSTAKILL);
 
@@ -5308,7 +5361,7 @@ static void P_Boss7Thinker(mobj_t *mobj)
 		// If a player is on top of him, the player gets hurt.
 		// But, if the player has managed to escape,
 		// Black Eggman gets hurt!
-		INT32 i;
+		int32_t i;
 		mobj->state->nextstate = mobj->info->painstate; // Reset
 
 		S_StartSound(0, sfx_bedeen);
@@ -5335,7 +5388,7 @@ static void P_Boss7Thinker(mobj_t *mobj)
 				mobj->state->nextstate = mobj->info->spawnstate;
 
 				// Laugh
-				S_StartSound(0, sfx_bewar1 + P_RandomKey(4));
+				S_StartSound(0, sfx_bewar1 + P_RandomKey(PR_BRAKEGGMAN, 4));
 			}
 		}
 	}
@@ -5388,11 +5441,11 @@ static void P_Boss7Thinker(mobj_t *mobj)
 		fixed_t dist, closestdist;
 		fixed_t vertical, horizontal;
 		fixed_t airtime = 5*TICRATE;
-		INT32 waypointNum = 0;
+		int32_t waypointNum = 0;
 		thinker_t *th;
-		INT32 i;
-		boolean foundgoop = false;
-		INT32 closestNum;
+		int32_t i;
+		dboolean foundgoop = false;
+		int32_t closestNum;
 
 		// Looks for players in goop. If you find one, try to jump on him.
 		for (i = 0; i < MAXPLAYERS; i++)
@@ -5440,18 +5493,18 @@ static void P_Boss7Thinker(mobj_t *mobj)
 			if (mobj->z > 1056*FRACUNIT)
 				waypointNum = 0;
 			else
-				waypointNum = 1 + P_RandomKey(4);
+				waypointNum = 1 + P_RandomKey(PR_BRAKEGGMAN, 4);
 		}
 
 		// Don't jump to the center when health is low.
 		// Force the player to beat you with missiles.
 		if (mobj->health <= mobj->info->damage && waypointNum == 0)
-			waypointNum = 1 + P_RandomKey(4);
+			waypointNum = 1 + P_RandomKey(PR_BRAKEGGMAN, 4);
 
 		if (mobj->tracer && mobj->tracer->type == MT_BOSS3WAYPOINT
 			&& mobj->tracer->spawnpoint && (mobj->tracer->spawnpoint->options & 7) == waypointNum)
 		{
-			if (P_RandomChance(FRACUNIT/2))
+			if (P_RandomChance(PR_BRAKEGGMAN, FRACUNIT/2))
 				waypointNum++;
 			else
 				waypointNum--;
@@ -5463,7 +5516,7 @@ static void P_Boss7Thinker(mobj_t *mobj)
 		}
 
 		if (waypointNum == 0 && mobj->health <= mobj->info->damage)
-			waypointNum = 1 + (P_RandomFixed() & 1);
+			waypointNum = 1 + (P_RandomFixed(PR_BRAKEGGMAN) & 1);
 
 		// scan the thinkers to find
 		// the waypoint to use
@@ -5508,7 +5561,7 @@ static void P_Boss7Thinker(mobj_t *mobj)
 	else if (mobj->state == &states[S_BLACKEGG_JUMP2] && mobj->z <= mobj->floorz)
 	{
 		// BANG! onto the ground
-		INT32 i,j;
+		int32_t i,j;
 		fixed_t ns;
 		fixed_t x,y,z;
 		mobj_t *mo2;
@@ -5557,13 +5610,13 @@ static void P_Boss7Thinker(mobj_t *mobj)
 			P_DamageMobj(players[i].mo, mobj, mobj, 1, DMG_NORMAL);
 
 			// Laugh
-			S_StartSound(0, sfx_bewar1 + P_RandomKey(4));
+			S_StartSound(0, sfx_bewar1 + P_RandomKey(PR_BRAKEGGMAN, 4));
 		}
 
 		P_SetMobjState(mobj, mobj->info->spawnstate);
 	}
 	else if (mobj->state == &states[mobj->info->deathstate] && mobj->tics == mobj->state->tics)
-		S_StartSound(0, sfx_bedie1 + (P_RandomFixed() & 1));
+		S_StartSound(0, sfx_bedie1 + (P_RandomFixed(PR_BRAKEGGMAN) & 1));
 
 }
 
@@ -5634,7 +5687,7 @@ static void P_Boss9Thinker(mobj_t *mobj)
 
 	// AI goes here.
 	{
-		boolean danger = true;
+		dboolean danger = true;
 		angle_t angle;
 		if (mobj->threshold)
 			mobj->momz = (mobj->watertop-mobj->z)/16; // Float to your desired position FASTER
@@ -5671,7 +5724,7 @@ static void P_Boss9Thinker(mobj_t *mobj)
 			for (spawner = mobj->hnext; spawner; spawner = spawner->hnext)
 			{
 				dist = P_AproxDistance(spawner->x - mobj->x, spawner->y - mobj->y);
-				if (P_RandomRange(1,(dist>>FRACBITS)/16) == 1)
+				if (P_RandomRange(PR_BOSSBATTLE, 1,(dist>>FRACBITS)/16) == 1)
 					break;
 			}
 			if (spawner && dist)
@@ -6013,7 +6066,7 @@ static void P_Boss9Thinker(mobj_t *mobj)
 				// An incoming attack is detected! What should we do?!
 				// Go into vector form!
 				mobj->movedir = ANGLE_11hh - FixedAngle(FixedMul(AngleFixed(ANGLE_11hh), FixedDiv((mobj->info->spawnhealth - mobj->health)<<FRACBITS, (mobj->info->spawnhealth-1)<<FRACBITS)));
-				if (P_RandomChance(FRACUNIT/2))
+				if (P_RandomChance(PR_BOSSBATTLE, FRACUNIT/2))
 					mobj->movedir = InvAngle(mobj->movedir);
 				mobj->threshold = 6 + (FixedMul(24<<FRACBITS, FixedDiv((mobj->info->spawnhealth - mobj->health)<<FRACBITS, (mobj->info->spawnhealth-1)<<FRACBITS))>>FRACBITS);
 				if (mobj->info->activesound)
@@ -6127,10 +6180,10 @@ static void P_MoveHoop(mobj_t *mobj)
 	mobj->z = finalz - mobj->height/2;
 }
 
-void P_SpawnHoopOfSomething(fixed_t x, fixed_t y, fixed_t z, fixed_t radius, INT32 number, mobjtype_t type, angle_t rotangle)
+void P_SpawnHoopOfSomething(fixed_t x, fixed_t y, fixed_t z, fixed_t radius, int32_t number, mobjtype_t type, angle_t rotangle)
 {
 	mobj_t *mobj;
-	INT32 i;
+	int32_t i;
 	TVector v;
 	TVector *res;
 	fixed_t finalx, finaly, finalz;
@@ -6193,10 +6246,10 @@ void P_SpawnHoopOfSomething(fixed_t x, fixed_t y, fixed_t z, fixed_t radius, INT
 	}
 }
 
-void P_SpawnParaloop(fixed_t x, fixed_t y, fixed_t z, fixed_t radius, INT32 number, mobjtype_t type, statenum_t nstate, angle_t rotangle, boolean spawncenter)
+void P_SpawnParaloop(fixed_t x, fixed_t y, fixed_t z, fixed_t radius, int32_t number, mobjtype_t type, statenum_t nstate, angle_t rotangle, dboolean spawncenter)
 {
 	mobj_t *mobj;
-	INT32 i;
+	int32_t i;
 	TVector v;
 	TVector *res;
 	fixed_t finalx, finaly, finalz, dist;
@@ -6278,13 +6331,16 @@ void P_SpawnParaloop(fixed_t x, fixed_t y, fixed_t z, fixed_t radius, INT32 numb
 //
 // Sets the sprite scaling
 //
-void P_SetScale2(mobj_t *mobj, fixed_t newscale, boolean compat)
+void P_SetScale2(mobj_t *mobj, fixed_t newscale, dboolean compat)
 {
 	player_t *player;
 	fixed_t oldscale;
 
 	if (!mobj)
 		return;
+
+	if (mobj->precip || !(mobj->flags & MF_NOBLOCKMAP))
+		P_UnsetBlockmapEntry(mobj);
 
 	oldscale = mobj->scale; //keep for adjusting stuff below
 
@@ -6308,12 +6364,14 @@ void P_SetScale2(mobj_t *mobj, fixed_t newscale, boolean compat)
 
 	if (player)
 	{
-		G_GhostAddScale((INT32) (player - players), newscale);
+		G_GhostAddScale((int32_t) (player - players), newscale);
 		player->viewheight = FixedMul(FixedDiv(player->viewheight, oldscale), newscale); // Nonono don't calculate viewheight elsewhere, this is the best place for it!
 	}
+
+	P_SetBlockmapEntry(mobj, mobj->precip ? precipblocklinks : blocklinks);
 }
 
-void P_Attract(mobj_t *source, mobj_t *dest, boolean nightsgrab) // Home in on your target
+void P_Attract(mobj_t *source, mobj_t *dest, dboolean nightsgrab) // Home in on your target
 {
 	fixed_t dist, ndist, speedmul;
 	angle_t vangle;
@@ -6385,20 +6443,20 @@ void P_Attract(mobj_t *source, mobj_t *dest, boolean nightsgrab) // Home in on y
 // P_MaceRotate
 // Spins a hnext-chain of objects around its centerpoint, side to side or periodically.
 //
-void P_MaceRotate(mobj_t *center, INT32 baserot, INT32 baseprevrot)
+void P_MaceRotate(mobj_t *center, int32_t baserot, int32_t baseprevrot)
 {
 	TVector unit_lengthways, unit_sideways, pos_lengthways, pos_sideways;
 	TVector *res;
 	fixed_t radius, dist, zstore;
 	angle_t fa;
-	boolean dosound = false;
+	dboolean dosound = false;
 	mobj_t *mobj = center->hnext, *hnext = NULL;
 
-	INT32 lastthreshold = -1; // needs to never be equal at start of loop
+	int32_t lastthreshold = -1; // needs to never be equal at start of loop
 	fixed_t lastfriction = INT32_MIN; // ditto; almost certainly never, but...
 
-	INT32 rot;
-	INT32 prevrot;
+	int32_t rot;
+	int32_t prevrot;
 
 	dist = pos_sideways[0] = pos_sideways[1] = pos_sideways[2] = pos_sideways[3] = unit_sideways[3] =\
 	 pos_lengthways[0] = pos_lengthways[1] = pos_lengthways[2] = pos_lengthways[3] = 0;
@@ -6601,7 +6659,7 @@ cont:
 
 // This item is never attached to a player -- it can DIE
 // unconditionally in death sectors.
-boolean P_IsKartFieldItem(INT32 type)
+dboolean P_IsKartFieldItem(int32_t type)
 {
 	switch (type)
 	{
@@ -6622,7 +6680,7 @@ boolean P_IsKartFieldItem(INT32 type)
 	}
 }
 
-boolean P_IsKartEquippedItem(INT32 type)
+dboolean P_IsKartEquippedItem(int32_t type)
 {
 	switch (type)
 	{
@@ -6640,7 +6698,7 @@ boolean P_IsKartEquippedItem(INT32 type)
 	}
 }
 
-boolean P_IsKartItem(INT32 type)
+dboolean P_IsKartItem(int32_t type)
 {
 	switch (type)
 	{
@@ -6654,7 +6712,7 @@ boolean P_IsKartItem(INT32 type)
 	}
 }
 
-boolean K_IsMissileOrKartItem(mobj_t *mo)
+dboolean K_IsMissileOrKartItem(mobj_t *mo)
 {
 	if (mo->flags & MF_MISSILE)
 	{
@@ -6675,7 +6733,7 @@ boolean K_IsMissileOrKartItem(mobj_t *mo)
 // special conditions for items that don't switch types...
 // TODO: just make a general function for things that should
 // die like this?
-boolean P_CanDeleteKartItem(INT32 type)
+dboolean P_CanDeleteKartItem(int32_t type)
 {
 	return P_IsKartFieldItem(type);
 }
@@ -6716,7 +6774,7 @@ static void P_RemoveKartItem(mobj_t *thing)
 	}
 }
 
-static boolean P_IsMiscCapObject(INT32 type)
+static dboolean P_IsMiscCapObject(int32_t type)
 {
 	switch (type)
 	{
@@ -6854,25 +6912,33 @@ void P_RunOverlays(void)
 		if ((mo->flags & MF_DONTENCOREMAP) != (mo->target->flags & MF_DONTENCOREMAP))
 			mo->flags ^= MF_DONTENCOREMAP;
 
-		mo->dispoffset = mo->target->dispoffset + mo->info->dispoffset;
-
-		if (!(mo->state->frame & FF_ANIMATE))
+		if (!(mo->threshold & OV_DONTFORCEDISPOFFSET))
 		{
-			zoffs = FixedMul(((signed)mo->state->var2)*FRACUNIT, mo->scale);
+			mo->dispoffset = mo->target->dispoffset + mo->info->dispoffset;
 
-			if (mo->state->var1)
+			if (!(mo->state->frame & FF_ANIMATE))
 			{
-				mo->dispoffset--;
+				zoffs = FixedMul(((signed)mo->state->var2)*FRACUNIT, mo->scale);
+
+				if (mo->state->var1)
+				{
+					mo->dispoffset--;
+				}
+				else
+				{
+					mo->dispoffset++;
+				}
 			}
 			else
 			{
-				mo->dispoffset++;
+				// if you're using FF_ANIMATE on an overlay,
+				// then you're on your own.
+				zoffs = 0;
 			}
 		}
 		else
 		{
-			// if you're using FF_ANIMATE on an overlay,
-			// then you're on your own.
+			// Overlay has to be manually set, just zero-out the offset
 			zoffs = 0;
 		}
 
@@ -6930,7 +6996,7 @@ static void P_RemoveOverlay(mobj_t *thing)
 	}
 }
 
-static UINT32 P_GetTranslucencyForSMonitor(mobj_t *mo)
+static uint32_t P_GetTranslucencyForSMonitor(mobj_t *mo)
 {
 	if (!mo->player)
 	{
@@ -6998,7 +7064,7 @@ static void P_PlayerSMonitorOverlay(mobj_t *thing)
 static void P_MobjScaleThink(mobj_t *mobj)
 {
 	fixed_t oldheight = mobj->height;
-	UINT8 correctionType = 0; // Don't correct Z position, just gain height
+	uint8_t correctionType = 0; // Don't correct Z position, just gain height
 
 	if (mobj->flags & MF_NOCLIPHEIGHT || (mobj->z > mobj->floorz && mobj->z + mobj->height < mobj->ceilingz))
 		correctionType = 1; // Correct Z position by centering
@@ -7053,7 +7119,7 @@ static void P_MaceSceneryThink(mobj_t *mobj)
 	// If too far away and not deliberately spitting in the face of optimisation, don't think!
 	if (!(mobj->flags2 & MF2_BOSSNOTRAP))
 	{
-		UINT8 i;
+		uint8_t i;
 		// Quick! Look through players! Don't move unless a player is relatively close by.
 		// The below is selected based on CEZ2's first room. I promise you it is a coincidence that it looks like the weed number.
 		for (i = 0; i < MAXPLAYERS; ++i)
@@ -7191,7 +7257,7 @@ static void P_VerticalFlameJetSceneryThink(mobj_t *mobj)
 	S_StartSound(flame, sfx_fire);
 }
 
-static boolean P_ParticleGenSceneryThink(mobj_t *mobj)
+static dboolean P_ParticleGenSceneryThink(mobj_t *mobj)
 {
 	if (!udmf)
 		return false;
@@ -7204,10 +7270,10 @@ static boolean P_ParticleGenSceneryThink(mobj_t *mobj)
 
 	if (--mobj->fuse <= 0)
 	{
-		INT32 i = 0;
+		int32_t i = 0;
 		mobj_t *spawn;
 		fixed_t bottomheight, topheight;
-		INT32 type = mobj->threshold, line = mobj->cvmem;
+		int32_t type = mobj->threshold, line = mobj->cvmem;
 
 		mobj->fuse = (tic_t)mobj->reactiontime;
 
@@ -7240,7 +7306,7 @@ static boolean P_ParticleGenSceneryThink(mobj_t *mobj)
 			spawn->scalespeed = spawn->scale/mobj->health;
 			spawn->tics = (tic_t)mobj->health;
 			spawn->flags2 |= (mobj->flags2 & MF2_OBJECTFLIP);
-			spawn->angle += P_RandomKey(36)*ANG10; // irrelevant for default objects but might make sense for some custom ones
+			spawn->angle += P_RandomKey(PR_DECORATION, 36)*ANG10; // irrelevant for default objects but might make sense for some custom ones
 
 			mobj->angle += mobj->movedir;
 		}
@@ -7351,7 +7417,7 @@ static void P_MobjSceneryThink(mobj_t *mobj)
 		{
 			mobj->health = 0;
 			P_SetMobjState(mobj, mobj->info->deathstate);
-			S_StartSound(mobj, mobj->info->deathsound + P_RandomKey(mobj->info->mass));
+			S_StartSound(mobj, mobj->info->deathsound + P_RandomKey(PR_SFX_ALT, mobj->info->mass));
 			return;
 		}
 		break;
@@ -7511,22 +7577,22 @@ static void P_MobjSceneryThink(mobj_t *mobj)
 	case MT_SMOLDERING:
 		if (leveltime % 2 == 0)
 		{
-			fixed_t x = P_RandomRange(-35, 35)*mobj->scale;
-			fixed_t y = P_RandomRange(-35, 35)*mobj->scale;
-			fixed_t z = P_RandomRange(0, 70)*mobj->scale;
+			fixed_t x = P_RandomRange(PR_SMOLDERING, -35, 35)*mobj->scale;
+			fixed_t y = P_RandomRange(PR_SMOLDERING, -35, 35)*mobj->scale;
+			fixed_t z = P_RandomRange(PR_SMOLDERING, 0, 70)*mobj->scale;
 			mobj_t *smoke = P_SpawnMobj(mobj->x + x, mobj->y + y, mobj->z + z, MT_SMOKE);
 			P_SetMobjState(smoke, S_OPAQUESMOKE1);
 			K_MatchGenericExtraFlags(smoke, mobj);
 			smoke->scale = mobj->scale * 2;
 			smoke->destscale = mobj->scale * 6;
-			smoke->momz = P_RandomRange(4, 9)*FRACUNIT*P_MobjFlip(smoke);
+			smoke->momz = P_RandomRange(PR_SMOLDERING, 4, 9)*mobj->scale*P_MobjFlip(smoke);
 		}
 		break;
 	case MT_BOOMPARTICLE:
 		{
-			fixed_t x = P_RandomRange(-16, 16)*mobj->scale;
-			fixed_t y = P_RandomRange(-16, 16)*mobj->scale;
-			fixed_t z = P_RandomRange(0, 32)*mobj->scale*P_MobjFlip(mobj);
+			fixed_t x = P_RandomRange(PR_EXPLOSION, -16, 16)*mobj->scale;
+			fixed_t y = P_RandomRange(PR_EXPLOSION, -16, 16)*mobj->scale;
+			fixed_t z = P_RandomRange(PR_EXPLOSION, 0, 32)*mobj->scale*P_MobjFlip(mobj);
 			if (leveltime % 2 == 0)
 			{
 				mobj_t *smoke = P_SpawnMobj(mobj->x + x, mobj->y + y, mobj->z + z, MT_BOSSEXPLODE);
@@ -7709,8 +7775,8 @@ static void P_MobjSceneryThink(mobj_t *mobj)
 			{
 				statenum_t statenum = S_PLAYERARROW_BOX;
 				kartitemtype_e itemtype = mobj->target->player->itemtype;
-				UINT8 itemamount = 0;
-				boolean hide = false;
+				uint8_t itemamount = 0;
+				dboolean hide = false;
 
 				// Set it to use the correct states for its condition
 				if (mobj->target->player->itemroulette)
@@ -7895,7 +7961,7 @@ static void P_MobjSceneryThink(mobj_t *mobj)
 			break;
 		}
 
-		UINT8 i;
+		uint8_t i;
 		for (i = 0; i < MAXPLAYERS; i++)
 		{
 			if (playeringame[i] == false)
@@ -7949,7 +8015,7 @@ static void P_MobjSceneryThink(mobj_t *mobj)
 	P_SceneryThinker(mobj);
 }
 
-static boolean P_MobjPushableThink(mobj_t *mobj)
+static dboolean P_MobjPushableThink(mobj_t *mobj)
 {
 	P_MobjCheckWater(mobj);
 	P_PushableThinker(mobj);
@@ -7967,7 +8033,7 @@ static boolean P_MobjPushableThink(mobj_t *mobj)
 	return true;
 }
 
-static boolean P_MobjBossThink(mobj_t *mobj)
+static dboolean P_MobjBossThink(mobj_t *mobj)
 {
 	if (LUA_HookMobj(mobj, MOBJ_HOOK(BossThinker)))
 	{
@@ -8031,7 +8097,7 @@ static boolean P_MobjBossThink(mobj_t *mobj)
 	return true;
 }
 
-static boolean P_MobjDeadThink(mobj_t *mobj)
+static dboolean P_MobjDeadThink(mobj_t *mobj)
 {
 	switch (mobj->type)
 	{
@@ -8060,7 +8126,7 @@ static boolean P_MobjDeadThink(mobj_t *mobj)
 			}
 		}
 		// Apply gravity to fall downwards.
-		else if (mobj->player == NULL || skins[mobj->player->skin].flags & SF_OLDDEATH)
+		else if (mobj->player == NULL || skins[mobj->player->skin]->flags & SF_OLDDEATH)
 		{
 			P_SetObjectMomZ(mobj, -3*FRACUNIT/2, true);
 			if (mobj->player != NULL)
@@ -8085,9 +8151,9 @@ static boolean P_MobjDeadThink(mobj_t *mobj)
 			fixed_t rand_y;
 			fixed_t rand_z;
 
-			rand_z = mobj->z + (P_RandomKey(mobj->height >> FRACBITS) << FRACBITS);
-			rand_y = mobj->y + (P_RandomRange(r, -r) << FRACBITS);
-			rand_x = mobj->x + (P_RandomRange(r, -r) << FRACBITS);
+			rand_z = mobj->z + (P_RandomKey(PR_EXPLOSION, mobj->height >> FRACBITS) << FRACBITS);
+			rand_y = mobj->y + (P_RandomRange(PR_EXPLOSION, r, -r) << FRACBITS);
+			rand_x = mobj->x + (P_RandomRange(PR_EXPLOSION, r, -r) << FRACBITS);
 
 			mobj_t *explosion = P_SpawnMobj(rand_x, rand_y, rand_z, MT_SONIC3KBOSSEXPLODE);
 			S_StartSound(explosion, sfx_s3kb4);
@@ -8254,7 +8320,395 @@ static void P_CleanTrapBubble(mobj_t *trapbbl)
 	}
 }
 
-static boolean P_MobjRegularThink(mobj_t *mobj)
+static void P_TrapBubbleThink(mobj_t* mobj)
+{
+	statenum_t mystate = (statenum_t)(mobj->state-states);
+
+	if (mobj->target && !P_MobjWasRemoved(mobj->target))
+	{
+		// Assume this is the background overlay
+
+		if (mobj->target->player)
+		{
+			// NO_NO_NO_NO.mov
+			P_SetTarget(&mobj->target, NULL);
+
+			mobj_t *bubble_bg = P_SpawnMobjFromMobj(mobj, 0, 0, 0, MT_OVERLAY);
+
+			if (!P_MobjWasRemoved(bubble_bg))
+			{
+				P_SetTarget(&bubble_bg->target, mobj);
+				P_SetTarget(&mobj->target, bubble_bg);
+
+				P_SetMobjState(bubble_bg, S_INVISIBLE);
+
+				bubble_bg->fuse = -1;
+				bubble_bg->tics = -1;
+
+				bubble_bg->sprite = SPR_NULL;
+				bubble_bg->dispoffset = -1;
+				bubble_bg->renderflags = RF_DONTDRAW;
+				bubble_bg->threshold = OV_DONTFORCEDISPOFFSET;
+
+				bubble_bg->momx = 0;
+				bubble_bg->momy = 0;
+				bubble_bg->momz = 0;
+			}
+		}
+		else
+		{
+			mobj->target->renderflags = 0;
+
+			// Remap the dispoffset so that this always draws BEHIND the bubble proper
+			mobj->target->dispoffset = max(-2, min(2, mobj->dispoffset - 2));
+
+			switch(mystate)
+			{
+				case S_TRAPBUBBLE:
+					mobj->target->sprite = SPR_TBBB;
+					mobj->target->frame = mobj->frame;
+					mobj->target->renderflags = mobj->renderflags;
+					break;
+				case S_TRAPBUBBLE_FLOAT:
+					mobj->target->sprite = SPR_TBFB;
+					mobj->target->frame = mobj->frame;
+					mobj->target->renderflags = mobj->renderflags;
+					break;
+				case S_TRAPBUBBLE_POP_1:
+					if ((mobj->frame & FF_FRAMEMASK) == 0)
+					{
+						mobj->target->sprite = SPR_TBPB;
+						mobj->target->frame = mobj->frame;
+						mobj->target->renderflags = mobj->renderflags;
+					}
+					else
+					{
+						mobj->target->sprite = SPR_NULL;
+						mobj->target->renderflags = RF_DONTDRAW;
+					}
+					break;
+				case S_TRAPBUBBLE_SPAWN:
+					const uint32_t flagsmask = ~FF_FRAMEMASK;
+					if (mobj->frame & FF_FRAMEMASK)
+					{
+						int32_t realframe = (mobj->frame & FF_FRAMEMASK);
+						mobj->target->sprite = SPR_TBSB;
+						mobj->target->frame = (mobj->frame & flagsmask) | (max(0, realframe - 1));
+						mobj->target->renderflags = mobj->renderflags;
+					}
+					else
+					{
+						mobj->target->sprite = SPR_NULL;
+						mobj->target->renderflags = RF_DONTDRAW;
+					}
+					break;
+				default:
+					mobj->target->sprite = SPR_NULL;
+					mobj->target->renderflags = RF_DONTDRAW;
+					break;
+			}
+		}
+	}
+	else
+	{
+		mobj_t *bubble_bg = P_SpawnMobjFromMobj(mobj, 0, 0, 0, MT_OVERLAY);
+
+		if (!P_MobjWasRemoved(bubble_bg))
+		{
+			P_SetTarget(&bubble_bg->target, mobj);
+			P_SetTarget(&mobj->target, bubble_bg);
+
+			P_SetMobjState(bubble_bg, S_INVISIBLE);
+
+			bubble_bg->fuse = -1;
+			bubble_bg->tics = -1;
+
+			bubble_bg->sprite = SPR_NULL;
+			bubble_bg->dispoffset = -1;
+			bubble_bg->renderflags = RF_DONTDRAW;
+			bubble_bg->threshold = OV_DONTFORCEDISPOFFSET;
+
+			bubble_bg->momx = 0;
+			bubble_bg->momy = 0;
+			bubble_bg->momz = 0;
+		}
+	}
+
+	if (mobj->tracer && !P_MobjWasRemoved(mobj->tracer) && mobj->tracer->player)
+	{
+		player_t* player = mobj->tracer->player;
+		fixed_t destx, desty, curfz, destfz;
+		dboolean blockmove = false;
+
+		// Play a warbly sound
+		if ((leveltime % 180 == 0) && (!mobj->extravalue3))
+		{
+			S_StartSound(mobj, sfx_s3kbfl);
+		}
+
+		// disable new pivots while in bubbles
+		// this basically has to run *after* K_KartPlayerThink to work so watch out
+		mobj->tracer->renderflags2 &= ~RF2_PIVOTATOFFSETS;
+
+		mobj->flags =
+		    MF_NOCLIP | MF_NOCLIPHEIGHT | MF_NOCLIPTHING | MF_NOGRAVITY | MF_DONTENCOREMAP;
+		mobj->extravalue1 = 1;
+
+		mobj->cvmem /= 2;
+		mobj->momz = 0;
+		mobj->destscale = ((5 * mobj->tracer->scale) >> 2) + (mobj->tracer->scale >> 3);
+
+		fixed_t extrarise = 0;
+		extrarise = (fixed_t)(mobj->script_args[1]);
+
+		// Rise really fast!
+		fixed_t risespeed = 16 + extrarise;
+
+		mobj->tracer->momz = (risespeed * max(mapobjectscale, mobj->tracer->scale)) *
+				     P_MobjFlip(mobj->tracer);
+
+		const dboolean slowme = ((mobj->script_args[3] & 1) == 1);
+
+		if (slowme)
+		{
+			const fixed_t min_speed = (mobj->script_args[4] * FRACUNIT);
+			fixed_t my_speed = K_Momentum2D(mobj->tracer);
+
+			if (my_speed != min_speed)
+			{
+				fixed_t slow_delta = R_PointToDist2((31 * mobj->tracer->momx) / 32,
+								    (31 * mobj->tracer->momy) / 32,
+								    mobj->tracer->momx,
+								    mobj->tracer->momy);
+
+				my_speed = ApproachOneWayFixed(my_speed, min_speed, slow_delta);
+
+				P_InstaThrust(mobj->tracer, mobj->angle, my_speed);
+			}
+		}
+
+		destx = mobj->x + mobj->tracer->momx;
+		desty = mobj->y + mobj->tracer->momy;
+
+		if (mobj->tracer->eflags & MFE_VERTICALFLIP)
+		{
+			curfz = P_GetCeilingZ(mobj->tracer,
+					      mobj->tracer->subsector->sector,
+					      mobj->tracer->x,
+					      mobj->tracer->y,
+					      NULL);
+			destfz = P_GetCeilingZ(mobj->tracer,
+					       R_PointInSubsector(destx, desty)->sector,
+					       destx,
+					       desty,
+					       NULL);
+			blockmove = (curfz - destfz >= 24 * mobj->scale);
+		}
+		else
+		{
+			curfz = P_GetFloorZ(mobj->tracer,
+					    mobj->tracer->subsector->sector,
+					    mobj->tracer->x,
+					    mobj->tracer->y,
+					    NULL);
+			destfz = P_GetFloorZ(mobj->tracer,
+					     R_PointInSubsector(destx, desty)->sector,
+					     destx,
+					     desty,
+					     NULL);
+			blockmove = (destfz - curfz >= 24 * mobj->scale);
+		}
+
+		if (blockmove)
+		{
+			mobj->tracer->momx = mobj->tracer->momy = 0;
+		}
+
+		P_MoveOrigin(mobj,
+			     mobj->tracer->x + P_ReturnThrustX(NULL,
+							       mobj->tracer->angle + ANGLE_90,
+							       (mobj->cvmem) << FRACBITS),
+			     mobj->tracer->y + P_ReturnThrustY(NULL,
+							       mobj->tracer->angle + ANGLE_90,
+							       (mobj->cvmem) << FRACBITS),
+			     mobj->tracer->z - (4 * mobj->tracer->scale) +
+				 (P_RandomRange(PR_ITEM_BUBBLE, -abs(mobj->cvmem), abs(mobj->cvmem))
+				  << FRACBITS));
+
+		if (P_PlayerInPain(player))
+		{
+			// If the player is feeling pain, give em a break. tick their spinout timer
+			// regardless
+			player->spinouttype |= KSPIN_AIRTIMER;
+		}
+
+		player->pogospring = 0;
+
+		if (mobj->movecount > 5 * TICRATE)
+		{
+			S_StartSound(mobj->tracer, sfx_s3k77);
+			mobj->tracer->flags &= ~MF_NOGRAVITY;
+			P_KillMobj(mobj, mobj->tracer, mobj->tracer, DMG_NORMAL);
+
+			P_CleanTrapBubble(mobj);
+
+			mobj->flags |= (MF_NOCLIP | MF_NOCLIPTHING);
+			mobj->extravalue3 = 1;
+
+			return;
+		}
+		else
+		{
+			// Check if the player hits Accel; if they have, pop and launch 'em out with
+			// a boost!
+
+			uint16_t buttons = K_GetKartButtons(player);
+			dboolean pressing_accel = ((buttons & BT_ACCELERATE) &&
+						   !(player->oldcmd.buttons & BT_ACCELERATE));
+
+			if (pressing_accel)
+			{
+				// Play the sound of us popping, first
+				S_StartSound(mobj->tracer, sfx_s3k77);
+
+				// Have the player announce their boost!
+				S_StartSoundAtVolume(mobj->tracer, sfx_cdfm57, 170);
+				K_PlayBoostTaunt(mobj->tracer);
+
+				const fixed_t speedscalar = K_GetKartGameSpeedScalar(gamespeed);
+
+				// Unlike the normal Bubble Shield boost, this should fling you at a
+				// constant midair speed
+				P_InstaThrust(mobj->tracer,
+					      mobj->tracer->angle,
+					      FixedMul(45 * mobj->tracer->scale, speedscalar));
+
+				// Just in case...
+				player->pogospring = 1;
+
+				// Set generic popboost values
+				// EVER SO SLIGHTLY longer, in case you're in the air for a while
+				player->bubbleboost = 3 * BUBBLEBOOSTTIME / 2;
+				player->flashing = 6 * TICRATE / 7;
+
+				// Finally, exit stage left
+				mobj->tracer->flags &= ~MF_NOGRAVITY;
+				P_KillMobj(mobj, mobj->tracer, mobj->tracer, DMG_NORMAL);
+
+				// Clean up after ourselves
+				P_CleanTrapBubble(mobj);
+
+				mobj->flags |= (MF_NOCLIP | MF_NOCLIPTHING);
+				mobj->extravalue3 = 1;
+
+				return;
+			}
+			else
+			{
+				mobj->tracer->player->accelprompt = true;
+			}
+		}
+
+		mobj->movecount++;
+	}
+	else if (mobj->extravalue1)  // lost your player somehow, DIE
+	{
+		P_CleanTrapBubble(mobj);  // ...I'm paranoid, okay?!
+		P_KillMobj(mobj, NULL, NULL, DMG_NORMAL);
+		mobj->flags |= (MF_NOCLIP | MF_NOCLIPTHING);
+		mobj->extravalue3 = 1;
+		return;
+	}
+	else
+	{
+		if (mobj->spawnpoint)
+		{
+			mobj->destscale = (5 * FixedMul(mobj->spawnpoint->scale, mapobjectscale)) >> 2;
+		}
+		else
+		{
+			mobj->destscale = (5 * mapobjectscale) >> 2;
+		}
+
+		if (mobj->threshold > 0)
+			mobj->threshold--;
+
+		if (abs(mobj->momx) < 8 * mobj->destscale && abs(mobj->momy) < 8 * mobj->destscale)
+		{
+			// Stop, give light gravity
+			mobj->momx = mobj->momy = 0;
+
+			const dboolean float_down = ((mobj->script_args[2] & 1) == 1);
+			if (float_down)
+				mobj->momz = -(mobj->scale * P_MobjFlip(mobj));
+		}
+		else
+		{
+			uint8_t i;
+			mobj_t* ghost = P_SpawnGhostMobj(mobj);
+
+			if (mobj->target && !P_MobjWasRemoved(mobj->target) && mobj->target->player)
+			{
+				ghost->color = mobj->target->player->skincolor;
+				ghost->colorized = true;
+			}
+
+			mobj->momx = (23 * mobj->momx) / 24;
+			mobj->momy = (23 * mobj->momy) / 24;
+
+			mobj->angle = K_MomentumAngle(mobj);
+
+			if ((mobj->z - mobj->floorz) < (24 * mobj->scale) && (leveltime % 3 != 0))
+			{
+				// Cool wave effects!
+				for (i = 0; i < 2; i++)
+				{
+					angle_t aoff;
+					int8_t sign = 1;
+					mobj_t* wave;
+
+					if (i & 1)
+						sign = -1;
+					else
+						sign = 1;
+
+					aoff = (mobj->angle + ANGLE_180) + (ANGLE_45 * sign);
+
+					wave = P_SpawnMobj(
+					    mobj->x +
+						FixedMul(mobj->radius,
+							 FINECOSINE(aoff >> ANGLETOFINESHIFT)),
+					    mobj->y + FixedMul(mobj->radius,
+							       FINESINE(aoff >> ANGLETOFINESHIFT)),
+					    mobj->z,
+					    MT_THOK);
+
+					wave->colorized = true;
+					wave->color = SKINCOLOR_PERIWINKLE;
+					wave->flags &= ~(MF_NOCLIPHEIGHT | MF_NOGRAVITY);
+					P_SetScale(wave, (wave->destscale = mobj->scale / 2));
+
+					P_SetMobjState(wave, S_SPLISH1);
+					if (leveltime & 1)
+						wave->tics++;
+
+					P_SetTarget(&wave->target, mobj);
+
+					// point completely perpendicular from the bubble
+					wave->angle =
+					    mobj->angle -
+					    (ANGLE_90 * sign);
+
+					K_FlipFromObject(wave, mobj);
+
+					P_Thrust(wave, wave->angle, 4 * mobj->scale);
+				}
+			}
+		}
+	}
+}
+
+static dboolean P_MobjRegularThink(mobj_t *mobj)
 {
 	if ((mobj->flags & MF_ENEMY) && (mobj->state->nextstate == mobj->info->spawnstate && mobj->tics == 1))
 		mobj->flags2 &= ~MF2_FRET;
@@ -8371,7 +8825,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 		}
 		break;
 	case MT_NIGHTSCORE:
-			mobj->color = (UINT16)(leveltime % SKINCOLOR_WHITE);
+			mobj->color = (uint16_t)(leveltime % SKINCOLOR_WHITE);
 			break;
 	case MT_JETFUME1:
 		{
@@ -8590,7 +9044,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 		break;
 	case MT_ORBINAUT:
 	{
-		boolean grounded = P_IsObjectOnGround(mobj);
+		dboolean grounded = P_IsObjectOnGround(mobj);
 		sector_t *sec2;
 
 		if (mobj->flags2 & MF2_AMBUSH)
@@ -8630,7 +9084,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 			mobj->angle = K_MomentumAngle(mobj);
 			if (mobj->health <= 5)
 			{
-				INT32 i;
+				int32_t i;
 				for (i = 5; i >= mobj->health; i--)
 					finalspeed = FixedMul(finalspeed, FRACUNIT-FRACUNIT/4);
 			}
@@ -8740,7 +9194,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 		}
 		case MT_JAWZ_DUD:
 		{
-			boolean grounded = P_IsObjectOnGround(mobj);
+			dboolean grounded = P_IsObjectOnGround(mobj);
 			if (mobj->flags2 & MF2_AMBUSH)
 			{
 				if (grounded && (mobj->flags & MF_NOCLIPTHING))
@@ -9112,8 +9566,8 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 			fixed_t rand_angle;
 			fixed_t rand_move;
 
-			rand_move = P_RandomRange(0, 8) * mobj->target->scale;
-			rand_angle = mobj->angle+FixedAngle(P_RandomRange(135, 225)<<FRACBITS);
+			rand_move = P_RandomRange(PR_ITEM_BOOST, 0, 8) * mobj->target->scale;
+			rand_angle = mobj->angle+FixedAngle(P_RandomRange(PR_ITEM_BOOST, 135, 225)<<FRACBITS);
 
 			P_Thrust(smoke, rand_angle, rand_move);
 
@@ -9148,7 +9602,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 	case MT_BRAKEDRIFT:
 	{
 		// Letting go of accel functions about the same as brake-drifting
-		boolean nullDrift = (mobj->target && mobj->target->player && !(K_GetKartButtons(mobj->target->player) & BT_ACCELERATE));
+		dboolean nullDrift = (mobj->target && mobj->target->player && !(K_GetKartButtons(mobj->target->player) & BT_ACCELERATE));
 
 		if ((!mobj->target || !mobj->target->health || !mobj->target->player || !P_IsObjectOnGround(mobj->target))
 			|| !mobj->target->player->drift || !(mobj->target->player->pflags & PF_BRAKEDRIFT)
@@ -9160,7 +9614,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 		}
 		else
 		{
-			UINT8 driftcolor = K_DriftSparkColor(mobj->target->player, mobj->target->player->driftcharge);
+			uint8_t driftcolor = K_DriftSparkColor(mobj->target->player, mobj->target->player->driftcharge);
 			fixed_t newx, newy;
 			angle_t travelangle;
 
@@ -9382,7 +9836,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 
 		if (player->bubblecool)
 		{
-			INT32 blow = player->bubbleblowup + min(player->bubblecool, bubbletime)*10;
+			int32_t blow = player->bubbleblowup + min(player->bubblecool, bubbletime)*10;
 			scale += (blow * scale) / (bubbletime * 10);
 
 			if (mobj->state - states != S_BUBBLESHIELDBLOWUP)
@@ -9411,7 +9865,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 
 			if (P_IsObjectOnGround(player->mo) && player->bubbleblowup > 0)
 			{
-				UINT8 i;
+				uint8_t i;
 
 				for (i = 0; i < 2; i++)
 				{
@@ -9500,7 +9954,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 	case MT_FLAMESHIELD:
 		{
 			statenum_t curstate;
-			UINT8 flamestore = 0;
+			uint8_t flamestore = 0;
 			if (!mobj->target || !mobj->target->health || !mobj->target->player
 				|| K_GetShieldFromPlayer(mobj->target->player) != KSHIELD_FLAME)
 			{
@@ -9676,9 +10130,9 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 					fixed_t rand_y;
 					fixed_t rand_z;
 
-					rand_z = mobj->z + (24*mobj->scale) + (P_RandomRange(-8,8)*mobj->scale);
-					rand_y = mobj->y + (P_RandomRange(-48,48)*mobj->scale);
-					rand_x = mobj->x + (P_RandomRange(-48,48)*mobj->scale);
+					rand_z = mobj->z + (24*mobj->scale) + (P_RandomRange(PR_SPARKLE,-8,8)*mobj->scale);
+					rand_y = mobj->y + (P_RandomRange(PR_SPARKLE,-48,48)*mobj->scale);
+					rand_x = mobj->x + (P_RandomRange(PR_SPARKLE,-48,48)*mobj->scale);
 
 					P_SpawnMobj(rand_x, rand_y, rand_z, MT_SIGNSPARKLE);
 
@@ -9708,7 +10162,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 		mobj->movecount = 3;
 
 		{
-			angle_t facing = P_RandomRange(0, 90);
+			angle_t facing = P_RandomRange(PR_MOVINGTARGET, 0, 90);
 			if (facing >= 45)
 				facing = InvAngle((facing - 45)*ANG1);
 			else
@@ -9740,34 +10194,34 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 			mobj->extravalue2++; // flametimer
 		else // fire + smoke pillar
 		{
-			UINT8 i;
+			uint8_t i;
 
 			fixed_t rand_x;
 			fixed_t rand_y;
 
-			rand_y = mobj->y + (P_RandomRange(-32, 32)*mobj->scale);
-			rand_x = mobj->x + (P_RandomRange(-32, 32)*mobj->scale);
+			rand_y = mobj->y + (P_RandomRange(PR_EXPLOSION, -32, 32)*mobj->scale);
+			rand_x = mobj->x + (P_RandomRange(PR_EXPLOSION, -32, 32)*mobj->scale);
 
 			mobj_t *fire = P_SpawnMobj(rand_x, rand_y, mobj->z, MT_THOK);
 
 			fire->sprite = SPR_FPRT;
 			fire->frame = FF_FULLBRIGHT|FF_TRANS30;
 			fire->scale = mobj->scale*4;
-			fire->momz = P_RandomRange(2, 3)*mobj->scale;
+			fire->momz = P_RandomRange(PR_SMOLDERING, 2, 3)*mobj->scale;
 			fire->scalespeed = mobj->scale/12;
 			fire->destscale = 1;
 			fire->tics = TICRATE;
 
 			for (i = 0; i < 2; i++)
 			{
-				rand_y = mobj->y + (P_RandomRange(-16, 16)*mobj->scale);
-				rand_x = mobj->x + (P_RandomRange(-16, 16)*mobj->scale);
+				rand_y = mobj->y + (P_RandomRange(PR_SMOLDERING, -16, 16)*mobj->scale);
+				rand_x = mobj->x + (P_RandomRange(PR_SMOLDERING, -16, 16)*mobj->scale);
 
 				mobj_t *smoke = P_SpawnMobj(rand_x, rand_y, mobj->z, MT_SMOKE);
 
 				P_SetMobjState(smoke, S_FZSLOWSMOKE1);
 				smoke->scale = mobj->scale;
-				smoke->momz = P_RandomRange(3, 10)*mobj->scale;
+				smoke->momz = P_RandomRange(PR_SMOLDERING, 3, 10)*mobj->scale;
 				smoke->destscale = mobj->scale*4;
 				smoke->scalespeed = mobj->scale/24;
 			}
@@ -9824,7 +10278,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 				{
 					if (mobj->flags2 & MF2_AMBUSH)
 					{
-						mobj->momz = P_RandomRange(12, 16)<<FRACBITS;
+						mobj->momz = P_RandomRange(PR_SRB2KART, 12, 16)<<FRACBITS;
 						S_StartSound(mobj, sfx_s3kb1);
 						P_SetMobjState(mobj, S_FROGGER_JUMP);
 					}
@@ -9901,8 +10355,8 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 				}
 				else
 				{
-					const UINT8 numjoints = 11;
-					UINT8 joint = numjoints;
+					const uint8_t numjoints = 11;
+					uint8_t joint = numjoints;
 					mobj_t *cur = mobj->hnext, *prev = mobj;
 
 					mobj->angle = R_PointToAngle2(mobj->x, mobj->y, mobj->tracer->x, mobj->tracer->y);
@@ -9942,7 +10396,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 	case MT_BLUEROBRA:
 		if (mobj->health)
 		{
-			boolean blue = (mobj->type == MT_BLUEROBRA);
+			dboolean blue = (mobj->type == MT_BLUEROBRA);
 
 			if (blue)
 			{
@@ -9954,7 +10408,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 			else
 			{
 				if (!mobj->extravalue2)
-					mobj->extravalue2 = P_RandomRange(64, 192);
+					mobj->extravalue2 = P_RandomRange(PR_SRB2KART, 64, 192);
 			}
 
 			if (mobj->reactiontime)
@@ -9991,13 +10445,13 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 				fixed_t rand_y;
 				fixed_t rand_z;
 
-				rand_z = mobj->z + (P_RandomRange(0, 2)<<FRACBITS);
-				rand_y = mobj->y + (P_RandomRange(-4, 4)<<FRACBITS);
-				rand_x = mobj->x + (P_RandomRange(-4, 4)<<FRACBITS);
+				rand_z = mobj->z + (P_RandomRange(PR_DECORATION, 0, 2)<<FRACBITS);
+				rand_y = mobj->y + (P_RandomRange(PR_DECORATION, -4, 4)<<FRACBITS);
+				rand_x = mobj->x + (P_RandomRange(PR_DECORATION, -4, 4)<<FRACBITS);
 
 				mobj_t *dust = P_SpawnMobj(rand_x, rand_y, rand_z, MT_BBZDUST);
 				P_SetScale(dust, mobj->scale/2);
-				P_InstaThrust(dust, FixedAngle(P_RandomRange(0,359)<<FRACBITS), abs(mobj->tracer->momz)/2);
+				P_InstaThrust(dust, FixedAngle(P_RandomRange(PR_DECORATION,0,359)<<FRACBITS), abs(mobj->tracer->momz)/2);
 
 				if (abs(mobj->tracer->momz) >= 2<<FRACBITS)
 					S_StartSound(mobj, sfx_s3k7e);
@@ -10008,9 +10462,9 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 	case MT_BLUEROBRA_HEAD:
 		if (mobj->health)
 		{
-			boolean blue = (mobj->type == MT_BLUEROBRA_HEAD);
-			UINT8 locnumsegs = abs(mobj->z - mobj->floorz) / (32 * mobj->scale);
-			UINT8 i;
+			dboolean blue = (mobj->type == MT_BLUEROBRA_HEAD);
+			uint8_t locnumsegs = abs(mobj->z - mobj->floorz) / (32 * mobj->scale);
+			uint8_t i;
 			mobj_t *cur = mobj->hnext, *prev = mobj;
 
 			if (blue)
@@ -10111,7 +10565,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 				player->mo->y + P_ReturnThrustY(NULL, player->mo->angle, player->mo->radius)
 					+ P_ReturnThrustY(NULL, player->mo->angle+ANGLE_90, (mobj->threshold)<<FRACBITS),
 				player->mo->z + (player->mo->height/2 * P_MobjFlip(player->mo))
-					+ (P_RandomRange(-abs(mobj->threshold), abs(mobj->threshold))<<FRACBITS));
+					+ (P_RandomRange(PR_SRB2KART, -abs(mobj->threshold), abs(mobj->threshold))<<FRACBITS));
 
 			mobj->threshold /= 2;
 			mobj->momz = 0;
@@ -10124,7 +10578,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 
 			if (abs(player->cmd.turning) > 100)
 			{
-				INT32 lastsign = 0;
+				int32_t lastsign = 0;
 				if (mobj->lastlook > 0)
 					lastsign = 1;
 				else if (mobj->lastlook < 0)
@@ -10209,7 +10663,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 
 				if (mobj->z == mobj->floorz)
 				{
-					UINT8 i;
+					uint8_t i;
 
 					mobj->extravalue1 = 0;
 					mobj->reactiontime = mobj->info->reactiontime;
@@ -10219,7 +10673,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 					{
 						mobj_t *dust = P_SpawnMobj(mobj->x, mobj->y, mobj->z, MT_DRIFTDUST);
 						P_InstaThrust(dust, FixedAngle(((360*FRACUNIT)/8) * i), mobj->info->speed/8);
-						dust->momz = P_MobjFlip(mobj) * (P_RandomRange(1,4)<<FRACBITS);
+						dust->momz = P_MobjFlip(mobj) * (P_RandomRange(PR_THWOMP, 1,4)<<FRACBITS);
 						dust->scale = mobj->scale/2;
 						dust->destscale = mobj->scale*3;
 					}
@@ -10243,192 +10697,7 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 		}
 		break;
 	case MT_TRAPBUBBLE:
-		if ((leveltime % 180 == 0) && (!mobj->extravalue3))
-			S_StartSound(mobj, sfx_s3kbfl);
-
-		if (mobj->tracer && !P_MobjWasRemoved(mobj->tracer) && mobj->tracer->player)
-		{
-			player_t *player = mobj->tracer->player;
-			fixed_t destx, desty, curfz, destfz;
-			boolean blockmove = false;
-
-			mobj->flags = MF_NOCLIP|MF_NOCLIPHEIGHT|MF_NOCLIPTHING|MF_NOGRAVITY|MF_DONTENCOREMAP;
-			mobj->extravalue1 = 1;
-
-			mobj->cvmem /= 2;
-			mobj->momz = 0;
-			mobj->destscale = ((5*mobj->tracer->scale)>>2) + (mobj->tracer->scale>>3);
-
-			fixed_t extrarise = 0;
-			extrarise = (fixed_t)(mobj->script_args[1]);
-
-			// Rise really fast!
-			fixed_t risespeed = 16 + extrarise;
-
-			mobj->tracer->momz = (risespeed * max(mapobjectscale, mobj->tracer->scale)) * P_MobjFlip(mobj->tracer);
-
-			mobj->tracer->momx = (31*mobj->tracer->momx)/32;
-			mobj->tracer->momy = (31*mobj->tracer->momy)/32;
-
-			destx = mobj->x + mobj->tracer->momx;
-			desty = mobj->y + mobj->tracer->momy;
-
-			if (mobj->tracer->eflags & MFE_VERTICALFLIP)
-			{
-				curfz = P_GetCeilingZ(mobj->tracer, mobj->tracer->subsector->sector, mobj->tracer->x, mobj->tracer->y, NULL);
-				destfz = P_GetCeilingZ(mobj->tracer, R_PointInSubsector(destx, desty)->sector, destx, desty, NULL);
-				blockmove = (curfz - destfz >= 24*mobj->scale);
-			}
-			else
-			{
-				curfz = P_GetFloorZ(mobj->tracer, mobj->tracer->subsector->sector, mobj->tracer->x, mobj->tracer->y, NULL);
-				destfz = P_GetFloorZ(mobj->tracer, R_PointInSubsector(destx, desty)->sector, destx, desty, NULL);
-				blockmove = (destfz - curfz >= 24*mobj->scale);
-			}
-
-			if (blockmove)
-			{
-				mobj->tracer->momx = mobj->tracer->momy = 0;
-			}
-
-			P_MoveOrigin(mobj,
-				mobj->tracer->x + P_ReturnThrustX(NULL, mobj->tracer->angle+ANGLE_90, (mobj->cvmem)<<FRACBITS),
-				mobj->tracer->y + P_ReturnThrustY(NULL, mobj->tracer->angle+ANGLE_90, (mobj->cvmem)<<FRACBITS),
-				mobj->tracer->z - (4*mobj->tracer->scale) + (P_RandomRange(-abs(mobj->cvmem), abs(mobj->cvmem))<<FRACBITS));
-
-			if (mobj->movecount > 5*TICRATE)
-			{
-				S_StartSound(mobj->tracer, sfx_s3k77);
-				mobj->tracer->flags &= ~MF_NOGRAVITY;
-				P_KillMobj(mobj, mobj->tracer, mobj->tracer, DMG_NORMAL);
-
-				P_CleanTrapBubble(mobj);
-
-				mobj->flags |= (MF_NOCLIP|MF_NOCLIPTHING);
-				mobj->extravalue3 = 1;
-
-				break;
-			}
-			else
-			{
-				// Check if the player hits Accel; if they have, pop and launch 'em out with a boost!
-				// FIXME: A "HIT THE GAS!" prompt to tell players what to do in the moment
-				UINT16 buttons = K_GetKartButtons(player);
-				boolean pressing_accel = ((buttons & BT_ACCELERATE) && !(player->oldcmd.buttons & BT_ACCELERATE));
-
-				if (pressing_accel)
-				{
-					// Play the sound of us popping, first
-					S_StartSound(mobj->tracer, sfx_s3k77);
-
-					// Have the player announce their boost!
-					S_StartSoundAtVolume(mobj->tracer, sfx_cdfm57, 170);
-					K_PlayBoostTaunt(mobj->tracer);
-
-					const fixed_t speedscalar = K_GetKartGameSpeedScalar(gamespeed);
-
-					// Unlike the normal Bubble Shield boost, this sould fling you at a constant midair speed
-					P_InstaThrust(mobj->tracer, mobj->tracer->angle, FixedMul(45 * mobj->tracer->scale, speedscalar));
-
-					// Just in case...
-					player->pogospring = 1;
-
-					// Set generic popboost values
-					// EVER SO SLIGHTLY longer, in case you're in the air for a while
-					player->bubbleboost = 3 * BUBBLEBOOSTTIME / 2;
-					player->flashing = 6*TICRATE/7;
-
-					// Finally, exit stage left
-					mobj->tracer->flags &= ~MF_NOGRAVITY;
-					P_KillMobj(mobj, mobj->tracer, mobj->tracer, DMG_NORMAL);
-
-					// Clean up after ourselves
-					P_CleanTrapBubble(mobj);
-
-					mobj->flags |= (MF_NOCLIP|MF_NOCLIPTHING);
-					mobj->extravalue3 = 1;
-
-					break;
-				}
-			}
-
-			mobj->movecount++;
-		}
-		else if (mobj->extravalue1) // lost your player somehow, DIE
-		{
-			P_CleanTrapBubble(mobj); // ...I'm paranoid, okay?!
-			P_KillMobj(mobj, NULL, NULL, DMG_NORMAL);
-			mobj->flags |= (MF_NOCLIP|MF_NOCLIPTHING);
-			mobj->extravalue3 = 1;
-			break;
-		}
-		else
-		{
-			mobj->destscale = (5*mapobjectscale)>>2;
-
-			if (mobj->threshold > 0)
-				mobj->threshold--;
-
-			if (abs(mobj->momx) < 8*mobj->destscale && abs(mobj->momy) < 8*mobj->destscale)
-			{
-				// Stop, give light gravity
-				mobj->momx = mobj->momy = 0;
-				mobj->momz = -(mobj->scale * P_MobjFlip(mobj));
-			}
-			else
-			{
-				UINT8 i;
-				mobj_t *ghost = P_SpawnGhostMobj(mobj);
-
-				if (mobj->target && !P_MobjWasRemoved(mobj->target) && mobj->target->player)
-				{
-					ghost->color = mobj->target->player->skincolor;
-					ghost->colorized = true;
-				}
-
-				mobj->momx = (23*mobj->momx)/24;
-				mobj->momy = (23*mobj->momy)/24;
-
-				mobj->angle = K_MomentumAngle(mobj);
-
-				if ((mobj->z - mobj->floorz) < (24*mobj->scale) && (leveltime % 3 != 0))
-				{
-					// Cool wave effects!
-					for (i = 0; i < 2; i++)
-					{
-						angle_t aoff;
-						SINT8 sign = 1;
-						mobj_t *wave;
-
-						if (i & 1)
-							sign = -1;
-						else
-							sign = 1;
-
-						aoff = (mobj->angle + ANGLE_180) + (ANGLE_45 * sign);
-
-						wave = P_SpawnMobj(mobj->x + FixedMul(mobj->radius, FINECOSINE(aoff>>ANGLETOFINESHIFT)),
-							mobj->y + FixedMul(mobj->radius, FINESINE(aoff>>ANGLETOFINESHIFT)),
-							mobj->z, MT_THOK);
-
-						wave->colorized = true;
-						wave->color = SKINCOLOR_PERIWINKLE;
-						wave->flags &= ~(MF_NOCLIPHEIGHT|MF_NOGRAVITY);
-						P_SetScale(wave, (wave->destscale = mobj->scale/2));
-
-						P_SetMobjState(wave, S_SPLISH1);
-						if (leveltime & 1)
-							wave->tics++;
-
-						P_SetTarget(&wave->target, mobj);
-						wave->angle = mobj->angle - (ANGLE_90 * sign); // point completely perpendicular from the bubble
-						K_FlipFromObject(wave, mobj);
-
-						P_Thrust(wave, wave->angle, 4*mobj->scale);
-					}
-				}
-			}
-		}
+		P_TrapBubbleThink(mobj);
 		break;
 	case MT_TUMBLEGEM:
 	case MT_TUMBLECOIN:
@@ -10461,6 +10730,12 @@ static boolean P_MobjRegularThink(mobj_t *mobj)
 		break;
 	case MT_RAINBOWDASHRING:
 		Obj_RainbowDashRingThink(mobj);
+		break;
+
+	case MT_NEOSPRING:
+	case MT_NEODIAG:
+	case MT_NEOHORIZ:
+		Obj_ThinkNeoSpring(mobj);
 		break;
 	default:
 		// check mobj against possible water content, before movement code
@@ -10525,7 +10800,7 @@ static void P_MonitorFuseThink(mobj_t *mobj)
 	if (mobj->info->speed != 0 && (mobj->flags2 & (MF2_AMBUSH|MF2_STRONGBOX)))
 	{
 		mobjtype_t spawnchance[64];
-		INT32 numchoices = 0, i = 0;
+		int32_t numchoices = 0, i = 0;
 
 		// This define should make it a lot easier to organize and change monitor weights
 #define SETMONITORCHANCES(type, strongboxamt, weakboxamt) \
@@ -10547,7 +10822,7 @@ static void P_MonitorFuseThink(mobj_t *mobj)
 
 #undef SETMONITORCHANCES
 
-		i = P_RandomKey(numchoices); // Gotta love those random numbers!
+		i = P_RandomKey(PR_SRB2KART, numchoices); // Gotta love those random numbers!
 		newmobj = P_SpawnMobj(mobj->x, mobj->y, mobj->z, spawnchance[i]);
 	}
 	else
@@ -10558,7 +10833,7 @@ static void P_MonitorFuseThink(mobj_t *mobj)
 	P_RemoveMobj(mobj); // make sure they disappear
 }
 
-static boolean P_FuseThink(mobj_t *mobj)
+static dboolean P_FuseThink(mobj_t *mobj)
 {
 	if (mobj->fuse <= TICRATE && ((mobj->type == MT_RANDOMITEM && mobj->threshold == 69) || mobj->type == MT_EGGMANITEM || mobj->type == MT_FALLINGROCK))
 		mobj->renderflags ^= RF_DONTDRAW;
@@ -10626,14 +10901,14 @@ static boolean P_FuseThink(mobj_t *mobj)
 	case MT_SMK_ICEBLOCK:
 		{
 			mobj_t *cur = mobj->hnext, *next;
-			UINT8 i;
+			uint8_t i;
 
 			for (i = 0; i < 5; i++)
 			{
 				mobj_t *debris = P_SpawnMobj(mobj->x, mobj->y, mobj->z, MT_SMK_ICEBLOCK_DEBRIS);
-				debris->angle = FixedAngle(P_RandomRange(0,360)<<FRACBITS);
-				P_InstaThrust(debris, debris->angle, P_RandomRange(3,18)*(FRACUNIT/4));
-				debris->momz = P_RandomRange(4,8)<<FRACBITS;
+				debris->angle = FixedAngle(P_RandomRange(PR_DECORATION,0,360)<<FRACBITS);
+				P_InstaThrust(debris, debris->angle, P_RandomRange(PR_DECORATION,3,18)*(FRACUNIT/4));
+				debris->momz = P_RandomRange(PR_DECORATION,4,8)<<FRACBITS;
 				if (!i) // kinda hacky :V
 					S_StartSound(debris, sfx_s3k82);
 			}
@@ -10686,6 +10961,8 @@ void P_MobjThinker(mobj_t *mobj)
 		P_SetTarget(&mobj->hprev, NULL);
 	if (mobj->itnext && P_MobjWasRemoved(mobj->itnext))
 		P_SetTarget(&mobj->itnext, NULL);
+	if (mobj->bubbleplow && P_MobjWasRemoved(mobj->bubbleplow))
+		P_SetTarget(&mobj->bubbleplow, NULL);
 
 	// Tick lifetime of mobj
 	mobj->mobjlifetime++;
@@ -10696,7 +10973,7 @@ void P_MobjThinker(mobj_t *mobj)
 	if ((mobj->flags & MF_BOSS) && (bossdisabled & (1 << mobj->args[0])))
 		return;
 
-	mobj->eflags &= ~(MFE_PUSHED|MFE_SPRUNG|MFE_JUSTBOUNCEDWALL|MFE_SLOPELAUNCHED);
+	mobj->eflags &= ~(MFE_PUSHED|MFE_SPRUNG|MFE_JUSTBOUNCEDWALL|MFE_SLOPELAUNCHED|MFE_ALREADYHIT);
 
 	// sal: what the hell? is there any reason this isn't done, like, literally ANYWHERE else?
 	P_SetTarget(&g_tm.floorthing, NULL);
@@ -10729,7 +11006,7 @@ void P_MobjThinker(mobj_t *mobj)
 		{
 			if (mobj->extravalue2 >= 2)
 			{
-				UINT32 dontdraw = RF_DONTDRAW;
+				uint32_t dontdraw = RF_DONTDRAW;
 
 				if (mobj->tracer)
 					dontdraw &= ~(mobj->tracer->renderflags);
@@ -10747,7 +11024,7 @@ void P_MobjThinker(mobj_t *mobj)
 		}
 		else if (mobj->extravalue3 <= 0) // Legacy mode bypasses this visibility system.
 		{
-			UINT32 dur = (mobj->flags2 & MF2_BOSSNOTRAP)
+			uint32_t dur = (mobj->flags2 & MF2_BOSSNOTRAP)
 				? (2*mobj->fuse)/3
 				: mobj->fuse/2;
 			if (((mobj->renderflags & RF_TRANSMASK) >> RF_TRANSSHIFT) < ((NUMTRANSMAPS-1) - dur))
@@ -10757,7 +11034,7 @@ void P_MobjThinker(mobj_t *mobj)
 	}
 
 	// Special thinker for scenery objects
-	if (mobj->flags & MF_SCENERY)
+	if (mobj->flags & MF_SCENERY && !mobj->player)
 	{
 		P_MobjSceneryThink(mobj);
 		return;
@@ -10775,6 +11052,20 @@ void P_MobjThinker(mobj_t *mobj)
 		LUA_HookMobj(mobj, MOBJ_HOOK(MobjThinker));
 		if (P_MobjWasRemoved(mobj))
 			return;
+	}
+
+	if (mobj->bubbleplowforget)
+	{
+		mobj->bubbleplowforget--;
+
+		if (mobj->bubbleplowforget == 0)
+		{
+			if (mobj->bubbleplow && (!P_MobjWasRemoved(mobj->bubbleplow)))
+			{
+				// Forget who we plowed
+				P_SetTarget(&mobj->bubbleplow, NULL);
+			}
+		}
 	}
 
 	// if it's pushable, or if it would be pushable other than temporary disablement, use the
@@ -10858,6 +11149,8 @@ void P_MobjThinker(mobj_t *mobj)
 			return;
 	}
 
+	P_UpdatePitchRollFromSlope(mobj, mobj->standingslope);
+
 	// always do the gravity bit now, that's simpler
 	// BUT CheckPosition only if wasn't done before.
 	if (!(mobj->eflags & MFE_ONGROUND) || mobj->momz
@@ -10901,7 +11194,9 @@ void P_MobjThinker(mobj_t *mobj)
 	if (mobj->flags & (MF_ENEMY|MF_BOSS) && mobj->health
 		&& P_CheckDeathPitCollide(mobj)) // extra pit check in case these didn't have momz
 	{
-		P_KillMobj(mobj, NULL, NULL, DMG_DEATHPIT);
+		dboolean validblame = (mobj->player && mobj->player->pitblame > -1);
+
+		P_DamageMobj(mobj, NULL, validblame ? players[mobj->player->pitblame].mo : NULL, 1, DMG_DEATHPIT);
 		return;
 	}
 
@@ -10942,7 +11237,7 @@ void P_MobjThinker(mobj_t *mobj)
 		case MT_GRENADEPICKUP:
 			if (mobj->health == 0) // Fading tile
 			{
-				INT32 value = mobj->info->damage/10;
+				int32_t value = mobj->info->damage/10;
 				value = mobj->fuse/value;
 				value = 10-value;
 				value--;
@@ -10961,7 +11256,7 @@ void P_MobjThinker(mobj_t *mobj)
 
 // Quick, optimized function for the Rail Rings
 // Returns true if move failed or mobj was removed by movement (death pit, missile hits wall, etc.)
-boolean P_RailThinker(mobj_t *mobj)
+dboolean P_RailThinker(mobj_t *mobj)
 {
 	fixed_t x, y, z;
 
@@ -11318,7 +11613,7 @@ mobj_t *P_AllocateMobj(void)
 mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 {
 	const mobjinfo_t *info = &mobjinfo[type];
-	SINT8 sc = -1;
+	int8_t sc = -1;
 	state_t *st;
 	mobj_t *mobj;
 
@@ -11344,12 +11639,20 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 	mobj->type = type;
 	mobj->info = info;
 
+	mobj->precip = false;
+
 	mobj->x = x;
 	mobj->y = y;
 
 	mobj->radius = info->radius;
 	mobj->height = info->height;
+
+	// Now this? This is cool shit! Try doing this in hardcode before :trollface:
 	mobj->flags = info->flags;
+	mobj->flags2 = info->flags2;
+	mobj->eflags = info->eflags;
+	mobj->renderflags = info->renderflags;
+	mobj->renderflags2 = info->renderflags2;
 
 	mobj->health = (info->spawnhealth ? info->spawnhealth : 1);
 
@@ -11384,7 +11687,9 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 	}
 
 	// Sprite rendering
-	mobj->spritexscale = mobj->spriteyscale = mobj->scale;
+	mobj->realxscale = mobj->realyscale = mobj->scale;
+	mobj->spritexscale = mobj->realxscale;
+	mobj->spriteyscale = mobj->realyscale;
 	mobj->spritexoffset = mobj->spriteyoffset = 0;
 	mobj->dispoffset = info->dispoffset;
 	mobj->floorspriteslope = NULL;
@@ -11485,7 +11790,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 			break;
 		case MT_UNIDUS:
 			{
-				INT32 i;
+				int32_t i;
 				mobj_t *ball;
 				// Spawn "damage" number of "painchance" spikeball mobjs
 				// threshold is the distance they should keep from the MT_UNIDUS (touching radius + ball painchance)
@@ -11505,7 +11810,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 			break;
 		case MT_POINTY:
 			{
-				INT32 q;
+				int32_t q;
 				mobj_t *ball, *lastball = mobj;
 
 				for (q = 0; q < mobj->info->painchance; q++)
@@ -11534,11 +11839,11 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 			mobj->flags2 |= MF2_INVERTAIMABLE;
 			break;
 		case MT_FLICKY_08:
-			mobj->color = (P_RandomChance(FRACUNIT/2) ? SKINCOLOR_RED : SKINCOLOR_AQUAMARINE);
+			mobj->color = (P_RandomChance(PR_FLICKY, FRACUNIT/2) ? SKINCOLOR_RED : SKINCOLOR_AQUAMARINE);
 			break;
 		case MT_BALLOON:
 			{
-				static const UINT8 BALLOONCOLORS[] = {
+				static const uint8_t BALLOONCOLORS[] = {
 					// Carnival Night balloon colors
 					SKINCOLOR_KETCHUP,
 					SKINCOLOR_SAPPHIRE,
@@ -11546,7 +11851,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 					SKINCOLOR_JET
 				};
 
-				mobj->color = BALLOONCOLORS[P_RandomKey(sizeof(BALLOONCOLORS))];
+				mobj->color = BALLOONCOLORS[P_RandomKey(PR_SRB2KART, sizeof(BALLOONCOLORS))];
 			}
 			break;
 		case MT_KART_LEFTOVER:
@@ -11611,7 +11916,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 		case MT_BUBBLESHIELD_DEBRIS:
 		{
 			statenum_t shardset[] = {S_BUBBLEDEBRIS_1, S_BUBBLEDEBRIS_2, S_BUBBLEDEBRIS_3, S_BUBBLEDEBRIS_4, S_BUBBLEDEBRIS_5};
-			P_SetMobjState(mobj, shardset[P_RandomRange(0, 4)]);
+			P_SetMobjState(mobj, shardset[P_RandomRange(PR_ITEM_BUBBLE, 0, 4)]);
 
 			break;
 		}
@@ -11619,15 +11924,15 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 		{
 			// set default item & count
 #if 0 // set to 1 to test capsules with random items, e.g. with objectplace
-			if (P_RandomChance(FRACUNIT/3))
+			if (P_RandomChance(PR_ITEM_CAPSULE, FRACUNIT/3))
 				mobj->threshold = KITEM_SUPERRING;
-			else if (P_RandomChance(FRACUNIT/3))
+			else if (P_RandomChance(PR_ITEM_CAPSULE, FRACUNIT/3))
 				mobj->threshold = KITEM_SPB;
-			else if (P_RandomChance(FRACUNIT/3))
+			else if (P_RandomChance(PR_ITEM_CAPSULE, FRACUNIT/3))
 				mobj->threshold = KITEM_ORBINAUT;
 			else
-				mobj->threshold = P_RandomRange(1, numkartitems - 1);
-			mobj->movecount = P_RandomChance(FRACUNIT/3) ? 1 : P_RandomKey(32) + 1;
+				mobj->threshold = P_RandomRange(PR_ITEM_CAPSULE, 1, numkartitems - 1);
+			mobj->movecount = P_RandomChance(PR_ITEM_CAPSULE, FRACUNIT/3) ? 1 : P_RandomKey(PR_ITEM_CAPSULE, 32) + 1;
 #else
 			mobj->threshold = KITEM_SUPERRING; // default item is super ring
 			mobj->movecount = 1;
@@ -11644,7 +11949,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 			{
 				const fixed_t rad = FixedMul(mobjinfo[MT_PLAYER].radius, mobj->scale);
 				mobj_t *cur, *prev = mobj;
-				INT32 i;
+				int32_t i;
 
 				for (i = 0; i < 4; i++)
 				{
@@ -11674,12 +11979,12 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 			break;
 		case MT_RANDOMAUDIENCE:
 		{
-			fixed_t randu = P_RandomFixed();
+			fixed_t randu = P_RandomFixed(PR_AUDIENCE);
 			P_SetScale(mobj, (mobj->destscale <<= 1));
 			if (randu < (FRACUNIT/9)) // a fan of someone?
 			{
-				UINT8 i, pcount = 0;
-				UINT8 pnum[MAXPLAYERS];
+				uint8_t i, pcount = 0;
+				uint8_t pnum[MAXPLAYERS];
 
 				for (i = 0; i < MAXPLAYERS; i++)
 				{
@@ -11691,7 +11996,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 
 				if (pcount)
 				{
-					mobj->threshold = pnum[P_RandomKey(pcount)];
+					mobj->threshold = pnum[P_RandomKey(PR_AUDIENCE, pcount)];
 					mobj->color = players[mobj->threshold].skincolor;
 					mobj->colorized = true;
 					break;
@@ -11700,7 +12005,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 
 			if (randu > (FRACUNIT/2))
 			{
-				mobj->color = P_RandomKey(numskincolors-1)+1;
+				mobj->color = P_RandomKey(PR_AUDIENCE, numskincolors-1)+1;
 				break;
 			}
 
@@ -11716,7 +12021,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 		case MT_PINETREE:
 		{
 			angle_t diff = FixedAngle((360/mobj->info->mass)*FRACUNIT);
-			UINT8 i;
+			uint8_t i;
 
 			for (i = 0; i < mobj->info->mass; i++)
 			{
@@ -11732,7 +12037,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 		case MT_EZZPROPELLER:
 		{
 			mobj_t *cur, *prev = mobj;
-			UINT8 i;
+			uint8_t i;
 
 			for (i = 0; i < mobj->info->mass; i++)
 			{
@@ -11768,11 +12073,11 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 			break;
 		case MT_EERIEFOGGEN:
 			{
-				UINT16 i;
+				uint16_t i;
 				for (i = 0; i < mobj->info->mass; i++)
 				{
-					fixed_t newx = mobj->x + (P_RandomRange(-mobj->info->mass, mobj->info->mass)<<FRACBITS);
-					fixed_t newy = mobj->y + (P_RandomRange(-mobj->info->mass, mobj->info->mass)<<FRACBITS);
+					fixed_t newx = mobj->x + (P_RandomRange(PR_DECORATION, -mobj->info->mass, mobj->info->mass)<<FRACBITS);
+					fixed_t newy = mobj->y + (P_RandomRange(PR_DECORATION, -mobj->info->mass, mobj->info->mass)<<FRACBITS);
 
 					if (P_FloorzAtPos(newx, newy, mobj->z, 8<<FRACBITS) == mobj->z)
 						P_SpawnMobj(newx, newy, mobj->z, MT_EERIEFOG);
@@ -11780,10 +12085,10 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 			}
 			break;
 		case MT_SMK_MOLE:
-			mobj->reactiontime = P_RandomRange(0, 3*mobj->info->reactiontime/2); // Random delay on start of level
+			mobj->reactiontime = P_RandomRange(PR_SRB2KART, 0, 3*mobj->info->reactiontime/2); // Random delay on start of level
 			break;
 		case MT_SMK_THWOMP:
-			mobj->reactiontime = P_RandomRange(0, 3*mobj->info->reactiontime); // Random delay on start of level
+			mobj->reactiontime = P_RandomRange(PR_THWOMP, 0, 3*mobj->info->reactiontime); // Random delay on start of level
 			if (mobj->z == mobj->floorz)
 				mobj->z += (256<<FRACBITS);
 			mobj->movefactor = mobj->z + (256<<FRACBITS);
@@ -11791,7 +12096,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 		case MT_SMK_ICEBLOCK:
 			{
 				mobj_t *cur, *prev = mobj;
-				UINT8 i;
+				uint8_t i;
 
 				for (i = 0; i < 4; i++)
 				{
@@ -11810,7 +12115,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 			}
 			break;
 		case MT_TUMBLEGEM:
-			mobj->color = P_RandomKey(numskincolors - 1) + 1;
+			mobj->color = P_RandomKey(PR_DECORATION, numskincolors - 1) + 1;
 			break;
 		case MT_DASHRING:
 			Obj_RegularDashRingSpawn(mobj);
@@ -11824,13 +12129,35 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 		case MT_SNEAKERPANELSPAWNER:
 			Obj_SneakerPanelSpawnerSpawn(mobj);
 			break;
+		case MT_TRAPBUBBLE:
+			mobj_t *bubble_bg = P_SpawnMobjFromMobj(mobj, 0, 0, 0, MT_OVERLAY);
+
+			if (!P_MobjWasRemoved(bubble_bg))
+			{
+				P_SetTarget(&bubble_bg->target, mobj);
+				P_SetTarget(&mobj->target, bubble_bg);
+
+				P_SetMobjState(bubble_bg, S_INVISIBLE);
+
+				bubble_bg->fuse = -1;
+				bubble_bg->tics = -1;
+
+				bubble_bg->sprite = SPR_TBSB;
+				bubble_bg->dispoffset = -1;
+				bubble_bg->renderflags = RF_DONTDRAW;
+				bubble_bg->threshold = OV_DONTFORCEDISPOFFSET;
+
+				bubble_bg->momx = 0;
+				bubble_bg->momy = 0;
+				bubble_bg->momz = 0;
+			}
 		default:
 			break;
 	}
 
 	if (sc != -1 && !(mobj->flags2 & MF2_SLIDEPUSH))
 	{
-		UINT8 i;
+		uint8_t i;
 		for (i = 0; i < MAXPLAYERS; i++)
 		{
 			if (!playeringame[i] || players[i].spectator)
@@ -11902,9 +12229,15 @@ static precipmobj_t *P_SpawnPrecipMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype
 	mobj->type = type;
 	mobj->info = info;
 
+	mobj->precip = true;
+
 	mobj->x = x;
 	mobj->y = y;
+
+	// Now this? This is cool shit! Try doing this in hardcode before :trollface:
 	mobj->flags = info->flags;
+	mobj->renderflags = info->renderflags;
+	mobj->renderflags2 = info->renderflags2;
 
 	// do not set the state with P_SetMobjState,
 	// because action routines can not be called yet
@@ -11946,10 +12279,10 @@ static precipmobj_t *P_SpawnPrecipMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype
 	}
 	else
 	{
-		INT32 dmg = mobj->subsector->sector->damagetype;
-		boolean sFlag = (mobj->precipflags & PCF_FLIP) ? (mobj->subsector->sector->flags & MSF_FLIPSPECIAL_CEILING) : (mobj->subsector->sector->flags & MSF_FLIPSPECIAL_FLOOR);
-		boolean pitFloor = ((dmg == SD_DEATHPIT) && sFlag);
-		boolean skyFloor = (mobj->precipflags & PCF_FLIP) ? (mobj->subsector->sector->ceilingpic == skyflatnum) : (mobj->subsector->sector->floorpic == skyflatnum);
+		int32_t dmg = mobj->subsector->sector->damagetype;
+		dboolean sFlag = (mobj->precipflags & PCF_FLIP) ? (mobj->subsector->sector->flags & MSF_FLIPSPECIAL_CEILING) : (mobj->subsector->sector->flags & MSF_FLIPSPECIAL_FLOOR);
+		dboolean pitFloor = ((dmg == SD_DEATHPIT) && sFlag);
+		dboolean skyFloor = (mobj->precipflags & PCF_FLIP) ? (mobj->subsector->sector->ceilingpic == skyflatnum) : (mobj->subsector->sector->floorpic == skyflatnum);
 
 		if (pitFloor || skyFloor)
 		{
@@ -12077,6 +12410,7 @@ void P_RemoveMobj(mobj_t *mobj)
 	// Remove any references to other mobjs.
 	P_SetTarget(&mobj->target, NULL);
 	P_SetTarget(&mobj->tracer, NULL);
+	P_SetTarget(&mobj->bubbleplow, NULL);
 
 	// repair hnext chain
 	{
@@ -12104,7 +12438,7 @@ void P_RemoveMobj(mobj_t *mobj)
 	// free block
 	if (!mobj->thinker.next)
 	{ // Uh-oh, the mobj doesn't think, P_RemoveThinker would never go through!
-		INT32 prevreferences;
+		int32_t prevreferences;
 
 		prevreferences = mobj->thinker.references;
 		P_AddThinker(THINK_MOBJ, (thinker_t *)mobj);
@@ -12121,7 +12455,7 @@ void P_RemoveMobj(mobj_t *mobj)
 	// DBG: set everything in mobj_t to 0xFF instead of leaving it. debug memory error.
 #ifdef SCRAMBLE_REMOVED
 	// Invalidate mobj_t data to cause crashes if accessed!
-	memset((UINT8 *)mobj + sizeof(thinker_t), 0xff, sizeof(mobj_t) - sizeof(thinker_t));
+	memset((uint8_t *)mobj + sizeof(thinker_t), 0xff, sizeof(mobj_t) - sizeof(thinker_t));
 #endif
 
 }
@@ -12192,16 +12526,16 @@ consvar_t cv_itemrespawn = CVAR_INIT ("respawnitem", "On", CV_NETVAR, CV_OnOff, 
 
 static void P_SpawnPrecipitationAt(fixed_t basex, fixed_t basey)
 {
-	INT32 j, k;
+	int32_t j, k;
 
 	const mobjtype_t type = precipprops[curWeather].type;
-	const UINT8 randomstates = (UINT8)mobjinfo[type].damage;
-	const boolean flip = (mobjinfo[type].speed < 0);
+	const uint8_t randomstates = (uint8_t)mobjinfo[type].damage;
+	const dboolean flip = (mobjinfo[type].speed < 0);
 
 	fixed_t i, x, y, z, height;
 
-	UINT16 numparticles = 0;
-	boolean condition = false;
+	uint16_t numparticles = 0;
+	dboolean condition = false;
 
 	subsector_t *precipsector = NULL;
 	precipmobj_t *rainmo = NULL;
@@ -12272,15 +12606,15 @@ static void P_SpawnPrecipitationAt(fixed_t basex, fixed_t basey)
 
 		for (j = 0; j < numparticles; j++)
 		{
-			INT32 floorz;
-			INT32 ceilingz;
+			int32_t floorz;
+			int32_t ceilingz;
 
 			rainmo = P_SpawnPrecipMobj(x, y, z, type);
 
 			if (randomstates > 0)
 			{
-				UINT8 mrand = M_RandomByte();
-				UINT8 threshold = UINT8_MAX / (randomstates + 1);
+				uint8_t mrand = M_RandomByte();
+				uint8_t threshold = UINT8_MAX / (randomstates + 1);
 				statenum_t st = mobjinfo[type].spawnstate;
 
 				for (k = 0; k < randomstates; k++)
@@ -12312,7 +12646,7 @@ static void P_SpawnPrecipitationAt(fixed_t basex, fixed_t basey)
 
 void P_SpawnPrecipitation(void)
 {
-	INT32 i;
+	int32_t i;
 
 	const mobjtype_t type = precipprops[curWeather].type;
 
@@ -12336,18 +12670,18 @@ void P_SpawnPrecipitation(void)
 //
 void P_PrecipitationEffects(void)
 {
-	INT16 thunderchance = INT16_MAX;
-	INT32 volume;
+	int16_t thunderchance = INT16_MAX;
+	int32_t volume;
 	size_t i;
 
-	INT32 rainsfx = mobjinfo[precipprops[curWeather].type].seesound;
-	INT32 rainfreq = mobjinfo[precipprops[curWeather].type].mass;
+	int32_t rainsfx = mobjinfo[precipprops[curWeather].type].seesound;
+	int32_t rainfreq = mobjinfo[precipprops[curWeather].type].mass;
 
-	boolean sounds_thunder = (precipprops[curWeather].effects & PRECIPFX_THUNDER);
-	boolean effects_lightning = (precipprops[curWeather].effects & PRECIPFX_LIGHTNING);
-	boolean lightningStrike = false;
+	dboolean sounds_thunder = (precipprops[curWeather].effects & PRECIPFX_THUNDER);
+	dboolean effects_lightning = (precipprops[curWeather].effects & PRECIPFX_LIGHTNING);
+	dboolean lightningStrike = false;
 
-	boolean sounds_rain = (rainsfx != sfx_None && (!leveltime || leveltime % rainfreq == 1));
+	dboolean sounds_rain = (rainsfx != sfx_None && (!leveltime || leveltime % rainfreq == 1));
 
 	// No thunder except every other tic.
 	if (!(leveltime & 1))
@@ -12359,7 +12693,7 @@ void P_PrecipitationEffects(void)
 			// with global rain and switched players to anything else ...
 			// If the global weather has lightning strikes,
 			// EVERYONE gets them at the SAME time!
-			thunderchance = (P_RandomKey(8192));
+			thunderchance = (P_RandomKey(PR_DECORATION, 8192));
 		}
 		else if (sounds_thunder || effects_lightning)
 		{
@@ -12400,7 +12734,7 @@ void P_PrecipitationEffects(void)
 		volume = 255; // Sky above? We get it full blast.
 	else
 	{
-		INT64 x, y, yl, yh, xl, xh;
+		int64_t x, y, yl, yh, xl, xh;
 		fixed_t closedist, newdist;
 
 		// Essentially check in a 1024 unit radius of the player for an outdoor area.
@@ -12469,7 +12803,7 @@ void P_PrecipitationEffects(void)
  * \param mthingtype Mapthing number in question.
  * \return Mobj type; MT_UNKNOWN if nothing found.
  */
-mobjtype_t P_GetMobjtype(UINT16 mthingtype)
+mobjtype_t P_GetMobjtype(uint16_t mthingtype)
 {
 	mobjtype_t i;
 	for (i = 0; i < NUMMOBJTYPES; i++)
@@ -12483,8 +12817,8 @@ mobjtype_t P_GetMobjtype(UINT16 mthingtype)
 //
 void P_RespawnSpecials(void)
 {
-	UINT8 p, pcount = 0;
-	INT32 time = 30*TICRATE; // Respawn things in empty dedicated servers
+	uint8_t p, pcount = 0;
+	int32_t time = 30*TICRATE; // Respawn things in empty dedicated servers
 	mapthing_t *mthing = NULL;
 
 	// wait time depends on player count
@@ -12557,12 +12891,12 @@ void P_RespawnSpecials(void)
 // Called when a player is spawned on the level.
 // Most of the player structure stays unchanged between levels.
 //
-void P_SpawnPlayer(INT32 playernum)
+void P_SpawnPlayer(int32_t playernum)
 {
 	player_t *p = &players[playernum];
 	mobj_t *mobj;
 
-	boolean justjoined = (p->jointime <= 1);
+	dboolean justjoined = (p->jointime <= 1);
 
 	if (p->playerstate == PST_REBORN)
 		G_PlayerReborn(playernum, justjoined);
@@ -12573,7 +12907,7 @@ void P_SpawnPlayer(INT32 playernum)
 		if (!p->spectator && p->ctfteam == 0)
 		{
 			changeteam_union NetPacket;
-			UINT16 usvalue;
+			uint16_t usvalue;
 			NetPacket.value.l = NetPacket.value.b = 0;
 
 			// Spawn as a spectator,
@@ -12589,7 +12923,7 @@ void P_SpawnPlayer(INT32 playernum)
 			NetPacket.packet.verification = true;
 			NetPacket.packet.newteam = !(playernum&1) + 1;
 
-			usvalue = SHORT(NetPacket.value.l|NetPacket.value.b);
+			usvalue = LSBF_SHORT(NetPacket.value.l|NetPacket.value.b);
 			SendNetXCmd(XD_TEAMCHANGE, &usvalue, sizeof(usvalue));
 		}
 
@@ -12617,7 +12951,7 @@ void P_SpawnPlayer(INT32 playernum)
 	// set 'spritedef' override in mobj for player skins.. (see ProjectSprite)
 	// (usefulness: when body mobj is detached from player (who respawns),
 	// the dead body mobj retains the skin through the 'spritedef' override).
-	R_ApplySkin(mobj, &skins[p->skin]);
+	R_ApplySkin(mobj, skins[p->skin]);
 	P_SetupStateAnimation(mobj, mobj->state);
 
 	if (p->voice_id)
@@ -12625,7 +12959,7 @@ void P_SpawnPlayer(INT32 playernum)
 		// During respawns, do a quick check on our voice ID to make sure
 		// our skin can use it.
 		// This should prevent bots from always having Sonic's voice.
-		mobj->voice = &skins[p->skin].voices[p->voice_id];
+		mobj->voice = &skins[p->skin]->voices[p->voice_id];
 	}
 
 	mobj->health = 1;
@@ -12636,7 +12970,7 @@ void P_SpawnPlayer(INT32 playernum)
 		p->realtime = leveltime;
 	}
 
-	p->followitem = skins[p->skin].followitem;
+	p->followitem = skins[p->skin]->followitem;
 
 	if (K_PlayerShrinkCheat(p) == true)
 	{
@@ -12649,6 +12983,7 @@ void P_SpawnPlayer(INT32 playernum)
 
 	p->grieftime = 0;
 	p->spinoutrot = 0;
+	p->postspawnsectordamage = SD_UNDEFINED;
 
 	if (gametypes[gametype]->rules & GTR_ITEMARROWS)
 	{
@@ -12684,11 +13019,11 @@ void P_SpawnPlayer(INT32 playernum)
 	}
 }
 
-void P_AfterPlayerSpawn(INT32 playernum, boolean starpost)
+void P_AfterPlayerSpawn(int32_t playernum, dboolean starpost)
 {
 	player_t *p = &players[playernum];
 	mobj_t *mobj = p->mo;
-	UINT8 i;
+	uint8_t i;
 
 	// fix the verticalflip flag to prevent camera jank (the player mobj initially spawns at the origin)
 	P_CheckGravity(players[playernum].mo, false);
@@ -12742,8 +13077,7 @@ void P_AfterPlayerSpawn(INT32 playernum, boolean starpost)
 
 		if (p->onbadwaypoint)
 		{
-			CONS_Alert(CONS_ERROR, "BAD WAYPOINT at ID %d; respawn is on a deathpit!\n", K_GetWaypointID(spawn_wp));
-			spawn_wp->respawnstatus = WPSTATUS_BADWAYPOINT;
+			K_MarkAndNotifyBadWaypoint(spawn_wp);
 
 			p->onbadwaypoint = false;
 
@@ -12753,14 +13087,14 @@ void P_AfterPlayerSpawn(INT32 playernum, boolean starpost)
 				K_SetRespawnAtNextWaypoint(p);
 
 				// Play it again, Sam!
-				G_MovePlayerToSpawnOrStarpost((INT32)(p - players), starpost);
+				G_MovePlayerToSpawnOrStarpost((int32_t)(p - players), starpost);
 			}
 		}
 	}
 }
 
 // spawn it at a playerspawn mapthing
-void P_MovePlayerToSpawn(INT32 playernum, mapthing_t *mthing)
+void P_MovePlayerToSpawn(int32_t playernum, mapthing_t *mthing)
 {
 	fixed_t x = 0, y = 0;
 	angle_t angle = 0;
@@ -12840,7 +13174,7 @@ void P_MovePlayerToSpawn(INT32 playernum, mapthing_t *mthing)
 	P_AfterPlayerSpawn(playernum, false);
 }
 
-void P_MovePlayerToStarpost(INT32 playernum)
+void P_MovePlayerToStarpost(int32_t playernum)
 {
 	fixed_t z;
 	sector_t *sector;
@@ -12901,7 +13235,7 @@ fixed_t P_GetMapThingSpawnHeight(const mobjtype_t mobjtype, const mapthing_t* mt
 {
 	fixed_t dz = mthing->z << FRACBITS; // Base offset from the floor.
 	fixed_t offset = 0; // Specific scaling object offset.
-	boolean flip = (!!(mobjinfo[mobjtype].flags & MF_SPAWNCEILING) ^ !!(mthing->options & MTF_OBJECTFLIP));
+	dboolean flip = (!!(mobjinfo[mobjtype].flags & MF_SPAWNCEILING) ^ !!(mthing->options & MTF_OBJECTFLIP));
 
 	switch (mobjtype)
 	{
@@ -12911,6 +13245,7 @@ fixed_t P_GetMapThingSpawnHeight(const mobjtype_t mobjtype, const mapthing_t* mt
 	case MT_REDHORIZ:
 	case MT_BLUEHORIZ:
 	case MT_GRAYHORIZ:
+	case MT_NEOHORIZ:
 		offset += mthing->args[0] ? 0 : 16*FRACUNIT;
 		break;
 
@@ -12939,7 +13274,7 @@ fixed_t P_GetMapThingSpawnHeight(const mobjtype_t mobjtype, const mapthing_t* mt
 	return P_GetMobjSpawnHeight(mobjtype, x, y, dz, offset, mthing->layer, flip, mthing->scale);
 }
 
-static void SpreadFinishLine(line_t *line, line_t *prev, INT32 args)
+static void SpreadFinishLine(line_t *line, line_t *prev, int32_t args)
 {
 	size_t i;
 	for (i = 0; i < numlines; i++)
@@ -12948,7 +13283,7 @@ static void SpreadFinishLine(line_t *line, line_t *prev, INT32 args)
 		if (line2 != line && line2 != prev && (line2->slopetype == ST_HORIZONTAL || line2->slopetype == ST_VERTICAL) && line2->slopetype == line->slopetype &&
 		   (line->v1 == line2->v1 || line->v2 == line2->v2 || line->v1 == line2->v2 || line->v2 == line2->v1))
 		{
-			boolean flipped = line->v1 == line2->v1 || line->v2 == line2->v2 ? TMCFF_FLIP : 0;
+			dboolean flipped = line->v1 == line2->v1 || line->v2 == line2->v2 ? TMCFF_FLIP : 0;
 			line2->special = 2001; // Finish Line
 			line2->activation = SPAC_CROSS|SPAC_REPEATSPECIAL;
 			line2->args[0] = args ^ flipped;
@@ -12957,7 +13292,7 @@ static void SpreadFinishLine(line_t *line, line_t *prev, INT32 args)
 	}
 }
 
-static boolean P_SpawnNonMobjMapThing(mapthing_t *mthing)
+static dboolean P_SpawnNonMobjMapThing(mapthing_t *mthing)
 {
 #if MAXPLAYERS > 32
 	You should think about modifying the deathmatch starts to take full advantage of this!
@@ -13039,7 +13374,7 @@ static boolean P_SpawnNonMobjMapThing(mapthing_t *mthing)
 	return false;
 }
 
-static boolean P_AllowMobjSpawn(mapthing_t* mthing, mobjtype_t i)
+static dboolean P_AllowMobjSpawn(mapthing_t* mthing, mobjtype_t i)
 {
 	(void)mthing;
 
@@ -13081,7 +13416,7 @@ static boolean P_AllowMobjSpawn(mapthing_t* mthing, mobjtype_t i)
 		}
 		case MT_ITEMCAPSULE:
 			{
-				boolean isRingCapsule = mthing->args[0] < 1 || mthing->args[0] == KITEM_SUPERRING || mthing->args[0] >= numkartitems;
+				dboolean isRingCapsule = mthing->args[0] < 1 || mthing->args[0] == KITEM_SUPERRING || mthing->args[0] >= numkartitems;
 
 				// don't spawn ring capsules in with rings off.
 				if (isRingCapsule && (K_RingsActive() ==  false))
@@ -13138,12 +13473,12 @@ static mobjtype_t P_GetMobjtypeSubstitute(mapthing_t *mthing, mobjtype_t i)
 	return i;
 }
 
-static boolean P_SetupEmblem(mapthing_t *mthing, mobj_t *mobj)
+static dboolean P_SetupEmblem(mapthing_t *mthing, mobj_t *mobj)
 {
-	INT32 j;
+	int32_t j;
 	emblem_t* emblem = M_GetLevelEmblems(gamemap);
 	skincolornum_t emcolor;
-	INT16 tagnum = mthing->tid;
+	int16_t tagnum = mthing->tid;
 
 	while (emblem)
 	{
@@ -13166,7 +13501,7 @@ static boolean P_SetupEmblem(mapthing_t *mthing, mobj_t *mobj)
 
 	mobj->health = j + 1;
 	emcolor = M_GetEmblemColor(&emblemlocations[j]); // workaround for compiler complaint about bad function casting
-	mobj->color = (UINT16)emcolor;
+	mobj->color = (uint16_t)emcolor;
 
 	if (emblemlocations[j].collected)
 	{
@@ -13189,12 +13524,12 @@ static boolean P_SetupEmblem(mapthing_t *mthing, mobj_t *mobj)
 	return true;
 }
 
-static boolean P_SetupMace(mapthing_t *mthing, mobj_t *mobj, boolean *doangle)
+static dboolean P_SetupMace(mapthing_t *mthing, mobj_t *mobj, dboolean *doangle)
 {
 	fixed_t mlength, mmaxlength, mlengthset, mspeed, mphase, myaw, mpitch, mminlength, mnumspokes, mpinch, mroll, mnumnospokes, mwidth, mwidthset, mmin, msound, radiusfactor, widthfactor;
 	angle_t mspokeangle;
 	mobjtype_t chainlink, macetype, firsttype, linktype;
-	boolean mdosound, mdocenter, mchainlike = false;
+	dboolean mdosound, mdocenter, mchainlike = false;
 	mobj_t *spawnee = NULL, *hprev = mobj;
 	mobjflag_t mflagsapply;
 	mobjflag2_t mflags2apply;
@@ -13450,12 +13785,12 @@ static boolean P_SetupMace(mapthing_t *mthing, mobj_t *mobj, boolean *doangle)
 	return true;
 }
 
-static boolean P_SetupParticleGen(mapthing_t *mthing, mobj_t *mobj)
+static dboolean P_SetupParticleGen(mapthing_t *mthing, mobj_t *mobj)
 {
 	fixed_t radius, speed, zdist;
-	INT32 type, numdivisions, anglespeed, ticcount;
+	int32_t type, numdivisions, anglespeed, ticcount;
 	angle_t angledivision;
-	INT32 line;
+	int32_t line;
 	const size_t mthingi = (size_t)(mthing - mapthings);
 
 	if (!udmf)
@@ -13521,7 +13856,7 @@ static boolean P_SetupParticleGen(mapthing_t *mthing, mobj_t *mobj)
 	return true;
 }
 
-static mobj_t *P_MakeSoftwareCorona(mobj_t *mo, INT32 height)
+static mobj_t *P_MakeSoftwareCorona(mobj_t *mo, int32_t height)
 {
 	mobj_t *corona = P_SpawnMobjFromMobj(mo, 0, 0, height<<FRACBITS, MT_PARTICLE);
 	corona->sprite = SPR_FLAM;
@@ -13545,7 +13880,7 @@ void P_InitSkyboxPoint(mobj_t *mobj, mapthing_t *mthing)
 		P_SetTarget(&skyboxviewpnts[tag], mobj);
 }
 
-static boolean P_MapAlreadyHasStarPost(mobj_t *mobj)
+static dboolean P_MapAlreadyHasStarPost(mobj_t *mobj)
 {
 	thinker_t *th;
 	mobj_t *mo2;
@@ -13567,9 +13902,9 @@ static boolean P_MapAlreadyHasStarPost(mobj_t *mobj)
 	return false;
 }
 
-static boolean P_SetupSpawnedMapThing(mapthing_t *mthing, mobj_t *mobj, boolean *doangle)
+static dboolean P_SetupSpawnedMapThing(mapthing_t *mthing, mobj_t *mobj, dboolean *doangle)
 {
-	boolean override = LUA_HookMapThingSpawn(mobj, mthing);
+	dboolean override = LUA_HookMapThingSpawn(mobj, mthing);
 
 	if (P_MobjWasRemoved(mobj))
 		return false;
@@ -13659,8 +13994,8 @@ static boolean P_SetupSpawnedMapThing(mapthing_t *mthing, mobj_t *mobj, boolean 
 		break;
 	case MT_TUBEWAYPOINT:
 	{
-		UINT8 sequence = mthing->args[0];
-		UINT8 id = mthing->args[1];
+		uint8_t sequence = mthing->args[0];
+		uint8_t id = mthing->args[1];
 		mobj->health = id;
 		mobj->threshold = sequence;
 		P_AddTubeWaypoint(sequence, id, mobj);
@@ -13688,6 +14023,8 @@ static boolean P_SetupSpawnedMapThing(mapthing_t *mthing, mobj_t *mobj, boolean 
 		mobj->health = mthing->args[0] + 1;
 		if (!P_MapAlreadyHasStarPost(mobj))
 			numstarposts++;
+		if (mobj->health > higheststarpost)
+			higheststarpost = mobj->health;
 		break;
 	case MT_BOSS3WAYPOINT:
 		mobj->health = mthing->angle;
@@ -13751,8 +14088,8 @@ static boolean P_SetupSpawnedMapThing(mapthing_t *mthing, mobj_t *mobj, boolean 
 		if (mthing->args[0])
 		{
 			fixed_t offset = FixedMul(16*FRACUNIT, mobj->scale);
-			mobj->momx += P_RandomChance(FRACUNIT/2) ? offset : -offset;
-			mobj->momy += P_RandomChance(FRACUNIT/2) ? offset : -offset;
+			mobj->momx += P_RandomChance(PR_DECORATION, FRACUNIT/2) ? offset : -offset;
+			mobj->momy += P_RandomChance(PR_DECORATION, FRACUNIT/2) ? offset : -offset;
 			mobj->momz += offset;
 			mobj->flags2 |= MF2_AMBUSH;
 		}
@@ -13777,7 +14114,7 @@ static boolean P_SetupSpawnedMapThing(mapthing_t *mthing, mobj_t *mobj, boolean 
 		// lastlook is used for indicating the waypoint is a shortcut
 		// extravalue1 is used for indicating the waypoint is disabled
 		// extravalue2 is used for indicating the waypoint is the finishline
-		// watertop is the waypoint's drift settings
+		// extravalue3 is the waypoint's drift settings
 		mobj->threshold = mthing->args[0];
 
 		mobj->movecount = tag;
@@ -13836,7 +14173,7 @@ static boolean P_SetupSpawnedMapThing(mapthing_t *mthing, mobj_t *mobj, boolean 
 			mobj->extravalue2 = 0;
 		}
 
-		mobj->watertop = mthing->args[3];
+		mobj->extravalue3 = mthing->args[3];
 
 		// Sryder 2018-12-7: Grabbed this from the old MT_BOSS3WAYPOINT section so they'll be in the waypointcap instead
 		P_SetTarget(&mobj->tracer, waypointcap);
@@ -13978,9 +14315,9 @@ static boolean P_SetupSpawnedMapThing(mapthing_t *mthing, mobj_t *mobj, boolean 
 	case MT_AAZTREE_HELPER:
 	{
 		fixed_t top = mobj->z;
-		UINT8 i;
-		UINT8 locnumsegs = abs(mthing->args[0])+2;
-		UINT8 numleaves = max(3, (abs(mthing->args[1]+1) % 6) + 3);
+		uint8_t i;
+		uint8_t locnumsegs = abs(mthing->args[0])+2;
+		uint8_t numleaves = max(3, (abs(mthing->args[1]+1) % 6) + 3);
 		mobj_t *coconut;
 
 		// Spawn tree segments
@@ -14092,6 +14429,45 @@ static boolean P_SetupSpawnedMapThing(mapthing_t *mthing, mobj_t *mobj, boolean 
 		Obj_SneakerPanelSpawnerSetup(mobj, mthing);
 		break;
 	}
+	case MT_NEOSPRING:
+		mobj->extravalue1 = mthing->args[2] > 0 ? mthing->args[2]*FRACUNIT : mobj->info->mass;
+		mobj->extravalue2 = 0;
+
+		if (mthing->args[0] & TMSPR_NOGRAVITY)
+			mobj->flags |= MF_NOGRAVITY;
+
+		mobj->color = Obj_HandleNeoSpringColor(mobj->extravalue1);
+		break;
+	case MT_NEODIAG:
+		mobj->extravalue1 = mthing->args[2]> 0 ? mthing->args[2]*FRACUNIT : mobj->info->mass;
+		mobj->extravalue2 = mthing->args[2] > 0 ? mthing->args[2]*FRACUNIT : mobj->info->damage;
+
+		mobj->angle = FixedAngle(mthing->angle << FRACBITS);
+		if (mthing->args[0] & TMSPR_NOGRAVITY)
+			mobj->flags |= MF_NOGRAVITY;
+		if (mthing->args[0] & TMSPR_ROTATEEXTRA)
+			mobj->angle += ANGLE_22h;
+
+		mobj->color = Obj_HandleNeoSpringColor(max(mobj->extravalue1, mobj->extravalue2));
+
+		*doangle = false;
+		break;
+	case MT_NEOHORIZ:
+	{
+		mobj->extravalue1 = 0;
+		mobj->extravalue2 = mthing->args[2] > 0 ? mthing->args[2]*FRACUNIT : mobj->info->damage;
+
+		// Offset sprite of horizontal springs
+		angle_t a = mobj->angle + ANGLE_180;
+		mobj->sprxoff = FixedMul(mobj->radius, FINECOSINE(a >> ANGLETOFINESHIFT));
+		mobj->spryoff = FixedMul(mobj->radius, FINESINE(a >> ANGLETOFINESHIFT));
+
+		if (mthing->args[0] & TMSPR_NOGRAVITY)
+			mobj->flags |= MF_NOGRAVITY;
+
+		mobj->color = Obj_HandleNeoSpringColor(mobj->extravalue2);
+		break;
+	}
 	default:
 		break;
 	}
@@ -14170,37 +14546,9 @@ static void P_SetAmbush(mapthing_t *mthing, mobj_t *mobj)
 	mobj->flags2 |= MF2_AMBUSH;
 }
 
-static mobj_t *P_SpawnMobjFromMapThing(mapthing_t *mthing, fixed_t x, fixed_t y, fixed_t z, mobjtype_t i)
+void P_CopyMapThingBehaviorFieldsToMobj(const mapthing_t *mthing, mobj_t *mobj)
 {
-	mobj_t *mobj = NULL;
-	boolean doangle = true;
 	size_t arg = SIZE_MAX;
-
-	mobj = P_SpawnMobj(x, y, z, i);
-
-	if (mobj == NULL || P_MobjWasRemoved(mobj))
-		return NULL;
-
-	mobj->spawnpoint = mthing;
-
-	if (doangle)
-	{
-		mobj->angle = FixedAngle(mthing->angle << FRACBITS);
-	}
-
-	mobj->pitch = FixedAngle(mthing->pitch << FRACBITS);
-	mobj->roll = FixedAngle(mthing->roll << FRACBITS);
-
-	P_SetScale(mobj, FixedMul(mobj->scale, mthing->scale));
-	mobj->destscale = FixedMul(mobj->destscale, mthing->scale);
-
-	mobj->spritexscale = mthing->spritexscale;
-	mobj->spriteyscale = mthing->spriteyscale;
-
-	mobj->tid = mthing->tid;
-	P_AddThingTID(mobj);
-
-	mobj->special = mthing->special;
 
 	for (arg = 0; arg < NUM_MAPTHING_ARGS; arg++)
 	{
@@ -14226,6 +14574,13 @@ static mobj_t *P_SpawnMobjFromMapThing(mapthing_t *mthing, fixed_t x, fixed_t y,
 		mobj->stringargs[arg] = Z_Realloc(mobj->stringargs[arg], len + 1, PU_LEVEL, NULL);
 		memcpy(mobj->stringargs[arg], mthing->stringargs[arg], len + 1);
 	}
+}
+
+void P_CopyMapThingSpecialFieldsToMobj(const mapthing_t *mthing, mobj_t *mobj)
+{
+	size_t arg = SIZE_MAX;
+
+	mobj->special = mthing->special;
 
 	for (arg = 0; arg < NUM_SCRIPT_ARGS; arg++)
 	{
@@ -14251,6 +14606,39 @@ static mobj_t *P_SpawnMobjFromMapThing(mapthing_t *mthing, fixed_t x, fixed_t y,
 		mobj->script_stringargs[arg] = Z_Realloc(mobj->script_stringargs[arg], len + 1, PU_LEVEL, NULL);
 		memcpy(mobj->script_stringargs[arg], mthing->script_stringargs[arg], len + 1);
 	}
+}
+
+static mobj_t *P_SpawnMobjFromMapThing(mapthing_t *mthing, fixed_t x, fixed_t y, fixed_t z, mobjtype_t i)
+{
+	mobj_t *mobj = NULL;
+	dboolean doangle = true;
+
+	mobj = P_SpawnMobj(x, y, z, i);
+
+	if (mobj == NULL || P_MobjWasRemoved(mobj))
+		return NULL;
+
+	mobj->spawnpoint = mthing;
+
+	if (doangle)
+	{
+		mobj->angle = FixedAngle(mthing->angle << FRACBITS);
+	}
+
+	mobj->pitch = FixedAngle(mthing->pitch << FRACBITS);
+	mobj->roll = FixedAngle(mthing->roll << FRACBITS);
+
+	P_SetScale(mobj, FixedMul(mobj->scale, mthing->scale));
+	mobj->destscale = FixedMul(mobj->destscale, mthing->scale);
+
+	mobj->spritexscale = mthing->spritexscale;
+	mobj->spriteyscale = mthing->spriteyscale;
+
+	mobj->tid = mthing->tid;
+	P_AddThingTID(mobj);
+
+	P_CopyMapThingBehaviorFieldsToMobj(mthing, mobj);
+	P_CopyMapThingSpecialFieldsToMobj(mthing, mobj);
 
 	if (!P_SetupSpawnedMapThing(mthing, mobj, &doangle))
 	{
@@ -14328,7 +14716,7 @@ void P_SpawnHoop(mapthing_t *mthing)
 	fixed_t radius = mthing->args[0] << FRACBITS;
 	fixed_t sizefactor = 4*FRACUNIT;
 	fixed_t hoopsize = radius/sizefactor;
-	INT32 i;
+	int32_t i;
 	angle_t fa;
 	TVector v, *res;
 	fixed_t x = mthing->x << FRACBITS;
@@ -14423,21 +14811,21 @@ void P_SpawnHoop(mapthing_t *mthing)
 	} while (hoopsize >= 8);
 }
 
-static void P_SpawnItemRow(mapthing_t *mthing, mobjtype_t *itemtypes, UINT8 numitemtypes, INT32 numitems, fixed_t horizontalspacing, fixed_t verticalspacing, INT16 fixedangle)
+static void P_SpawnItemRow(mapthing_t *mthing, mobjtype_t *itemtypes, uint8_t numitemtypes, int32_t numitems, fixed_t horizontalspacing, fixed_t verticalspacing, int16_t fixedangle)
 {
 	mapthing_t dummything;
 	mobj_t *mobj = NULL;
 	fixed_t x = mthing->x << FRACBITS;
 	fixed_t y = mthing->y << FRACBITS;
 	fixed_t z = mthing->z << FRACBITS;
-	INT32 r;
+	int32_t r;
 	angle_t angle = FixedAngle(fixedangle << FRACBITS);
 	angle_t fineangle = (angle >> ANGLETOFINESHIFT) & FINEMASK;
 
-	boolean isloopend = (mthing->type == mobjinfo[MT_LOOPENDPOINT].doomednum);
+	dboolean isloopend = (mthing->type == mobjinfo[MT_LOOPENDPOINT].doomednum);
 	mobj_t *loopanchor = NULL;
 
-	boolean inclusive = isloopend;
+	dboolean inclusive = isloopend;
 
 	for (r = 0; r < numitemtypes; r++)
 	{
@@ -14511,13 +14899,13 @@ static void P_SpawnItemRow(mapthing_t *mthing, mobjtype_t *itemtypes, UINT8 numi
 	}
 }
 
-static void P_SpawnSingularItemRow(mapthing_t *mthing, mobjtype_t itemtype, INT32 numitems, fixed_t horizontalspacing, fixed_t verticalspacing, INT16 fixedangle)
+static void P_SpawnSingularItemRow(mapthing_t *mthing, mobjtype_t itemtype, int32_t numitems, fixed_t horizontalspacing, fixed_t verticalspacing, int16_t fixedangle)
 {
 	mobjtype_t itemtypes[1] = { itemtype };
 	P_SpawnItemRow(mthing, itemtypes, 1, numitems, horizontalspacing, verticalspacing, fixedangle);
 }
 
-static void P_SpawnItemCircle(mapthing_t *mthing, mobjtype_t *itemtypes, UINT8 numitemtypes, INT32 numitems, fixed_t size)
+static void P_SpawnItemCircle(mapthing_t *mthing, mobjtype_t *itemtypes, uint8_t numitemtypes, int32_t numitems, fixed_t size)
 {
 	mapthing_t dummything;
 	mobj_t* mobj = NULL;
@@ -14526,7 +14914,7 @@ static void P_SpawnItemCircle(mapthing_t *mthing, mobjtype_t *itemtypes, UINT8 n
 	fixed_t z = mthing->z << FRACBITS;
 	angle_t angle = FixedAngle(mthing->angle << FRACBITS);
 	angle_t fa;
-	INT32 i;
+	int32_t i;
 	TVector v, *res;
 
 	for (i = 0; i < numitemtypes; i++)
@@ -14574,7 +14962,7 @@ static void P_SpawnItemCircle(mapthing_t *mthing, mobjtype_t *itemtypes, UINT8 n
 	}
 }
 
-static void P_ParseItemTypes(char *itemstring, mobjtype_t *itemtypes, UINT8 *numitemtypes)
+static void P_ParseItemTypes(char *itemstring, mobjtype_t *itemtypes, uint8_t *numitemtypes)
 {
 	char *tok;
 
@@ -14623,7 +15011,7 @@ void P_SpawnItemPattern(mapthing_t *mthing)
 	case 604: // Circle of rings (8 items)
 	case 605: // Circle of rings (16 items)
 	{
-		INT32 numitems = (mthing->type & 1) ? 16 : 8;
+		int32_t numitems = (mthing->type & 1) ? 16 : 8;
 		fixed_t size = (mthing->type & 1) ? 192*FRACUNIT : 96*FRACUNIT;
 		mobjtype_t itemtypes[1] = { MT_RING };
 		P_SpawnItemCircle(mthing, itemtypes, 1, numitems, size);
@@ -14632,7 +15020,7 @@ void P_SpawnItemPattern(mapthing_t *mthing)
 	case 610: // Generic item row
 	{
 		mobjtype_t itemtypes[128]; //If you want to have a row with more than 128 different object types, you're crazy.
-		UINT8 numitemtypes;
+		uint8_t numitemtypes;
 		if (!udmf)
 			return;
 		P_ParseItemTypes(mthing->stringargs[0], itemtypes, &numitemtypes);
@@ -14642,7 +15030,7 @@ void P_SpawnItemPattern(mapthing_t *mthing)
 	case 611: // Generic item circle
 	{
 		mobjtype_t itemtypes[128]; //If you want to have a circle with more than 128 different object types, you're crazy.
-		UINT8 numitemtypes;
+		uint8_t numitemtypes;
 		if (!udmf)
 			return;
 		CONS_Printf("Itemstring: %s\n", mthing->stringargs[0]);
@@ -14671,7 +15059,7 @@ void P_SpawnItemLine(mapthing_t *mt1, mapthing_t *mt2)
 // P_CheckMissileSpawn
 // Moves the missile forward a bit and possibly explodes it right there.
 //
-boolean P_CheckMissileSpawn(mobj_t *th)
+dboolean P_CheckMissileSpawn(mobj_t *th)
 {
 	// move a little forward so an angle can be computed if it immediately explodes
 	if (!(th->flags & MF_GRENADEBOUNCE)) // hack: bad! should be a flag.
@@ -14699,7 +15087,7 @@ mobj_t *P_SpawnXYZMissile(mobj_t *source, mobj_t *dest, mobjtype_t type,
 {
 	mobj_t *th;
 	angle_t an;
-	INT32 dist;
+	int32_t dist;
 	fixed_t speed;
 
 	I_Assert(source != NULL);
@@ -14756,7 +15144,7 @@ mobj_t *P_SpawnXYZMissile(mobj_t *source, mobj_t *dest, mobjtype_t type,
 //
 // Spawns a missile with same source as spawning missile yet an altered direction
 //
-mobj_t *P_SpawnAlteredDirectionMissile(mobj_t *source, mobjtype_t type, fixed_t x, fixed_t y, fixed_t z, INT32 shiftingAngle)
+mobj_t *P_SpawnAlteredDirectionMissile(mobj_t *source, mobjtype_t type, fixed_t x, fixed_t y, fixed_t z, int32_t shiftingAngle)
 {
 	mobj_t *th;
 	angle_t an;
@@ -14885,7 +15273,7 @@ mobj_t *P_SpawnMissile(mobj_t *source, mobj_t *dest, mobjtype_t type)
 {
 	mobj_t *th;
 	angle_t an;
-	INT32 dist;
+	int32_t dist;
 	fixed_t z;
 	const fixed_t gsf = (fixed_t)6;
 	fixed_t speed;
@@ -14986,7 +15374,7 @@ void P_ColorTeamMissile(mobj_t *missile, player_t *source)
 // P_SPMAngle
 // Fires missile at angle from what is presumably a player
 //
-mobj_t *P_SPMAngle(mobj_t *source, mobjtype_t type, angle_t angle, UINT8 allowaim, UINT32 flags2)
+mobj_t *P_SPMAngle(mobj_t *source, mobjtype_t type, angle_t angle, uint8_t allowaim, uint32_t flags2)
 {
 	mobj_t *th;
 	angle_t an;
@@ -15050,7 +15438,7 @@ mobj_t *P_SPMAngle(mobj_t *source, mobjtype_t type, angle_t angle, UINT8 allowai
 // P_FlashPal
 // Flashes a player's palette.  ARMAGEDDON BLASTS!
 //
-void P_FlashPal(player_t *pl, UINT16 type, UINT16 duration)
+void P_FlashPal(player_t *pl, uint16_t type, uint16_t duration)
 {
 	if (!pl)
 		return;
@@ -15309,7 +15697,7 @@ void P_AddThingTID(mobj_t *mo)
 	}
 
 	// Insert at the head of this chain
-	INT32 key = mo->tid % TID_HASH_CHAINS;
+	int32_t key = mo->tid % TID_HASH_CHAINS;
 
 	mo->tid_next = TID_Hash[key];
 	mo->tid_prev = &TID_Hash[key];
@@ -15388,7 +15776,7 @@ mobj_t *P_FindMobjFromTID(mtag_t tid, mobj_t *i, mobj_t *activator)
 		else if (tid >= -MAXPLAYERS)
 		{
 			// -1 to -MAXPLAYERS returns an arbritrary player's object.
-			INT32 playerID = -tid - 1;
+			int32_t playerID = -tid - 1;
 			player_t *player = &players[ playerID ];
 
 			if (playeringame[playerID] == true && player->spectator == false)

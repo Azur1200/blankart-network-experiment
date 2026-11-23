@@ -51,6 +51,9 @@
 #include "k_cluster.hpp"
 
 #include "radio_finish.h"
+#include "radio_feed.h"
+
+#include "k_hud_message.h"
 
 #define NUMPOSNUMS 10
 #define NUMPOSFRAMES 7 // White, three blues, three reds
@@ -84,6 +87,9 @@ IMPL_HUD_OFFSET_Y(chek); // Check gfx
 IMPL_HUD_OFFSET(mini); // Minimap
 IMPL_HUD_OFFSET(want); // Wanted
 IMPL_HUD_OFFSET(lapem); // Lap emblem
+IMPL_HUD_OFFSET(rank); // Rank score
+IMPL_HUD_OFFSET(dialrank); // Rank score (Dial speedometer)
+IMPL_HUD_OFFSET(bigrank); // Rank score (Big speedometer)
 //IMPL_HUD_OFFSET(stat); // Stats
 
 #undef IMPL_HUD_OFFSET
@@ -103,6 +109,10 @@ consvar_t cv_newspeedometer = CVAR_INIT ("newspeedometer", "Small", CV_SAVE, spe
 static CV_PossibleValue_t inputdisplay_cons_t[] = {{0, "Off"}, {1, "Wheel"}, {2, "Stick"}, {3, "SRB2"}, {0, NULL}};
 
 consvar_t cv_showinput = CVAR_INIT ("showinput", "Off", CV_SAVE, inputdisplay_cons_t, NULL);
+
+static CV_PossibleValue_t accelprompt_cons_t[] = {{0, "Off"}, {1, "On"}, {2, "Pedal Only"}, {0, NULL}};
+
+consvar_t cv_showaccelprompt = CVAR_INIT ("showaccelprompt", "On", CV_SAVE, accelprompt_cons_t, NULL);
 
 consvar_t cv_colorizedhud = CVAR_INIT ("colorizedhud", "On", CV_SAVE, CV_OnOff, NULL);
 consvar_t cv_colorizeditembox = CVAR_INIT ("colorizeditembox", "On", CV_SAVE, CV_OnOff, NULL);
@@ -125,19 +135,23 @@ consvar_t cv_showstats = CVAR_INIT ("showstats", "On", CV_SAVE, CV_OnOff, NULL);
 // make char potraits use their high-res version instead
 consvar_t cv_highresportrait = CVAR_INIT ("highresportrait", "Off", CV_SAVE, CV_OnOff, NULL);
 
-typedef enum
-{
-	NT_OFF = 0,
-	NT_DEFAULT,
-	NT_SMALL,
-	NT_TEXT,
-} nametag_e;
+consvar_t cv_racerankperfecttext = CVAR_INIT ("racerankperfecttext", "On", CV_SAVE, CV_OnOff, NULL);
+
+static CV_PossibleValue_t minimapstyle_cons_t[]= {
+	{MINIMAPSTYLE_DEFAULT, "Default"},
+	{MINIMAPSTYLE_ARROW, "Arrow"},
+	{MINIMAPSTYLE_DOTS, "Dots"},
+	{MINIMAPSTYLE_PLAYERDOTS, "Player+Dots"},
+	{MINIMAPSTYLE_ARROWDOTS, "Arrow+Dots"},
+	{0, NULL}
+};
+consvar_t cv_minimapstyle = CVAR_INIT ("minimapstyle", "Default", CV_SAVE, minimapstyle_cons_t, NULL);
 
 static CV_PossibleValue_t nametag_cons_t[]= {
-	{NT_OFF, "Off"},
-	{NT_DEFAULT, "Default"},
-	{NT_SMALL, "Small"},
-	{NT_TEXT, "Text-Only"},
+	{SEENAMES_OFF, "Off"},
+	{SEENAMES_DEFAULT, "Default"},
+	{SEENAMES_SMALL, "Small"},
+	{SEENAMES_TEXT, "Text-Only"},
 	{0, NULL}
 };
 
@@ -211,6 +225,8 @@ static patch_t *kp_wanted;
 static patch_t *kp_wantedsplit;
 static patch_t *kp_wantedreticle;
 patch_t *kp_minimapdot;
+patch_t *kp_minimaplight;
+patch_t *kp_minimaparrow;
 
 static patch_t *kp_itembg[8];
 static patch_t *kp_itemalt[4];
@@ -256,6 +272,53 @@ static patch_t *kp_dialbase[4] = {NULL};
 static patch_t *kp_speedpatchesdial[8] = {NULL};
 static patch_t *kp_dialnum[20] = {NULL};
 
+patch_t *kp_rankmedals[2] = {NULL};
+patch_t *kp_ranktier[NUMRANKTIERS] = {NULL};
+patch_t *kp_ranktier4p[NUMRANKTIERS] = {NULL};
+
+patch_t *kp_accelpedal[2] = {NULL};
+patch_t *kp_accelprompt[12] = {NULL};
+
+// BUTTONS AAAAAA
+patch_t *kp_buttons_a[3] = {NULL};
+patch_t *kp_buttons_b[3] = {NULL};
+patch_t *kp_buttons_x[3] = {NULL};
+patch_t *kp_buttons_y[3] = {NULL};
+
+patch_t *kp_buttons_start[3] = {NULL};
+
+patch_t *kp_buttons_dpadleft[3] = {NULL};
+patch_t *kp_buttons_dpadright[3] = {NULL};
+patch_t *kp_buttons_dpadup[3] = {NULL};
+patch_t *kp_buttons_dpaddown[3] = {NULL};
+
+patch_t *kp_buttons_lstickclick[3] = {NULL};
+patch_t *kp_buttons_rstickclick[3] = {NULL};
+
+patch_t *kp_buttons_lstickleft[3] = {NULL};
+patch_t *kp_buttons_lstickright[3] = {NULL};
+patch_t *kp_buttons_lstickup[3] = {NULL};
+patch_t *kp_buttons_lstickdown[3] = {NULL};
+patch_t *kp_buttons_rstickleft[3] = {NULL};
+patch_t *kp_buttons_rstickright[3] = {NULL};
+patch_t *kp_buttons_rstickup[3] = {NULL};
+patch_t *kp_buttons_rstickdown[3] = {NULL};
+
+patch_t *kp_buttons_lbumper[3] = {NULL};
+patch_t *kp_buttons_rbumper[3] = {NULL};
+
+patch_t *kp_buttons_ltrigger[3] = {NULL};
+patch_t *kp_buttons_rtrigger[3] = {NULL};
+
+patch_t *kp_buttons_paddle1[3] = {NULL};
+patch_t *kp_buttons_paddle2[3] = {NULL};
+patch_t *kp_buttons_paddle3[3] = {NULL};
+patch_t *kp_buttons_paddle4[3] = {NULL};
+
+patch_t *kp_buttons_touchpad[3];
+
+patch_t *kp_buttons_keyboardback[3] = {NULL};
+
 void K_RegisterKartHUDStuff(void)
 {
 	K_ReloadHUDColorCvar();
@@ -287,6 +350,9 @@ void K_RegisterKartHUDStuff(void)
 	REG_HUD_OFFSET(mini); // Minimap
 	REG_HUD_OFFSET(want); // Wanted
 	REG_HUD_OFFSET(lapem); // Lap emblem
+	REG_HUD_OFFSET(rank); // Rank score
+	REG_HUD_OFFSET(dialrank); // Rank score (Dial speedometer)
+	REG_HUD_OFFSET(bigrank); // Rank score (Big speedometer)
 	//REG_HUD_OFFSET(stat); // Stats
 
 #undef REG_HUD_OFFSET
@@ -298,6 +364,7 @@ void K_RegisterKartHUDStuff(void)
 	CV_RegisterVar(&cv_seeownname);
 	CV_RegisterVar(&cv_newspeedometer);
 	CV_RegisterVar(&cv_showinput);
+	CV_RegisterVar(&cv_showaccelprompt);
 	CV_RegisterVar(&cv_colorizedhud);
 	CV_RegisterVar(&cv_colorizedhudcolor);
 	CV_RegisterVar(&cv_colorizeditembox);
@@ -310,6 +377,8 @@ void K_RegisterKartHUDStuff(void)
 	CV_RegisterVar(&cv_draftindicator);
 	CV_RegisterVar(&cv_showstats);
 	CV_RegisterVar(&cv_highresportrait);
+	CV_RegisterVar(&cv_racerankperfecttext);
+	CV_RegisterVar(&cv_minimapstyle);
 
 	// h_timers.cpp
 	CV_RegisterVar(&cv_itemtimers);
@@ -325,11 +394,17 @@ void K_RegisterKartHUDStuff(void)
 
 	// radio_finish.cpp
 	CV_RegisterVar(&cv_show_riders_finish_ticker);
+
+	// radio_feed.cpp
+	CV_RegisterVar(&cv_hudfeed_enabled);
+	CV_RegisterVar(&cv_hudfeed_show_grades);
+	CV_RegisterVar(&cv_hudfeed_position);
+	RR_FeedCom();
 }
 
 void K_LoadKartHUDGraphics(void)
 {
-	INT32 i, j;
+	int32_t i, j;
 	char buffer[9];
 
 	// Null Stuff
@@ -400,26 +475,26 @@ void K_LoadKartHUDGraphics(void)
 	HU_UpdatePatch(&kp_racefinish[5], "K_2PFINB");
 
 	// Position numbers
-	sprintf(buffer, "K_POSNxx");
+	snprintf(buffer, sizeof(buffer), "K_POSNxx");
 	for (i = 0; i < NUMPOSNUMS; i++)
 	{
 		buffer[6] = '0'+i;
 		for (j = 0; j < NUMPOSFRAMES; j++)
 		{
-			//sprintf(buffer, "K_POSN%d%d", i, j);
+			//snprintf(buffer, sizeof(buffer), "K_POSN%d%d", i, j);
 			buffer[7] = '0'+j;
 			HU_UpdatePatch(&kp_positionnum[i][j], "%s", buffer);
 		}
 	}
 
-	sprintf(buffer, "K_POSNWx");
+	snprintf(buffer, sizeof(buffer), "K_POSNWx");
 	for (i = 0; i < NUMWINFRAMES; i++)
 	{
 		buffer[7] = '0'+i;
 		HU_UpdatePatch(&kp_winnernum[i], "%s", buffer);
 	}
 
-	sprintf(buffer, "OPPRNKxx");
+	snprintf(buffer, sizeof(buffer), "OPPRNKxx");
 	for (i = 0; i <= MAXPLAYERS; i++)
 	{
 		buffer[6] = '0'+(i/10);
@@ -427,7 +502,7 @@ void K_LoadKartHUDGraphics(void)
 		HU_UpdatePatch(&kp_facenum[i], "%s", buffer);
 	}
 
-	sprintf(buffer, "K_CHILIx");
+	snprintf(buffer, sizeof(buffer), "K_CHILIx");
 	for (i = 0; i < 8; i++)
 	{
 		buffer[7] = '0'+(i+1);
@@ -478,14 +553,14 @@ void K_LoadKartHUDGraphics(void)
 	HU_UpdatePatch(&kp_speedpatchesdial[6], "SC_DFRAC");
 	HU_UpdatePatch(&kp_speedpatchesdial[7], "SC_DPERC");
 
-	sprintf(buffer, "K_DSPNMx");
+	snprintf(buffer, sizeof(buffer), "K_DSPNMx");
 	for (i = 0; i < 10; i++)
 	{
 		buffer[7] = '0'+(i%10);
 		HU_UpdatePatch(&kp_dialnum[i], "%s", buffer);
 	}
 
-	sprintf(buffer, "K_DSPNCx");
+	snprintf(buffer, sizeof(buffer), "K_DSPNCx");
 	for (i = 0; i < 10; i++)
 	{
 		buffer[7] = '0'+(i%10);
@@ -517,7 +592,7 @@ void K_LoadKartHUDGraphics(void)
 	HU_UpdatePatch(&kp_driftgaugeparts[3], "K_WDGM4");
 	HU_UpdatePatch(&kp_driftgaugeparts[4], "K_DGAU3M");
 
-	// S-Monitor. Sparkles
+	// S-Monitor Sparkles
 	HU_UpdatePatch(&kp_smonitorsparkle, "ALTISPRK");
 
 	kp_smonitorsparkle->pivot.x = kp_smonitorsparkle->width / 2;
@@ -612,8 +687,39 @@ void K_LoadKartHUDGraphics(void)
 	HU_UpdatePatch(&kp_battleinfo, "K_BINFO");
 	HU_UpdatePatch(&kp_wanted, "K_WANTED");
 	HU_UpdatePatch(&kp_wantedsplit, "4PWANTED");
-	HU_UpdatePatch(&kp_wantedreticle, "MMAPWANT");
+
+	// Minimap Patches
+	HU_UpdatePatch(&kp_wantedreticle, "MMAPWANT");	
+	kp_wantedreticle->pivot.x =
+		(kp_wantedreticle->width / 2) + kp_wantedreticle->leftoffset;
+	kp_wantedreticle->pivot.y =
+		(kp_wantedreticle->height / 2) + kp_wantedreticle->topoffset;
+	kp_wantedreticle->alignflags |=
+		(PATCHALIGN_AUTOCENTER | PATCHALIGN_USEPIVOTS);
+
 	HU_UpdatePatch(&kp_minimapdot, "MMAPDOT");
+	kp_minimapdot->pivot.x =
+		(kp_minimapdot->width / 2) + kp_minimapdot->leftoffset;
+	kp_minimapdot->pivot.y =
+		(kp_minimapdot->height / 2) + kp_minimapdot->topoffset;
+	kp_minimapdot->alignflags |=
+		(PATCHALIGN_AUTOCENTER | PATCHALIGN_USEPIVOTS);
+
+	HU_UpdatePatch(&kp_minimaplight, "MMAPHDLT");
+	kp_minimaplight->pivot.x = 
+		(kp_minimaplight->width / 2) + kp_minimaplight->leftoffset;
+	kp_minimaplight->pivot.y = 
+		(kp_minimaplight->height / 2) + kp_minimaplight->topoffset;
+	kp_minimaplight->alignflags |=
+		(PATCHALIGN_AUTOCENTER | PATCHALIGN_USEPIVOTS);
+
+	HU_UpdatePatch(&kp_minimaparrow, "MINIARRW");
+	kp_minimaparrow->pivot.x =
+		(kp_minimaparrow->width / 2) + kp_minimaparrow->leftoffset;
+	kp_minimaparrow->pivot.y =
+		(kp_minimaparrow->height / 2) + kp_minimaparrow->topoffset;
+	kp_minimaparrow->alignflags |=
+		(PATCHALIGN_AUTOCENTER | PATCHALIGN_USEPIVOTS);
 
 	// Kart Item Windows
 	HU_UpdatePatch(&kp_itembg[0], "K_ITBG");
@@ -640,11 +746,11 @@ void K_LoadKartHUDGraphics(void)
 	{
 		kartitem_t *item = &kartitems[i];
 
-		INT32 n = sizeof(item->graphics)/sizeof(*item->graphics);
+		int32_t n = sizeof(item->graphics)/sizeof(*item->graphics);
 		for (j = 0; j < n; j++)
 		{
 			kartitemgraphics_t *graphics = &item->graphics[j];
-			for (INT32 k = 0; k < graphics->numpatches; k++)
+			for (int32_t k = 0; k < graphics->numpatches; k++)
 			{
 				// have to manually do this because HU_UpdatePatch only checks graphics from added WADs during partadd
 				// UUUUUGGGGGGGHHHHHHHHHHHHHHHHHHh
@@ -652,11 +758,16 @@ void K_LoadKartHUDGraphics(void)
 				graphics->patches[k] = lump == LUMPERROR ? missingpat : W_CachePatchNum(lump, PU_HUDGFX);
 			}
 		}
-		R_AddKartItemSprites(item);
+		R_AddKartItemSprites(item, false);
+
+		if (item->altcvar)
+		{
+			R_AddKartItemSprites(item, true);
+		}
 	}
 
 	// CHECK indicators
-	sprintf(buffer, "K_CHECKx");
+	snprintf(buffer, sizeof(buffer), "K_CHECKx");
 	for (i = 0; i < 10; i++)
 	{
 		buffer[7] = '1'+i;
@@ -665,7 +776,7 @@ void K_LoadKartHUDGraphics(void)
 	HU_UpdatePatch(&kp_check[10], "K_CHECKA");
 
 	// Eggman warning numbers
-	sprintf(buffer, "K_EGGNx");
+	snprintf(buffer, sizeof(buffer), "K_EGGNx");
 	for (i = 0; i < 4; i++)
 	{
 		buffer[6] = '0'+i;
@@ -700,7 +811,7 @@ void K_LoadKartHUDGraphics(void)
 		(PATCHALIGN_AUTOCENTER | PATCHALIGN_USEPIVOTS);
 
 	// HERE COMES A NEW CHALLENGER
-	sprintf(buffer, "K_CHALxx");
+	snprintf(buffer, sizeof(buffer), "K_CHALxx");
 	for (i = 0; i < 25; i++)
 	{
 		buffer[6] = '0'+((i+1)/10);
@@ -709,14 +820,14 @@ void K_LoadKartHUDGraphics(void)
 	}
 
 	// Lap start animation
-	sprintf(buffer, "K_LAP0x");
+	snprintf(buffer, sizeof(buffer), "K_LAP0x");
 	for (i = 0; i < 7; i++)
 	{
 		buffer[6] = '0'+(i+1);
 		HU_UpdatePatch(&kp_lapanim_lap[i], "%s", buffer);
 	}
 
-	sprintf(buffer, "K_LAPFxx");
+	snprintf(buffer, sizeof(buffer), "K_LAPFxx");
 	for (i = 0; i < 11; i++)
 	{
 		buffer[6] = '0'+((i+1)/10);
@@ -724,7 +835,7 @@ void K_LoadKartHUDGraphics(void)
 		HU_UpdatePatch(&kp_lapanim_final[i], "%s", buffer);
 	}
 
-	sprintf(buffer, "K_LAPNxx");
+	snprintf(buffer, sizeof(buffer), "K_LAPNxx");
 	for (i = 0; i < 10; i++)
 	{
 		buffer[6] = '0'+i;
@@ -735,14 +846,14 @@ void K_LoadKartHUDGraphics(void)
 		}
 	}
 
-	sprintf(buffer, "K_LAPE0x");
+	snprintf(buffer, sizeof(buffer), "K_LAPE0x");
 	for (i = 0; i < 2; i++)
 	{
 		buffer[7] = '0'+(i+1);
 		HU_UpdatePatch(&kp_lapanim_emblem[i], "%s", buffer);
 	}
 
-	sprintf(buffer, "K_LAPH0x");
+	snprintf(buffer, sizeof(buffer), "K_LAPH0x");
 	for (i = 0; i < 3; i++)
 	{
 		buffer[7] = '0'+(i+1);
@@ -751,21 +862,21 @@ void K_LoadKartHUDGraphics(void)
 
 	HU_UpdatePatch(&kp_yougotem, "YOUGOTEM");
 
-	sprintf(buffer, "K_BOSB0x");
+	snprintf(buffer, sizeof(buffer), "K_BOSB0x");
 	for (i = 0; i < 8; i++)
 	{
 		buffer[7] = '0'+((i+1)%10);
 		HU_UpdatePatch(&kp_bossbar[i], "%s", buffer);
 	}
 
-	sprintf(buffer, "K_BOSR0x");
+	snprintf(buffer, sizeof(buffer), "K_BOSR0x");
 	for (i = 0; i < 4; i++)
 	{
 		buffer[7] = '0'+((i+1)%10);
 		HU_UpdatePatch(&kp_bossret[i], "%s", buffer);
 	}
 
-	sprintf(buffer, "HITEARxx");
+	snprintf(buffer, sizeof(buffer), "HITEARxx");
 	for (i = 0; i < 2; i++)
 	{
 		buffer[6] = 'A'+i;
@@ -777,80 +888,208 @@ void K_LoadKartHUDGraphics(void)
 		}
 	}
 
-	sprintf(buffer, "HUDITEDx");
+	snprintf(buffer, sizeof(buffer), "HUDITEDx");
 	for (i = 0; i < 2; i++)
 	{
 		buffer[7] = '0'+i;
 		HU_UpdatePatch(&kp_itemtarget_far_text[i], "%s", buffer);
 	}
 
-	sprintf(buffer, "HUDITECx");
+	snprintf(buffer, sizeof(buffer), "HUDITECx");
 	for (i = 0; i < 2; i++)
 	{
 		buffer[7] = '0'+i;
 		HU_UpdatePatch(&kp_itemtarget_icon[i], "%s", buffer);
 	}
 
-	sprintf(buffer, "HUDITEBx");
+	snprintf(buffer, sizeof(buffer), "HUDITEBx");
 	for (i = 0; i < 2; i++)
 	{
 		buffer[7] = '0'+i;
 		HU_UpdatePatch(&kp_itemtarget_far[0][i], "%s", buffer);
 	}
 
-	sprintf(buffer, "HUDI4PBx");
+	snprintf(buffer, sizeof(buffer), "HUDI4PBx");
 	for (i = 0; i < 2; i++)
 	{
 		buffer[7] = '0'+i;
 		HU_UpdatePatch(&kp_itemtarget_far[1][i], "%s", buffer);
 	}
 
-	sprintf(buffer, "HUDITEAx");
+	snprintf(buffer, sizeof(buffer), "HUDITEAx");
 	for (i = 0; i < 8; i++)
 	{
 		buffer[7] = '0'+i;
 		HU_UpdatePatch(&kp_itemtarget_near[0][i], "%s", buffer);
 	}
 
-	sprintf(buffer, "HUDI4PAx");
+	snprintf(buffer, sizeof(buffer), "HUDI4PAx");
 	for (i = 0; i < 8; i++)
 	{
 		buffer[7] = '0'+i;
 		HU_UpdatePatch(&kp_itemtarget_near[1][i], "%s", buffer);
 	}
+
+	// Rank Tiers
+	sprintf(buffer, "BKRNKxx");
+	for (i = 0; i < NUMRANKTIERS; i++)
+	{
+		buffer[5] = '0'+((i+1)/10);
+		buffer[6] = '0'+((i+1)%10);
+		HU_UpdatePatch(&kp_ranktier[i], "%s", buffer);
+	}
+
+	sprintf(buffer, "BKRNSxx");
+	for (i = 0; i < NUMRANKTIERS; i++)
+	{
+		buffer[5] = '0'+((i+1)/10);
+		buffer[6] = '0'+((i+1)%10);
+		HU_UpdatePatch(&kp_ranktier4p[i], "%s", buffer);
+	}
+
+	sprintf(buffer, "HITAPxx");
+	for (i = 0; i < 2; i++)
+	{
+		buffer[5] = '0'+((i+1)/10);
+		buffer[6] = '0'+((i+1)%10);
+		HU_UpdatePatch(&kp_accelpedal[i], "%s", buffer);
+	}
+
+	sprintf(buffer, "HITACxx");
+	for (i = 0; i < 12; i++)
+	{
+		buffer[5] = '0'+((i+1)/10);
+		buffer[6] = '0'+((i+1)%10);
+		HU_UpdatePatch(&kp_accelprompt[i], "%s", buffer);
+	}
+
+	// Rank medals
+	HU_UpdatePatch(&kp_rankmedals[0], "RNKMDL");
+	HU_UpdatePatch(&kp_rankmedals[1], "RNKMDP");
+
+	// Buttons
+	HU_UpdatePatch(&kp_buttons_a[0], "BKB_A");
+	HU_UpdatePatch(&kp_buttons_a[1], "BKB_A_P");
+
+	HU_UpdatePatch(&kp_buttons_b[0], "BKB_B");
+	HU_UpdatePatch(&kp_buttons_b[1], "BKB_B_P");
+
+	HU_UpdatePatch(&kp_buttons_x[0], "BKB_X");
+	HU_UpdatePatch(&kp_buttons_x[1], "BKB_X_P");
+
+	HU_UpdatePatch(&kp_buttons_y[0], "BKB_Y");
+	HU_UpdatePatch(&kp_buttons_y[1], "BKB_Y_P");
+
+	HU_UpdatePatch(&kp_buttons_start[0], "BKB_S");
+	HU_UpdatePatch(&kp_buttons_start[1], "BKB_S_P");
+
+	HU_UpdatePatch(&kp_buttons_dpadleft[0], "BKB_DPL");
+	HU_UpdatePatch(&kp_buttons_dpadleft[1], "BKB_DP");
+
+	HU_UpdatePatch(&kp_buttons_dpadright[0], "BKB_DPR");
+	HU_UpdatePatch(&kp_buttons_dpadright[1], "BKB_DP");
+
+	HU_UpdatePatch(&kp_buttons_dpadup[0], "BKB_DPU");
+	HU_UpdatePatch(&kp_buttons_dpadup[1], "BKB_DP");
+
+	HU_UpdatePatch(&kp_buttons_dpaddown[0], "BKB_DPD");
+	HU_UpdatePatch(&kp_buttons_dpaddown[1], "BKB_DP");
+
+	HU_UpdatePatch(&kp_buttons_lstickclick[0], "BKB_LSC");
+	HU_UpdatePatch(&kp_buttons_lstickclick[1], "BKB_LSC_P");
+
+	HU_UpdatePatch(&kp_buttons_rstickclick[0], "BKB_RSC");
+	HU_UpdatePatch(&kp_buttons_rstickclick[1], "BKB_RSC_P");
+
+	HU_UpdatePatch(&kp_buttons_lstickleft[0], "BKB_LSL");
+	HU_UpdatePatch(&kp_buttons_lstickleft[1], "BKB_LS");
+
+	HU_UpdatePatch(&kp_buttons_lstickright[0], "BKB_LSR");
+	HU_UpdatePatch(&kp_buttons_lstickright[1], "BKB_LS");
+
+	HU_UpdatePatch(&kp_buttons_lstickup[0], "BKB_LSU");
+	HU_UpdatePatch(&kp_buttons_lstickup[1], "BKB_LS");
+
+	HU_UpdatePatch(&kp_buttons_lstickdown[0], "BKB_LSD");
+	HU_UpdatePatch(&kp_buttons_lstickdown[1], "BKB_LS");
+
+	HU_UpdatePatch(&kp_buttons_rstickleft[0], "BKB_RSL");
+	HU_UpdatePatch(&kp_buttons_rstickleft[1], "BKB_RS");
+
+	HU_UpdatePatch(&kp_buttons_rstickright[0], "BKB_RSR");
+	HU_UpdatePatch(&kp_buttons_rstickright[1], "BKB_RS");
+
+	HU_UpdatePatch(&kp_buttons_rstickup[0], "BKB_RSU");
+	HU_UpdatePatch(&kp_buttons_rstickup[1], "BKB_RS");
+
+	HU_UpdatePatch(&kp_buttons_rstickdown[0], "BKB_RSD");
+	HU_UpdatePatch(&kp_buttons_rstickdown[1], "BKB_RS");
+
+	HU_UpdatePatch(&kp_buttons_lbumper[0], "BKB_L1");
+	HU_UpdatePatch(&kp_buttons_lbumper[1], "BKB_L1_P");
+
+	HU_UpdatePatch(&kp_buttons_rbumper[0], "BKB_R1");
+	HU_UpdatePatch(&kp_buttons_rbumper[1], "BKB_R1_P");
+
+	HU_UpdatePatch(&kp_buttons_ltrigger[0], "BKB_L2");
+	HU_UpdatePatch(&kp_buttons_ltrigger[1], "BKB_L2_P");
+
+	HU_UpdatePatch(&kp_buttons_rtrigger[0], "BKB_R2");
+	HU_UpdatePatch(&kp_buttons_rtrigger[1], "BKB_R2_P");
+
+	HU_UpdatePatch(&kp_buttons_paddle1[0], "BKB_P1");
+	HU_UpdatePatch(&kp_buttons_paddle1[1], "BKB_P1_P");
+
+	HU_UpdatePatch(&kp_buttons_paddle2[0], "BKB_P2");
+	HU_UpdatePatch(&kp_buttons_paddle2[1], "BKB_P2_P");
+
+	HU_UpdatePatch(&kp_buttons_paddle3[0], "BKB_P3");
+	HU_UpdatePatch(&kp_buttons_paddle3[1], "BKB_P3_P");
+
+	HU_UpdatePatch(&kp_buttons_paddle4[0], "BKB_P4");
+	HU_UpdatePatch(&kp_buttons_paddle4[1], "BKB_P4_P");
+
+	HU_UpdatePatch(&kp_buttons_touchpad[0], "BKB_TP");
+	HU_UpdatePatch(&kp_buttons_touchpad[1], "BKB_TP_P");
+
+	HU_UpdatePatch(&kp_buttons_keyboardback[0], "BKB_KB");
+	HU_UpdatePatch(&kp_buttons_keyboardback[1], "BKB_KB_P");
+
 }
 
 //}
 
-INT32 ITEM_X, ITEM_Y;	// Item Window
-INT32 TIME_X, TIME_Y;	// Time Sticker
-INT32 LAPS_X, LAPS_Y;	// Lap Sticker
-INT32 RING_X, RING_Y;	// Player Rings
-INT32 SPDM_X, SPDM_Y;	// Speedometer
-INT32 ACCE_X, ACCE_Y;	// Accessibility
-INT32 DRAT_X, DRAT_Y;	// Drafting
-INT32 LIVE_X, LIVE_Y;	// Stats and Lives
-INT32 POSI_X, POSI_Y;	// Position Number
-INT32 FACE_X, FACE_Y;	// Top-four Faces
-INT32 STCD_X, STCD_Y;	// Starting countdown
-INT32 CHEK_Y;			// CHECK graphic
-INT32 MINI_X, MINI_Y;	// Minimap
-INT32 WANT_X, WANT_Y;	// Battle WANTED poster
+int32_t ITEM_X, ITEM_Y;	// Item Window
+int32_t TIME_X, TIME_Y;	// Time Sticker
+int32_t LAPS_X, LAPS_Y;	// Lap Sticker
+int32_t RING_X, RING_Y;	// Player Rings
+int32_t SPDM_X, SPDM_Y;	// Speedometer
+int32_t ACCE_X, ACCE_Y;	// Accessibility
+int32_t DRAT_X, DRAT_Y;	// Drafting
+int32_t LIVE_X, LIVE_Y;	// Stats and Lives
+int32_t POSI_X, POSI_Y;	// Position Number
+int32_t FACE_X, FACE_Y;	// Top-four Faces
+int32_t STCD_X, STCD_Y;	// Starting countdown
+int32_t CHEK_Y;			// CHECK graphic
+int32_t MINI_X, MINI_Y;	// Minimap
+int32_t WANT_X, WANT_Y;	// Battle WANTED poster
+int32_t RANK_X, RANK_Y;	// Race ranks
 
 // This is for the P2 and P4 side of splitscreen. Then we'll flip P1's and P2's to the bottom with V_SPLITSCREEN.
-INT32 ITEM2_X, ITEM2_Y;
-INT32 LAPS2_X, LAPS2_Y;
-INT32 RING2_X, RING2_Y;
-INT32 POSI2_X, POSI2_Y;
-INT32 DRAT2_X, DRAT2_Y;
-INT32 LIVE2_X, LIVE2_Y;
+int32_t ITEM2_X, ITEM2_Y;
+int32_t LAPS2_X, LAPS2_Y;
+int32_t RING2_X, RING2_Y;
+int32_t POSI2_X, POSI2_Y;
+int32_t DRAT2_X, DRAT2_Y;
+int32_t LIVE2_X, LIVE2_Y;
+int32_t RANK2_X, RANK2_Y;
 
 void K_ReloadHUDColorCvar(void)
 {
 	HudColor_cons_t[0].value = 0;
 	HudColor_cons_t[0].strvalue = "Skin Color";
 
-	for (INT32 i = 1; i < numskincolors; i++)
+	for (int32_t i = 1; i < numskincolors; i++)
 	{
 		HudColor_cons_t[i].value = i;
 		HudColor_cons_t[i].strvalue = skincolors[i].name;				// SRB2kart
@@ -861,7 +1100,7 @@ void K_ReloadHUDColorCvar(void)
 }
 
 
-boolean K_UseColorHud(void)
+dboolean K_UseColorHud(void)
 {
 	return cv_colorizedhud.value;
 }
@@ -873,62 +1112,62 @@ skincolornum_t K_GetHudColor(void)
 	return ((stplyr && gamestate == GS_LEVEL) ? stplyr->skincolor : cv_playercolor[0].value);
 }
 
-static boolean K_IsHighResolution(void)
+static dboolean K_IsHighResolution(void)
 {
 	return (vid.width >= 640 && vid.height >= 400);
 }
 
-boolean K_UseHighResPortraits(void)
+dboolean K_UseHighResPortraits(void)
 {
 	return (cv_highresportrait.value && K_IsHighResolution());
 }
 
-static boolean K_BigLapSticker(void)
+static dboolean K_BigLapSticker(void)
 {
 	return ((cv_numlaps.value > 9) && (!stplyr->exiting));
 }
 
-patch_t *K_getItemBoxPatch(boolean small, boolean dark)
+patch_t *K_getItemBoxPatch(dboolean small, dboolean dark)
 {
-	UINT8 ofs = (cv_darkitembox.value && dark ? 1 : 0) + (small ? 2 : 0);
+	uint8_t ofs = (cv_darkitembox.value && dark ? 1 : 0) + (small ? 2 : 0);
 	return (cv_colorizeditembox.value && K_UseColorHud()) ? kp_itembg[4+ofs] : kp_itembg[ofs];
 }
 
-patch_t *K_getItemMulPatch(boolean small)
+patch_t *K_getItemMulPatch(dboolean small)
 {
-	UINT8 ofs = small ? 1 : 0;
+	uint8_t ofs = small ? 1 : 0;
 	return K_UseColorHud() ? kp_itemmulsticker[2+ofs] : kp_itemmulsticker[ofs];
 }
 
-patch_t *K_getItemAltPatch(boolean small, boolean multimode)
+patch_t *K_getItemAltPatch(dboolean small, dboolean multimode)
 {
-	UINT8 ofs = (small ? 1 : 0) + (multimode ? 2 : 0);
+	uint8_t ofs = (small ? 1 : 0) + (multimode ? 2 : 0);
 	return kp_itemalt[ofs];
 }
 
-boolean K_ShowAltItemIcon(kartitemtype_e type, boolean small)
+dboolean K_ShowAltItemIcon(kartitemtype_e type, dboolean small)
 {
-	return K_GetCachedItemPatchEx(type, small, 0, (SINT8)true) == missingpat;
+	return K_GetCachedItemPatchEx(type, small, 0, (int8_t)true) == missingpat;
 }
 
 // This version of the function was prototyped in Lua by Nev3r ... a HUGE thank you goes out to them!
-void K_ObjectTracking(trackingResult_t *result, const vector3_t *point, boolean reverse)
+void K_ObjectTracking(trackingResult_t *result, const vector3_t *point, dboolean reverse)
 {
 #define NEWTAN(x) FINETANGENT(((x + ANGLE_90) >> ANGLETOFINESHIFT) & 4095) // tan function used by Lua
 #define NEWCOS(x) FINECOSINE((x >> ANGLETOFINESHIFT) & FINEMASK)
 
 	angle_t viewpointAngle, viewpointAiming, viewpointRoll;
 
-	INT32 screenWidth, screenHeight;
+	int32_t screenWidth, screenHeight;
 	fixed_t screenHalfW, screenHalfH;
 
 	const fixed_t baseFov = 90*FRACUNIT;
 	fixed_t fovDiff, fov, fovTangent, fg;
 
 	fixed_t h;
-	INT32 da, dp;
+	int32_t da, dp;
 
-	UINT8 cameraNum = R_GetViewNumber();
+	uint8_t cameraNum = R_GetViewNumber();
 
 	I_Assert(result != NULL);
 	I_Assert(point != NULL);
@@ -941,15 +1180,15 @@ void K_ObjectTracking(trackingResult_t *result, const vector3_t *point, boolean 
 	// Take the view's properties as necessary.
 	if (reverse)
 	{
-		viewpointAngle = (INT32)(viewangle + ANGLE_180);
-		viewpointAiming = (INT32)InvAngle(aimingangle);
-		viewpointRoll = (INT32)viewroll;
+		viewpointAngle = (int32_t)(viewangle + ANGLE_180);
+		viewpointAiming = (int32_t)InvAngle(aimingangle);
+		viewpointRoll = (int32_t)viewroll;
 	}
 	else
 	{
-		viewpointAngle = (INT32)viewangle;
-		viewpointAiming = (INT32)aimingangle;
-		viewpointRoll = (INT32)InvAngle(viewroll);
+		viewpointAngle = (int32_t)viewangle;
+		viewpointAiming = (int32_t)aimingangle;
+		viewpointRoll = (int32_t)InvAngle(viewroll);
 	}
 
 	// Calculate screen size adjustments.
@@ -1133,6 +1372,38 @@ static void K_initKartHUD(void)
 	// Battle WANTED poster
 	WANT_X = BASEVIDWIDTH - 55 + cv_want_xoffset.value;			// 270
 	WANT_Y = BASEVIDHEIGHT- 71 + cv_want_yoffset.value;			// 176
+	// Rank Score
+	RANK_X = 96 + cv_rank_xoffset.value;						//  96
+	RANK_Y = BASEVIDHEIGHT - 50 + cv_rank_yoffset.value;		// 150
+
+	const dboolean dialspeedometer = (cv_newspeedometer.value == 3 && r_splitscreen < 1);
+	const dboolean bigspeedometer = (cv_newspeedometer.value == 0 || cv_newspeedometer.value == 2);
+
+	if (dialspeedometer)  // Dial Speedometer
+	{
+		// This sits on top of the speedometer, so we need to adjust FURTHER for rings
+		// Also: dial-unique offsets! What joy...
+
+		if (K_RingsActive() == true)
+		{
+			RANK_X = 40 + cv_dialrank_xoffset.value;
+			RANK_Y = (BASEVIDHEIGHT) - 53 + cv_dialrank_yoffset.value;
+		}
+		else
+		{
+			RANK_X = 41 + cv_dialrank_xoffset.value;
+			RANK_Y = (BASEVIDHEIGHT) - 42 + cv_dialrank_yoffset.value;
+		}
+	}
+	else if (bigspeedometer)  // Classic/Default or P-Meter Speedometer
+	{
+		if (K_RingsActive() == false)
+		{
+			// THREE OFFSET VALUES FOR ONE HUD ELEMENT?!
+			RANK_X = 61 + cv_bigrank_xoffset.value;
+			RANK_Y = (BASEVIDHEIGHT) - 72 + cv_bigrank_yoffset.value;
+		}
+	}
 
 	if (r_splitscreen)	// Splitscreen
 	{
@@ -1164,6 +1435,9 @@ static void K_initKartHUD(void)
 		MINI_X = BASEVIDWIDTH - 50;
 		MINI_Y = (BASEVIDHEIGHT/2);
 
+		RANK_X = 91;
+		RANK_Y = (BASEVIDHEIGHT/2)-32;
+
 		if (r_splitscreen > 1)	// 3P/4P Small Splitscreen
 		{
 			// 1P (top left)
@@ -1185,6 +1459,9 @@ static void K_initKartHUD(void)
 			LIVE_X = 3;
 			LIVE_Y = (BASEVIDHEIGHT/2)-12;
 
+			RANK_X = (BASEVIDWIDTH/2)-37;
+			RANK_Y = 4;
+
 			// 2P (top right)
 			ITEM2_X = (BASEVIDWIDTH/2)-39;
 			ITEM2_Y = -8;
@@ -1203,6 +1480,9 @@ static void K_initKartHUD(void)
 
 			LIVE2_X = (BASEVIDWIDTH/2)-43;
 			LIVE2_Y = (BASEVIDHEIGHT/2)-12;
+
+			RANK2_X = (BASEVIDWIDTH/2)+4;
+			RANK2_Y = (BASEVIDHEIGHT)-12; // Bottom of the screen, for this
 
 			// Reminder that 3P and 4P are just 1P and 2P splitscreen'd to the bottom.
 
@@ -1226,7 +1506,7 @@ static trackingResult_t K_getRoulettePositionForTrackingPlayer(void)
 	trackingResult_t result = {0};
 
 	// No player object? Not bothering.
-	const boolean doesPlayerHaveMo = !((stplyr->mo == NULL || P_MobjWasRemoved(stplyr->mo)));
+	const dboolean doesPlayerHaveMo = !((stplyr->mo == NULL || P_MobjWasRemoved(stplyr->mo)));
 	if (!doesPlayerHaveMo)
 		return result;
 
@@ -1251,8 +1531,8 @@ static trackingResult_t K_getRoulettePositionForTrackingPlayer(void)
 
 void K_getItemBoxDrawinfo(drawinfo_t *out, rouletteinfo_t *rinfo)
 {
-	INT32 fx, fy, fflags;
-	boolean flipamount = false;
+	int32_t fx, fy, fflags;
+	dboolean flipamount = false;
 	fixed_t baseHudScale = FRACUNIT;
 	float baseHudScaleFloat = (float)((float)(baseHudScale) / (FRACUNIT));
 
@@ -1285,15 +1565,15 @@ void K_getItemBoxDrawinfo(drawinfo_t *out, rouletteinfo_t *rinfo)
 				rinfo->crop.x = rinfo->crop.y = (int)(8 * baseHudScaleFloat);
 
 				// Upside down?
-				const boolean isupsidedown = (stplyr->mo->eflags & MFE_VERTICALFLIP);	
+				const dboolean isupsidedown = (stplyr->mo->eflags & MFE_VERTICALFLIP);
 
 				/**
 				 * Offset it horizontally so it's closer to the center of the player.
 				 * Offset it vertically so it's floating above the player.
 				 */
-				INT32 base_x = 22;
-				INT32 base_y = 18;
-				INT32 baseUpsideDown_y = 18;
+				int32_t base_x = 22;
+				int32_t base_y = 18;
+				int32_t baseUpsideDown_y = 18;
 
 				base_x = (int) (22 * baseHudScaleFloat);
 				base_y = (int) ((35 * baseHudScaleFloat) + 2);
@@ -1305,7 +1585,7 @@ void K_getItemBoxDrawinfo(drawinfo_t *out, rouletteinfo_t *rinfo)
 				// In case I forget the math..
 				// ROULETTE_SPACING (36) * baseHudScale
 				// If we're drawing the item box at 75% scale, then it's 36 * 75%;
-				rinfo->intSpacing = (INT32)((((float)(ROULETTE_SPACING)) * baseHudScaleFloat));
+				rinfo->intSpacing = (int32_t)((((float)(ROULETTE_SPACING)) * baseHudScaleFloat));
 				rinfo->spacing = (rinfo->intSpacing << FRACBITS);
 				rinfo->offset = FixedMul(rinfo->offset, FixedDiv(rinfo->spacing, ROULETTE_SPACING_FIXED));
 
@@ -1343,7 +1623,7 @@ void K_getItemBoxDrawinfo(drawinfo_t *out, rouletteinfo_t *rinfo)
 
 void K_getLapsDrawinfo(drawinfo_t *out)
 {
-	INT32 fx, fy, splitflags = 0;
+	int32_t fx, fy, splitflags = 0;
 
 	// pain and suffering defined below
 	if (r_splitscreen < 2)	// don't change shit for THIS splitscreen.
@@ -1375,15 +1655,18 @@ void K_getLapsDrawinfo(drawinfo_t *out)
 
 void K_getRingsDrawinfo(drawinfo_t *out)
 {
-	INT32 fx, fy, splitflags = 0;
+	int32_t fx, fy, splitflags = 0;
 
-	boolean dialspeedometer = (cv_newspeedometer.value == 3 && r_splitscreen < 1);
+	dboolean dialspeedometer = (cv_newspeedometer.value == 3 && r_splitscreen < 1);
 
 	// pain and suffering defined below
 	if (r_splitscreen < 2)	// don't change shit for THIS splitscreen.
 	{
 		fx = RING_X + ((dialspeedometer) ? 31 : 0);
 		fy = RING_Y + ((dialspeedometer) ? 14 : 0);
+
+		if (gametype == GT_FREEROAM && !dialspeedometer)
+			fy += 20;
 		splitflags = V_SNAPTOBOTTOM|V_SNAPTOLEFT|V_HUDTRANS|V_SPLITSCREEN;
 	}
 	else
@@ -1409,7 +1692,7 @@ void K_getRingsDrawinfo(drawinfo_t *out)
 
 void K_getMinimapDrawinfo(drawinfo_t *out)
 {
-	INT32 fx = MINI_X, fy = MINI_Y, fflags = (r_splitscreen < 2 ? V_SNAPTORIGHT : 0);	// flags should only be 0 when it's centered (4p split)
+	int32_t fx = MINI_X, fy = MINI_Y, fflags = (r_splitscreen < 2 ? V_SNAPTORIGHT : 0);	// flags should only be 0 when it's centered (4p split)
 
 	fx -=minimapinfo.minimap_pic->width/2;
 	fy -=minimapinfo.minimap_pic->height/2;
@@ -1419,13 +1702,13 @@ void K_getMinimapDrawinfo(drawinfo_t *out)
 	out->flags = fflags;
 }
 
-static void K_DrawItemBar(INT32 fx, INT32 fy, fixed_t scale, INT32 fflags, fixed_t itembar, UINT8 colors[static 3])
+static void K_DrawItemBar(int32_t fx, int32_t fy, fixed_t scale, int32_t fflags, fixed_t itembar, uint8_t colors[static 3])
 {
-	const boolean fourp = r_splitscreen > 1;
-	const INT32 barlength = (fourp ? 12 : 26)*scale;
-	const INT32 length = min(barlength, FixedMul(itembar, barlength));
-	const INT32 height = (fourp ? 1 : 2)*scale;
-	const INT32 x = ((fx * FRACUNIT) + ((fourp ? 17 : 11) * scale)), y = ((fy  * FRACUNIT) + ((fourp ? 27 : 35) * scale));
+	const dboolean fourp = r_splitscreen > 1;
+	const int32_t barlength = (fourp ? 12 : 26)*scale;
+	const int32_t length = min(barlength, FixedMul(itembar, barlength));
+	const int32_t height = (fourp ? 1 : 2)*scale;
+	const int32_t x = ((fx * FRACUNIT) + ((fourp ? 17 : 11) * scale)), y = ((fy  * FRACUNIT) + ((fourp ? 27 : 35) * scale));
 
 	V_DrawSciencePatch(x, y, V_HUDTRANS|fflags, kp_itemtimer[fourp ? 1 : 0], scale);
 	V_DrawFixedFill(x+scale, y+scale, min(scale, length), height, colors[2]|fflags); // the left edge
@@ -1436,15 +1719,15 @@ static void K_DrawItemBar(INT32 fx, INT32 fy, fixed_t scale, INT32 fflags, fixed
 }
 
 // TODO: use an actual patch overlay and clip it instead of using a rect, now that an actual patch can be added for this
-static void K_DrawItemCooldown(INT32 fx, INT32 fy, INT32 fflags, tic_t timer, tic_t maxtimer, fixed_t scale)
+static void K_DrawItemCooldown(int32_t fx, int32_t fy, int32_t fflags, tic_t timer, tic_t maxtimer, fixed_t scale)
 {
-	const boolean fourp = r_splitscreen > 1;
-	const INT32 rectTopFour = 13*scale;
-	INT32 rectLeft = 5*scale;
-	INT32 rectTop = 6*scale;
-	INT32 rectSize = 40*scale;
+	const dboolean fourp = r_splitscreen > 1;
+	const int32_t rectTopFour = 13*scale;
+	int32_t rectLeft = 5*scale;
+	int32_t rectTop = 6*scale;
+	int32_t rectSize = 40*scale;
 	fixed_t prog = FixedDiv(timer, maxtimer);
-	INT32 length = min(rectSize, FixedMul(rectSize, prog));
+	int32_t length = min(rectSize, FixedMul(rectSize, prog));
 	if (timer > 0 && maxtimer > 0)
 	{
 		if (fourp)
@@ -1472,26 +1755,26 @@ static void K_drawKartItem(void)
 
 	// Why write V_DrawScaledPatch calls over and over when they're all the same?
 	// Set to 'no item' just in case.
-	const boolean tiny = r_splitscreen > 1;
+	const dboolean tiny = r_splitscreen > 1;
 	patch_t *localpatch = kp_nodraw;
 	patch_t *localbg;
-	boolean dark = false;
-	INT32 fx = 0, fy = 0, fflags = 0;	// final coords for hud and flags...
+	dboolean dark = false;
+	int32_t fx = 0, fy = 0, fflags = 0;	// final coords for hud and flags...
 	fixed_t itembar = -1, flamebar = -1;
-	UINT16 localcolor = SKINCOLOR_NONE;
-	SINT8 colormode = TC_RAINBOW;
-	UINT8 *colmap = NULL;
-	UINT8 *colormap = NULL;
-	boolean flipamount = false;	// Used for 3P/4P splitscreen to flip item amount stuff
-	boolean isalt = false;
-	boolean fade = false;
+	uint16_t localcolor = SKINCOLOR_NONE;
+	int8_t colormode = TC_RAINBOW;
+	uint8_t *colmap = NULL;
+	uint8_t *colormap = NULL;
+	dboolean flipamount = false;	// Used for 3P/4P splitscreen to flip item amount stuff
+	dboolean isalt = false;
+	dboolean fade = false;
 
 	// RadioRacers
-	boolean shouldDrawOnPlayer = false;
+	dboolean shouldDrawOnPlayer = false;
 
 	if (stplyr->itemroulette)
 	{
-		const INT32 item = K_GetRollingRouletteItem(stplyr);
+		const int32_t item = K_GetRollingRouletteItem(stplyr);
 
 		if (K_GetHudColor())
 			localcolor = K_GetHudColor();
@@ -1501,8 +1784,8 @@ static void K_drawKartItem(void)
 	else
 	{
 		// S-Monitor nonsense necessitates we do this ahead of time
-		boolean candrawitemstatus = true;
-		boolean notincooldown = stplyr->itemusecooldown <= 0;
+		dboolean candrawitemstatus = true;
+		dboolean notincooldown = stplyr->itemusecooldown <= 0;
 
 		if (stplyr->itemamount <= 0 && notincooldown)
 			candrawitemstatus = false;
@@ -1701,10 +1984,10 @@ static void K_drawKartItem(void)
 		flamebar = -1;
 	}
 
-	INT32 hudtrans = V_GetHudTrans();
-	INT32 transflag = (fade) ? V_HUDTRANSHALF : V_HUDTRANS;
-	INT32 boxtransflag = V_HUDTRANS;
-	INT32 transmul = FRACUNIT - (hudtrans * FRACUNIT / 10);
+	int32_t hudtrans = V_GetHudTrans();
+	int32_t transflag = (fade) ? V_HUDTRANSHALF : V_HUDTRANS;
+	int32_t boxtransflag = V_HUDTRANS;
+	int32_t transmul = FRACUNIT - (hudtrans * FRACUNIT / 10);
 
 	if (hudtrans > 9)
 	{
@@ -1713,13 +1996,13 @@ static void K_drawKartItem(void)
 	}
 
 	// Let the player pick and choose their visibility level.
-	INT32 roulettetrans = cv_rouletteplayertrans.value;
-	INT32 boxtrans = cv_rouletteplayerboxtrans.value;
+	int32_t roulettetrans = cv_rouletteplayertrans.value;
+	int32_t boxtrans = cv_rouletteplayerboxtrans.value;
 
 	// RadioRacers
 	if (shouldDrawOnPlayer)
 	{
-		boolean rocketsmonitorbar = ((stplyr->rocketsneakertimer > 1) || (stplyr->smonitortimer));
+		dboolean rocketsmonitorbar = ((stplyr->rocketsneakertimer > 1) || (stplyr->smonitortimer));
 
 		/**
 		 * RadioRacers
@@ -1736,7 +2019,7 @@ static void K_drawKartItem(void)
 		// Nice-to-have: some way for custom items to have this feature? Not sure yet.
 
 		if (stplyr->itemtype == KITEM_FLAMESHIELD || stplyr->eggmanexplode > 1 || (rocketsmonitorbar)) {
-			roulettetrans = (INT32)((float)(roulettetrans) * (0.57143f * ((fade) ? 0.5f : 1.0f)));
+			roulettetrans = (int32_t)((float)(roulettetrans) * (0.57143f * ((fade) ? 0.5f : 1.0f)));
 		}
 
 		if (stplyr->exiting)
@@ -1769,8 +2052,8 @@ static void K_drawKartItem(void)
 	fflags = info.flags;
 	flipamount = info.flipamount;
 
-	INT32 localpatchflags = (transflag|fflags);
-	INT32 boxpatchflags = (boxtransflag|fflags);
+	int32_t localpatchflags = (transflag|fflags);
+	int32_t boxpatchflags = (boxtransflag|fflags);
 
 	if (localcolor != SKINCOLOR_NONE)
 	{
@@ -1808,7 +2091,7 @@ static void K_drawKartItem(void)
 		}
 		else
 		{
-			INT32 itemAmountFlags = V_HUDTRANS;
+			int32_t itemAmountFlags = V_HUDTRANS;
 
 			if (shouldDrawOnPlayer)
 				itemAmountFlags = (stplyr->exiting) ? V_HUDTRANS : V_30TRANS;
@@ -1820,15 +2103,15 @@ static void K_drawKartItem(void)
 	else if (cv_fancyroulette.value && stplyr->itemroulette)// xitem-next styled animated roulette
 	{
 		fixed_t rfy = fy<<FRACBITS;
-		INT32 fancyflags = V_HUDTRANS|fflags;
-		INT32 cvarhudtrans = cv_translucenthud.value;
-		INT32 animlength = cv_fancyroulettespeed.value;
-		INT32 alpha = 0;
-		INT32 shift = tiny ? 16 : 32;
+		int32_t fancyflags = V_HUDTRANS|fflags;
+		int32_t cvarhudtrans = cv_translucenthud.value;
+		int32_t animlength = cv_fancyroulettespeed.value;
+		int32_t alpha = 0;
+		int32_t shift = tiny ? 16 : 32;
 		fixed_t shiftprog;
 		fixed_t timefracs = (stplyr->playerstate == PST_DEAD) ? 0 : R_GetTimeFrac(RTF_LEVEL);
 
-		INT32 baseitem;
+		int32_t baseitem;
 
 		if (tiny)
 		{
@@ -1871,10 +2154,10 @@ static void K_drawKartItem(void)
 	// Extensible meter, currently used by Grow, Rocket Sneakers, Flame Shield, and the S-Monitor
 	// ...aren't you forgetting something?
 	if (itembar != -1)
-		K_DrawItemBar(fx, fy, info.hudScale, fflags|V_HUDTRANS, itembar, (UINT8 []){0, 8, 12});
+		K_DrawItemBar(fx, fy, info.hudScale, fflags|V_HUDTRANS, itembar, (uint8_t []){0, 8, 12});
 
 	if (flamebar != -1)
-		K_DrawItemBar(fx, fy - FixedMul(8, info.hudScale), info.hudScale, fflags|V_HUDTRANS, flamebar, (UINT8 []){51, 36, 55});
+		K_DrawItemBar(fx, fy - FixedMul(8, info.hudScale), info.hudScale, fflags|V_HUDTRANS, flamebar, (uint8_t []){51, 36, 55});
 
 	// Quick Eggman numbers
 	if (stplyr->eggmanexplode > 1)
@@ -1886,14 +2169,14 @@ static void K_drawKartItem(void)
 	}
 
 	// draw the item reserve
-	if (stplyr->itemreservetype && stplyr->itemreserveamount > 0)
+	if (stplyr->subitemtype && stplyr->subitemamount > 0)
 	{
-		localpatch = K_GetCachedItemPatch(stplyr->itemreservetype, true, stplyr->itemreserveamount);
+		localpatch = K_GetCachedItemPatch(stplyr->subitemtype, true, stplyr->subitemamount);
 
 		if (localpatch == NULL)
 			localpatch = kp_nodraw; // diagnose underflows
 		
-		if (K_GetItemFlags(stplyr->itemreservetype) & KIF_COLPATCH2PLAYER)
+		if (K_GetItemFlags(stplyr->subitemtype) & KIF_COLPATCH2PLAYER)
 		{
 			colmap = R_GetTranslationColormap(TC_DEFAULT, stplyr->skincolor, GTC_CACHE);
 		}
@@ -1906,7 +2189,7 @@ static void K_drawKartItem(void)
 		fy = (fy<<FRACBITS) + ((tiny ? -10 : -7) * info.hudScale);
 		if (!tiny)
 		{
-			dark = K_GetItemFlags(stplyr->itemreservetype) & KIF_DARKBG;
+			dark = K_GetItemFlags(stplyr->subitemtype) & KIF_DARKBG;
 			localbg = K_getItemBoxPatch(true, dark);
 			
 			V_DrawFixedPatch(fx, fy, info.hudScale, boxpatchflags, localbg, colormap);
@@ -1915,24 +2198,149 @@ static void K_drawKartItem(void)
 		V_DrawFixedPatch(fx, fy, info.hudScale, localpatchflags, localpatch, colmap);
 
 		// numbers
-		if (stplyr->itemreserveamount >= K_GetItemNumberDisplayMin(stplyr->itemreservetype, true))
+		if (stplyr->subitemamount >= K_GetItemNumberDisplayMin(stplyr->subitemtype, true))
 		{
-			V_DrawPingNumScaled((fx<<FRACBITS) + (26*info.hudScale), (fy<<FRACBITS) + (26*info.hudScale), info.hudScale, V_ALLOWLOWERCASE|V_HUDTRANS|fflags, stplyr->itemreserveamount, colmap);
+			V_DrawPingNumScaled(fx + (26*(flipamount ? -info.hudScale : info.hudScale)), fy + (26*info.hudScale), info.hudScale, V_ALLOWLOWERCASE|V_HUDTRANS|fflags, stplyr->subitemamount, colmap);
 		}
 	}
 }
 
-void K_drawKartTimestamp(tic_t drawtime, INT32 TX, INT32 TY, mapnum_t emblemmap, UINT8 mode)
+#define BASEPADDING (4)
+
+static void k_drawKartRaceRank(player_t* p, int32_t x, int32_t y, uint32_t flags, uint8_t* colormap)
+{
+	if (dedicated)
+		return;  // Not for dedis, stupid!
+
+	if (cannotrank)
+		return;  // No point in displaying something irrelevant!
+
+	if (!p)
+		return;  // ...of course.
+
+	const dboolean drawcompact = (r_splitscreen >= 1) ? true : false;
+
+	patch_t** rankpicarray = (drawcompact) ? &kp_ranktier4p[0] : &kp_ranktier[0];
+
+	patch_t* rankpic = rankpicarray[p->ranktier];
+
+	if (!rankpic)
+	{
+		// Yeah.
+		return;
+	}
+
+	const dboolean is_negative = (p->rankscore < 0);
+	int32_t num = abs(p->rankscore);
+	int32_t prevnum = abs(p->karthud[khud_prevrankscore]);
+	int32_t xx = 0;
+
+	if (drawcompact)
+	{
+		// Draw the rank patch first
+		V_DrawMappedPatch(x, y, flags, rankpic, colormap);
+
+		uint16_t align = BASEPADDING;
+		uint16_t numdiv = num;
+
+		// Padding = 10 ^ (BASEPADDING - 1)
+		const double maxpad_d =
+		    min((double)(INT32_MAX), pow(10.0, (double)(max(0, BASEPADDING))));
+		int32_t maxpadding = (int32_t)(maxpad_d);
+
+		// If we're over the base padding, increase our padding
+		while (numdiv > maxpadding)
+		{
+			align++;
+			numdiv /= 10;
+		}
+
+		if (is_negative)
+		{
+			// If this is a negative number, draw the minus right before the actual
+			// numbers
+			V_DrawScaledPatch(x + 16, y + 2, flags, kp_ringdebtminussmall);
+			xx = 4;
+
+			// Reduce the padding a little so we're not clipping into the other player's
+			// screen
+			align--;
+		}
+
+		const int32_t pingwidth = LSBF_SHORT(fontv[PINGNUM_FONT].font[0]->width);
+
+		// Pingnums are only ever right-aligned, so we have to force it to be left-aligned
+		xx += (pingwidth - 1) * align;
+
+		V_DrawPingNumPadded(x + 16 + xx, y, flags, num, align, NULL);
+
+		return;
+	}
+
+	const int16_t basewidth = kp_facenum[0]->width;
+	const int16_t rnknumwidth = basewidth - 1;
+	int16_t rnkstringwidth = 0;
+
+	V_DrawMappedPatch(x + 7, y - (p->karthud[khud_prevranktier] < p->ranktier ? 1 : 0), flags, rankpic, colormap);
+	if (p->exiting)
+	{
+		// broken / successful perfect
+	}
+	else if (cv_racerankperfecttext.value)
+	{
+		// Go for Perfect!
+		//todo: make the non-prank check also take into account the slope of the rank score
+		if (p->ranktier == RTIER_P || (p->ranktier >= RTIER_THREESTAR && (ranksort_positions[p - players] < 2)))
+		{
+			if (!((leveltime/24) % 2))
+				V_DrawSmallString(x + 25, y, flags|V_ALLOWLOWERCASE, "Go for Perfect!");
+		}
+	}
+
+	// First loop: get the "width" of the numbers
+	do
+	{
+		rnkstringwidth += (rnknumwidth - 1);
+		num /= 10;
+	} while (num);
+
+	// Add the minus if we're drawing a negative number
+	if (is_negative)
+		rnkstringwidth += 5;
+
+	const int32_t centering = 15 + (rnkstringwidth / 2) - basewidth;
+
+	// If this is a negative number, draw the minus right before the actual numbers
+	if (is_negative)
+		V_DrawScaledPatch(
+		    x + 15 - ((rnkstringwidth / 2) + 5), y + 16 - (p->karthud[khud_prevrankscore] < p->rankscore ? 1 : 0), flags, kp_ringdebtminus);
+
+	num = abs(p->rankscore);
+	prevnum = abs(p->karthud[khud_prevrankscore]);
+
+	// Second loop: actually fucking draw the numbers
+	do
+	{
+		V_DrawScaledPatch(x + centering - xx, y + 16 - ((prevnum < num && (p->karthud[khud_prevrankscoredelay] == 1)) ? 1 : 0), flags, kp_facenum[prevnum % 10]);
+		xx += (rnknumwidth - 1);
+		num /= 10;
+		prevnum /= 10;
+	} while (num);
+}
+
+#undef BASEPADDING
+
+void K_drawKartTimestamp(tic_t drawtime, int32_t TX, int32_t TY, mapnum_t emblemmap, uint8_t mode)
 {
 	// TIME_X = BASEVIDWIDTH-124;	// 196
 	// TIME_Y = 6;					//   6
 
 	tic_t worktime;
 	fixed_t jitter = 0;
-	boolean overtime = false, fastjitter = false, countdown = false;
-	UINT8 *textcolor = NULL;
+	dboolean overtime = false, fastjitter = false, countdown = false;
+	uint8_t *textcolor = NULL;
 
-	INT32 splitflags = 0;
+	int32_t splitflags = 0;
 	if (!mode)
 	{
 		splitflags = V_HUDTRANS|V_SNAPTOTOP|V_SNAPTORIGHT|V_SPLITSCREEN;
@@ -1968,7 +2376,7 @@ void K_drawKartTimestamp(tic_t drawtime, INT32 TX, INT32 TY, mapnum_t emblemmap,
 		V_DrawScaledPatch(TX, TY, splitflags, ((mode == 2) ? kp_lapstickerwide[0] : kp_timestickerwide[0]));
 	else //Colourized hud
 	{
-		UINT8 *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
+		uint8_t *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
 		V_DrawMappedPatch(TX, TY, splitflags, ((mode == 2) ? kp_lapstickerwide[1] : kp_timestickerwide[1]), colormap);
 	}
 
@@ -2008,7 +2416,7 @@ void K_drawKartTimestamp(tic_t drawtime, INT32 TX, INT32 TY, mapnum_t emblemmap,
 		}
 
 		const char *overtimestr = "OVERTIME";
-		for (UINT8 i = 0; i < strlen(overtimestr); i++)
+		for (uint8_t i = 0; i < strlen(overtimestr); i++)
 		{
 			V_DrawStringScaledEx(
 				(TIME_X + 33 + 12*i + (i == 6 ? -4 : i == 7 ? -1 : 0)) << FRACBITS,
@@ -2051,10 +2459,10 @@ void K_drawKartTimestamp(tic_t drawtime, INT32 TX, INT32 TY, mapnum_t emblemmap,
 
 	if (mode != 2 && (modeattacking || (mode == 1)) && G_EmblemsEnabled()) // emblem time!
 	{
-		INT32 workx = TX + 96, worky = TY+18;
-		SINT8 curemb = 0;
+		int32_t workx = TX + 96, worky = TY+18;
+		int8_t curemb = 0;
 		patch_t *emblempic[3] = {NULL, NULL, NULL};
-		UINT8 *emblemcol[3] = {NULL, NULL, NULL};
+		uint8_t *emblemcol[3] = {NULL, NULL, NULL};
 
 		emblem_t *emblem = M_GetLevelEmblems(emblemmap);
 		while (emblem)
@@ -2065,7 +2473,7 @@ void K_drawKartTimestamp(tic_t drawtime, INT32 TX, INT32 TY, mapnum_t emblemmap,
 			{
 				case ET_TIME:
 					{
-						static boolean canplaysound = true;
+						static dboolean canplaysound = true;
 						tic_t timetoreach = emblem->var;
 
 						if (emblem->collected)
@@ -2126,22 +2534,22 @@ bademblem:
 
 #define POS_DELAY_TIME 10
 
-static void K_DrawKartPositionNum(INT32 num)
+static void K_DrawKartPositionNum(int32_t num)
 {
 	// POSI_X = BASEVIDWIDTH - 51;	// 269
 	// POSI_Y = BASEVIDHEIGHT- 64;	// 136
 
-	boolean win = (stplyr->exiting && num == 1);
-	//INT32 X = POSI_X;
-	INT32 W = kp_positionnum[0][0]->width;
+	dboolean win = (stplyr->exiting && num == 1);
+	//int32_t X = POSI_X;
+	int32_t W = kp_positionnum[0][0]->width;
 	fixed_t scale = FRACUNIT;
 	patch_t *localpatch = kp_positionnum[0][0];
-	INT32 fx = 0, fy = 0, fflags = 0;
-	INT32 xoffs = (cv_showinput.value > 0) ? -48 : 0;
-	INT32 addOrSub = 0;
-	boolean flipdraw = false;	// flip the order we draw it in for MORE splitscreen bs. fun.
-	boolean flipvdraw = false;	// used only for 2p splitscreen so overtaking doesn't make 1P's position fly off the screen.
-	boolean overtake = false;
+	int32_t fx = 0, fy = 0, fflags = 0;
+	int32_t xoffs = (cv_showinput.value > 0) ? -48 : 0;
+	int32_t addOrSub = 0;
+	dboolean flipdraw = false;	// flip the order we draw it in for MORE splitscreen bs. fun.
+	dboolean flipvdraw = false;	// used only for 2p splitscreen so overtaking doesn't make 1P's position fly off the screen.
+	dboolean overtake = false;
 
 	if ((mapheaderinfo[gamemap - 1]->levelflags & LF_SUBTRACTNUM) == LF_SUBTRACTNUM)
 	{
@@ -2150,7 +2558,7 @@ static void K_DrawKartPositionNum(INT32 num)
 
 	if (stplyr->positiondelay || stplyr->exiting)
 	{
-		const UINT8 delay = (stplyr->exiting) ? POS_DELAY_TIME : stplyr->positiondelay;
+		const uint8_t delay = (stplyr->exiting) ? POS_DELAY_TIME : stplyr->positiondelay;
 		const fixed_t add = (scale * 3) >> ((r_splitscreen == 1) ? 1 : 2);
 		scale = cv_smoothposition.value ? scale + min((add * (delay * delay)) / (POS_DELAY_TIME * POS_DELAY_TIME), add) : scale*2;
 		overtake = true;	// this is used for splitscreen stuff in conjunction with flipdraw.
@@ -2219,7 +2627,7 @@ static void K_DrawKartPositionNum(INT32 num)
 		}
 		else if (stplyr->laps >= numlaps || stplyr->exiting) // Check for the final lap, or won
 		{
-			boolean useRedNums = K_IsPlayerLosing(stplyr);
+			dboolean useRedNums = K_IsPlayerLosing(stplyr);
 
 			if (addOrSub == V_SUBTRACT)
 			{
@@ -2271,42 +2679,41 @@ static void K_DrawKartPositionNum(INT32 num)
 	}
 }
 
-static UINT32 K_SMonitorHUDVisibility(UINT16 t)
+static uint32_t K_SMonitorHUDVisibility(uint16_t t)
 {
-	UINT32 alphalevel = st_translucency;
+	uint32_t alphalevel = st_translucency;
 
 	alphalevel = min(10, FixedMul(alphalevel, K_SMonitorGradient(t)));
 
 	return min(9, 10 - alphalevel)<<V_ALPHASHIFT;
 }
 
-static boolean K_RankIconCanSpinout(void)
+static dboolean K_RankIconCanSpinout(void)
 {
 	return ((cv_spinoutroll.value) & 2);
 }
 
-static boolean K_MinimapIconCanSpinout(void)
+static dboolean K_MinimapIconCanSpinout(void)
 {
 	 return ((cv_spinoutroll.value) & 1);
 }
 
-static boolean K_drawKartPositionFaces(void)
+static dboolean K_drawKartPositionFaces(void)
 {
 	// FACE_X = 15;				//  15
 	// FACE_Y = 72;				//  72
 
-	INT32 Y = FACE_Y-9; // -9 to offset where it's being drawn if there are more than one
-	INT32 i, j, ranklines, strank = -1;
-	boolean completed[MAXPLAYERS];
-	INT32 rankplayer[MAXPLAYERS];
-	INT32 bumperx, numplayersingame = 0;
-	UINT8 *colormap;
-	UINT32 smntrhudtrans;
+	int32_t Y = FACE_Y-9; // -9 to offset where it's being drawn if there are more than one
+	int32_t i, j, ranklines, strank = -1;
+	dboolean completed[MAXPLAYERS];
+	int32_t rankplayer[MAXPLAYERS];
+	int32_t bumperx, numplayersingame = 0;
+	uint8_t *colormap;
+	uint32_t smntrhudtrans;
 	vector2_t offsets;
 
 #ifdef ROTSPRITE
 	angle_t rollangle = 0;
-	INT32 rot = 0;
 #endif
 
 	offsets.x = offsets.y = 0;
@@ -2328,12 +2735,15 @@ static boolean K_drawKartPositionFaces(void)
 	if (numplayersingame <= 1)
 		return true;
 
+	if (gametype == GT_FREEROAM)
+		return false; // There's no objective so whats the point.
+
 	if (!LUA_HudEnabled(hud_minirankings))
 		return false;	// Don't proceed but still return true for free play above if HUD is disabled.
 
 	for (j = 0; j < numplayersingame; j++)
 	{
-		UINT8 lowestposition = MAXPLAYERS+1;
+		uint8_t lowestposition = MAXPLAYERS+1;
 		for (i = 0; i < MAXPLAYERS; i++)
 		{
 			if (completed[i] || !playeringame[i] || players[i].spectator || !players[i].mo)
@@ -2392,6 +2802,7 @@ static boolean K_drawKartPositionFaces(void)
 		if (!players[rankplayer[i]].mo) continue;
 
 		bumperx = FACE_X+19;
+		rollangle = 0;
 
 		if (players[rankplayer[i]].mo->color)
 		{
@@ -2402,38 +2813,40 @@ static boolean K_drawKartPositionFaces(void)
 			else
 				colormap = R_GetTranslationColormap(players[rankplayer[i]].skin, players[rankplayer[i]].mo->color, GTC_CACHE);
 
-			boolean hires = K_UseHighResPortraits();
+			dboolean hires = K_UseHighResPortraits();
 
 			patch_t *facerank = faceprefix[players[rankplayer[i]].skin][hires ? FACE_WANTED : FACE_RANK];
 
-			offsets.x = facerank->leftoffset;
-			offsets.y = facerank->topoffset;
+			if (hires)
+			{
+				offsets.x = (-facerank->width/2) * (FRACUNIT/2);
+				offsets.y = (-facerank->height/2) * (FRACUNIT/2);
+			}
+			else
+			{
+				offsets.x = facerank->leftoffset * FRACUNIT;
+				offsets.y = facerank->topoffset * FRACUNIT;
+			}
 
 #ifdef ROTSPRITE
 			if ((K_RankIconCanSpinout()) && (players[rankplayer[i]].spinoutrot))
 			{
 				// Rotate counterclockwise.
 				rollangle = FixedAngle(players[rankplayer[i]].spinoutrot * -1);
-				rot = R_GetRollAngle(rollangle);
-
-				if (rot)
-				{
-					facerank = Patch_GetRotated(facerank, rot, false);
-				}
 			}
 #endif
 
-			V_DrawFixedPatch((FACE_X + offsets.x)<<FRACBITS, (Y + offsets.y)<<FRACBITS, hires ? FRACUNIT / 2 : FRACUNIT, V_HUDTRANS|V_SNAPTOLEFT, facerank, colormap);
+			V_DrawRotatedFixedPatch((FACE_X<<FRACBITS) + offsets.x, (Y<<FRACBITS) + offsets.y, rollangle, hires ? FRACUNIT / 2 : FRACUNIT, V_HUDTRANS|V_SNAPTOLEFT, facerank, colormap);
 
 			if (players[rankplayer[i]].smonitortimer)
 			{
 				colormap = R_GetTranslationColormap(TC_BLINK, K_SMonitorColor(leveltime / 2), GTC_CACHE);
 				smntrhudtrans = K_SMonitorHUDVisibility(players[rankplayer[i]].smonitortimer);
 
-				V_DrawFixedPatch((FACE_X + offsets.x)<<FRACBITS, (Y + offsets.y)<<FRACBITS, hires ? FRACUNIT / 2 : FRACUNIT, smntrhudtrans|V_SNAPTOLEFT|V_ADD, facerank, colormap);
+				V_DrawRotatedFixedPatch((FACE_X<<FRACBITS) + offsets.x, (Y<<FRACBITS) + offsets.y, rollangle, hires ? FRACUNIT / 2 : FRACUNIT, smntrhudtrans|V_SNAPTOLEFT|V_ADD, facerank, colormap);
 			}
 
-			if (LUA_HudEnabled(hud_battlebumpers))
+			if (LUA_HudEnabled(hud_battlerankingsbumpers))
 			{
 				if ((gametypes[gametype]->rules & GTR_BUMPERS) && players[rankplayer[i]].bumper > 0)
 				{
@@ -2451,7 +2864,8 @@ static boolean K_drawKartPositionFaces(void)
 		{
 			patch_t *highlight = kp_facehighlight[(leveltime / 4) % 8];
 
-			INT32 left, top;
+			int32_t left = 0;
+			int32_t top = 0;
 
 			left = highlight->leftoffset;
 			top = highlight->topoffset;
@@ -2461,23 +2875,17 @@ static boolean K_drawKartPositionFaces(void)
 			{
 				// Rotate counterclockwise.
 				rollangle = FixedAngle(players[rankplayer[i]].spinoutrot * -1);
-				rot = R_GetRollAngle(rollangle);
-
-				if (rot)
-				{
-					highlight = Patch_GetRotated(highlight, rot, false);
-				}
 			}
 #endif
 
-			V_DrawScaledPatch(FACE_X+left, Y+top, V_HUDTRANS|V_SNAPTOLEFT, highlight);
+			V_DrawRotatedScaledPatch(FACE_X+left, Y+top, rollangle, V_HUDTRANS|V_SNAPTOLEFT, highlight);
 		}
 
 		if ((gametypes[gametype]->rules & GTR_BUMPERS) && players[rankplayer[i]].bumper <= 0)
 			V_DrawScaledPatch(FACE_X-4, Y-3, V_HUDTRANS|V_SNAPTOLEFT, kp_ranknobumpers);
 		else
 		{
-			INT32 pos = players[rankplayer[i]].position;
+			int32_t pos = players[rankplayer[i]].position;
 
 			// Draws the little number over the face
 			if (pos < 0 || pos > 16)
@@ -2494,11 +2902,11 @@ static boolean K_drawKartPositionFaces(void)
 
 static void K_drawBossHealthBar(void)
 {
-	UINT8 i = 0, barstatus = 1, randlen = 0, darken = 0;
-	const INT32 startx = BASEVIDWIDTH - 23;
-	INT32 starty = BASEVIDHEIGHT - 25;
-	INT32 rolrand = 0, randtemp = 0;
-	boolean randsign = false;
+	uint8_t i = 0, barstatus = 1, randlen = 0, darken = 0;
+	const int32_t startx = BASEVIDWIDTH - 23;
+	int32_t starty = BASEVIDHEIGHT - 25;
+	int32_t rolrand = 0, randtemp = 0;
+	dboolean randsign = false;
 
 	if (bossinfo.barlen <= 1)
 		return;
@@ -2508,7 +2916,7 @@ static void K_drawBossHealthBar(void)
 		;
 	else if (bossinfo.visualbarimpact)
 	{
-		INT32 mag = min((bossinfo.visualbarimpact/4) + 1, 8);
+		int32_t mag = min((bossinfo.visualbarimpact/4) + 1, 8);
 		if (bossinfo.visualbarimpact & 1)
 			starty -= mag;
 		else
@@ -2583,7 +2991,7 @@ static void K_drawBossHealthBar(void)
 			}
 			if (lt_exitticker < (TICRATE/2))
 				;
-			else if ((bossinfo.visualbar - i) < (INT32)(bossinfo.visualbarimpact/8))
+			else if ((bossinfo.visualbar - i) < (int32_t)(bossinfo.visualbarimpact/8))
 			{
 				if (bossinfo.visualbarimpact & 1)
 					rolrand += (bossinfo.visualbar - i);
@@ -2624,14 +3032,14 @@ static void K_drawBossHealthBar(void)
 // K_DrawNeoTabRankings -- A new way to view ingame info!
 //	returns starting x of right offset for drawing your own info in there!
 //
-INT32 K_DrawNeoTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines, INT32 whiteplayer, INT32 hilicol, boolean split)
+int32_t K_DrawNeoTabRankings(int32_t x, int32_t y, playersort_t *tab, int32_t scorelines, int32_t whiteplayer, int32_t hilicol, dboolean split)
 {
-	INT32 i, rightoffset = split ? 160 - 6: BASEVIDWIDTH - 6;
-	const UINT8 *colormap = NULL;
-	UINT16 hightlightcolor = 0;
-	INT32 dupadjust = (vid.scaledwidth), duptweak = (dupadjust - BASEVIDWIDTH)/2;
-	INT32 y2, x2;
-	// INT32 basey = y, basex = x;
+	int32_t i, rightoffset = split ? 160 - 6: BASEVIDWIDTH - 6;
+	const uint8_t *colormap = NULL;
+	uint16_t hightlightcolor = 0;
+	int32_t dupadjust = (vid.scaledwidth), duptweak = (dupadjust - BASEVIDWIDTH)/2;
+	int32_t y2, x2;
+	// int32_t basey = y, basex = x;
 
 	(void)hilicol;
 
@@ -2649,7 +3057,7 @@ INT32 K_DrawNeoTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines
 
 	for (i = scorelines; i >= 0; i--)
 	{
-		INT32 pos = CLAMP(players[tab[i].num].position, 0 , MAXPLAYERS);
+		int32_t pos = CLAMP(players[tab[i].num].position, 0 , MAXPLAYERS);
 		char playername[MAXPLAYERNAME+1];
 		char clanname[MAXCLANTAG];
 
@@ -2664,7 +3072,7 @@ INT32 K_DrawNeoTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines
 			}
 			else if (tab[i].num != serverplayer || (server_lagless == 0 || server_lagless == -1))
 			{
-				INT32 xoff = cv_pingmeasurement.value == 1 ? 33 : 26;
+				int32_t xoff = cv_pingmeasurement.value == 1 ? 33 : 26;
 
 				HU_drawPing(x - 18 + xoff , y-10, playerpingtable[tab[i].num], playerdelaytable[tab[i].num], playerpacketlosstable[tab[i].num], 0, false);
 			}
@@ -2675,7 +3083,7 @@ INT32 K_DrawNeoTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines
 		}
 
 		STRBUFCPY(playername, tab[i].name);
-		strncpy(clanname, &tab[i].clan, MAXCLANTAG);
+		strncpy(clanname, tab[i].clan, MAXCLANTAG);
 
 		if (players[tab[i].num].mo->color)
 		{
@@ -2698,7 +3106,7 @@ INT32 K_DrawNeoTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines
 
 		if (clanname[0] != 0)
 		{
-			UINT8 length = V_ThinStringWidth(clanname, V_ALLOWLOWERCASE|V_6WIDTHSPACE);
+			uint8_t length = V_ThinStringWidth(clanname, V_ALLOWLOWERCASE|V_6WIDTHSPACE);
 			V_DrawThinString(x2 + 20, y2, V_SKYMAP|V_ALLOWLOWERCASE|V_6WIDTHSPACE, clanname);
 			V_DrawThinString(x2 + 20 + length + 2, y2, ((tab[i].num == whiteplayer) ? hightlightcolor : 0)|V_ALLOWLOWERCASE|V_6WIDTHSPACE, playername);
 
@@ -2720,7 +3128,7 @@ INT32 K_DrawNeoTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines
 
 		/*if ((gametypes[gametype]->rules & GTR_BUMPERS) && players[tab[i].num].bumper > 0) -- not enough space for this
 		{
-			INT32 bumperx = x+19;
+			int32_t bumperx = x+19;
 			V_DrawMappedPatch(bumperx-2, y-4, 0, kp_tinybumper[0], colormap);
 			for (j = 1; j < players[tab[i].num].bumper; j++)
 			{
@@ -2753,13 +3161,13 @@ INT32 K_DrawNeoTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines
 }
 
 servermods_t customservermods[MAXSERVERMODS];
-UINT8 numcustomservermods = 0;
+uint8_t numcustomservermods = 0;
 
 // Adds a new mod to the scoreboard display.
-void K_AddNewScoreboardMod(const char *name, const consvar_t *cvar, SINT8 active)
+void K_AddNewScoreboardMod(const char *name, const consvar_t *cvar, int8_t active)
 {
-	UINT32 hashcompare = HASH32(name, MAXSERVERMODNAME);
-	UINT8 i;
+	uint32_t hashcompare = HASH32(name, MAXSERVERMODNAME);
+	uint8_t i;
 
 	for (i = 0; i < MAXSERVERMODS; i++)
 	{
@@ -2785,10 +3193,10 @@ void K_AddNewScoreboardMod(const char *name, const consvar_t *cvar, SINT8 active
 }
 
 // Change the status of static scoreboard displays.
-void K_SetScoreboardModStatus(const char *name, SINT8 active)
+void K_SetScoreboardModStatus(const char *name, int8_t active)
 {
-	UINT32 hashcompare = HASH32(name, MAXSERVERMODNAME);
-	UINT8 i;
+	uint32_t hashcompare = HASH32(name, MAXSERVERMODNAME);
+	uint8_t i;
 
 	for (i = 0; i < MAXSERVERMODS; i++)
 	{
@@ -2802,11 +3210,11 @@ void K_SetScoreboardModStatus(const char *name, SINT8 active)
 	CONS_Alert(CONS_WARNING, "Server mod '%s' does not exist so status cannot be changed.\n", name);
 }
 
-static void K_DrawServerMods(INT32 x, INT32 y)
+static void K_DrawServerMods(int32_t x, int32_t y)
 {
-	UINT8 i, j;
-	INT32 xoff = 0, yoff = 10;
-	UINT8 numdrawn = 0;
+	uint8_t i, j;
+	int32_t xoff = 0, yoff = 10;
+	uint8_t numdrawn = 0;
 
 	servermods_t basemods[] =
 	{
@@ -2839,13 +3247,13 @@ static void K_DrawServerMods(INT32 x, INT32 y)
 
 	for (j = 0; j < 2; j++)
 	{
-		UINT8 modcount = j == 0 ? sizeof(basemods)/sizeof(*basemods) : numcustomservermods;
+		uint8_t modcount = j == 0 ? sizeof(basemods)/sizeof(*basemods) : numcustomservermods;
 		servermods_t *modslist = j == 0 ? basemods : customservermods;
 
 		// Draw the the modlist.
 		for (i = 0; i < modcount; i++)
 		{
-			boolean drawdis = false;
+			dboolean drawdis = false;
 
 			if (modslist[i].valid)
 			{
@@ -2882,9 +3290,9 @@ static void K_DrawServerMods(INT32 x, INT32 y)
 
 }
 
-void K_DrawServerDescrption(INT32 x, INT32 y)
+void K_DrawServerDescrption(int32_t x, int32_t y)
 {
-	INT32 i, newlinecount = 0;
+	int32_t i, newlinecount = 0;
 	if (connectedservername[0] != '\0')
 		V_DrawThinString(x, y, V_6WIDTHSPACE|V_ALLOWLOWERCASE, connectedservername);
 
@@ -2902,12 +3310,12 @@ void K_DrawServerDescrption(INT32 x, INT32 y)
 }
 
 // The old school one....
-void K_DrawTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines, INT32 whiteplayer, INT32 hilicol)
+void K_DrawTabRankings(int32_t x, int32_t y, playersort_t *tab, int32_t scorelines, int32_t whiteplayer, int32_t hilicol)
 {
-	INT32 i, rightoffset = 240;
-	UINT8 *colormap = NULL;
-	UINT16 hightlightcolor = 0;
-	INT32 dupadjust = (vid.scaledwidth), duptweak = (dupadjust - BASEVIDWIDTH)/2;
+	int32_t i, rightoffset = 240;
+	uint8_t *colormap = NULL;
+	uint16_t hightlightcolor = 0;
+	int32_t dupadjust = (vid.scaledwidth), duptweak = (dupadjust - BASEVIDWIDTH)/2;
 	int basey = y, basex = x, y2;
 	(void)hilicol;
 
@@ -2970,16 +3378,16 @@ void K_DrawTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines, IN
 		else
 			V_DrawString(x + 20, y2, ((tab[i].num == whiteplayer) ? hightlightcolor : 0)|V_ALLOWLOWERCASE, playername);
 
-		boolean hires = K_UseHighResPortraits();
+		dboolean hires = K_UseHighResPortraits();
 		patch_t *facerank = faceprefix[players[tab[i].num].skin][hires ? FACE_WANTED : FACE_RANK];
-		INT16 leftoffset = facerank->leftoffset;
-		INT16 topoffset = facerank->topoffset;
+		int16_t leftoffset = facerank->leftoffset;
+		int16_t topoffset = facerank->topoffset;
 
 		V_DrawFixedPatch((x+leftoffset)<<FRACBITS, (y-4+topoffset)<<FRACBITS, hires ? FRACUNIT/2 : FRACUNIT, 0, facerank, colormap);
 
 		/*if ((gametypes[gametype]->rules & GTR_BUMPERS) && players[tab[i].num].bumper > 0) -- not enough space for this
 		{
-			INT32 bumperx = x+19;
+			int32_t bumperx = x+19;
 			V_DrawMappedPatch(bumperx-2, y-4, 0, kp_tinybumper[0], colormap);
 			for (j = 1; j < players[tab[i].num].bumper; j++)
 			{
@@ -2998,7 +3406,7 @@ void K_DrawTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines, IN
 			V_DrawScaledPatch(x-4, y-7, 0, kp_ranknobumpers);
 		else
 		{
-			INT32 pos = players[tab[i].num].position;
+			int32_t pos = players[tab[i].num].position;
 			if (pos < 0 || pos > MAXPLAYERS)
 				pos = 0;
 			// Draws the little number over the face
@@ -3019,7 +3427,7 @@ void K_DrawTabRankings(INT32 x, INT32 y, playersort_t *tab, INT32 scorelines, IN
 
 static void K_drawKartLaps(void)
 {
-	INT32 fx = 0, fy = 0, splitflags = 0;	// stuff for 3p / 4p splitscreen.
+	int32_t fx = 0, fy = 0, splitflags = 0;	// stuff for 3p / 4p splitscreen.
 
 	drawinfo_t info;
 	K_getLapsDrawinfo(&info);
@@ -3035,7 +3443,7 @@ static void K_drawKartLaps(void)
 
 		if (numlaps >= 10)
 		{
-			UINT8 ln[2];
+			uint8_t ln[2];
 			ln[0] = ((stplyr->laps / 10) % 10);
 			ln[1] = (stplyr->laps % 10);
 
@@ -3065,7 +3473,7 @@ static void K_drawKartLaps(void)
 		}
 		else
 		{
-			UINT8 *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
+			uint8_t *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
 			if (K_BigLapSticker())
 				V_DrawMappedPatch(fx, fy, V_HUDTRANS|splitflags, ((stplyr->laps > 9) ? kp_lapstickerbig2[1] : kp_lapstickerbig[1]), colormap);
 			else
@@ -3081,7 +3489,7 @@ static void K_drawKartLaps(void)
 
 void K_getLivesnStatsDrawinfo(drawinfo_t *out)
 {
-	INT32 fx, fy, splitflags = 0;
+	int32_t fx, fy, splitflags = 0;
 
 	// pain and suffering defined below
 	if (r_splitscreen < 2)	// don't change shit for THIS splitscreen.
@@ -3113,10 +3521,10 @@ void K_getLivesnStatsDrawinfo(drawinfo_t *out)
 
 static void K_drawKartStatsnLives(void)
 {
-	const boolean uselives = G_GametypeUsesLives();
-	const boolean stats = cv_showstats.value;
+	const dboolean uselives = G_GametypeUsesLives();
+	const dboolean stats = cv_showstats.value;
 
-	INT32 fx = 0, fy = 0, splitflags = 0;	// stuff for 3p / 4p splitscreen.
+	int32_t fx = 0, fy = 0, splitflags = 0;	// stuff for 3p / 4p splitscreen.
 
 	drawinfo_t info;
 	K_getLivesnStatsDrawinfo(&info);
@@ -3130,7 +3538,7 @@ static void K_drawKartStatsnLives(void)
 		if (LUA_HudEnabled(hud_lives) && uselives)
 		{
 			// We specify stplyr->skincolor since we want it to match the player and not the hud color.
-			UINT8 *colormap = R_GetTranslationColormap(stplyr->skin, stplyr->skincolor, GTC_CACHE);
+			uint8_t *colormap = R_GetTranslationColormap(stplyr->skin, stplyr->skincolor, GTC_CACHE);
 			patch_t *mmappatch = faceprefix[stplyr->skin][FACE_MINIMAP];
 
 			V_DrawMappedPatch(fx+21+mmappatch->leftoffset, fy-13+mmappatch->topoffset, V_HUDTRANS|splitflags, mmappatch, colormap);
@@ -3143,9 +3551,9 @@ static void K_drawKartStatsnLives(void)
 		// Stats and Lives
 		if (LUA_HudEnabled(hud_lives) && (uselives || stats))
 		{
-			INT32 offsetx = 0;
-			INT32 offsety = 0;
-			boolean split = r_splitscreen == 1;
+			int32_t offsetx = 0;
+			int32_t offsety = 0;
+			dboolean split = r_splitscreen == 1;
 
 			if ((cv_lives_xoffset.value == 0 && cv_lives_yoffset.value == 0) || split)
 			{
@@ -3161,11 +3569,11 @@ static void K_drawKartStatsnLives(void)
 			}
 
 			// We specify stplyr->skincolor since we want it to match the player and not the hud color.
-			UINT8 *colormap = R_GetTranslationColormap(stplyr->skin, stplyr->skincolor, GTC_CACHE);
-			boolean hires = K_UseHighResPortraits();
+			uint8_t *colormap = R_GetTranslationColormap(stplyr->skin, stplyr->skincolor, GTC_CACHE);
+			dboolean hires = K_UseHighResPortraits();
 			patch_t *facerank = faceprefix[stplyr->skin][hires ? FACE_WANTED : FACE_RANK];
-			INT16 topoffset = hires ? facerank->topoffset / 2 : facerank->topoffset;
-			INT16 leftoffset = hires ? facerank->leftoffset / 2 : facerank->leftoffset;
+			int16_t topoffset = hires ? facerank->topoffset / 2 : facerank->topoffset;
+			int16_t leftoffset = hires ? facerank->leftoffset / 2 : facerank->leftoffset;
 			V_DrawFixedPatch((fx+59+offsetx+leftoffset)<<FRACBITS, (fy-16+offsety+topoffset)<<FRACBITS, hires ? FRACUNIT/2 : FRACUNIT, V_HUDTRANS|splitflags, facerank, colormap);
 			if (stplyr->lives >= 0 && uselives)
 				V_DrawScaledPatch(fx+77+offsetx, fy-11+offsety, V_HUDTRANS|splitflags, kp_facenum[(stplyr->lives % 10)]); // make sure this doesn't overflow OR underflow
@@ -3173,11 +3581,11 @@ static void K_drawKartStatsnLives(void)
 			if (stats)
 			{
 				// Draw stats
-				UINT8 *colormapstat = R_GetTranslationColormap(TC_RAINBOW, SKINCOLOR_BLUE, GTC_CACHE);
-				UINT8 *colormapstat2 = R_GetTranslationColormap(TC_RAINBOW, SKINCOLOR_ORANGE, GTC_CACHE);
+				uint8_t *colormapstat = R_GetTranslationColormap(TC_RAINBOW, SKINCOLOR_BLUE, GTC_CACHE);
+				uint8_t *colormapstat2 = R_GetTranslationColormap(TC_RAINBOW, SKINCOLOR_ORANGE, GTC_CACHE);
 
-				if (stplyr->kartspeed != skins[stplyr->skin].kartspeed
-					|| stplyr->kartweight != skins[stplyr->skin].kartweight)
+				if (stplyr->kartspeed != skins[stplyr->skin]->kartspeed
+					|| stplyr->kartweight != skins[stplyr->skin]->kartweight)
 				{
 					colormapstat = R_GetTranslationColormap(TC_RAINBOW, SKINCOLOR_YELLOW, GTC_CACHE);
 					colormapstat2 = R_GetTranslationColormap(TC_RAINBOW, SKINCOLOR_MUSTARD, GTC_CACHE);
@@ -3190,11 +3598,11 @@ static void K_drawKartStatsnLives(void)
 	}
 }
 
-static void K_drawKartAccessibilityIcons(INT32 fx)
+static void K_drawKartAccessibilityIcons(int32_t fx)
 {
-	INT32 fy = ACCE_Y-25;
-	INT32 splitflags = V_SNAPTOLEFT|V_SNAPTOBOTTOM|V_HUDTRANS|V_SPLITSCREEN;
-	//INT32 step = 1; -- if there's ever more than one accessibility icon
+	int32_t fy = ACCE_Y-25;
+	int32_t splitflags = V_SNAPTOLEFT|V_SNAPTOBOTTOM|V_HUDTRANS|V_SPLITSCREEN;
+	//int32_t step = 1; -- if there's ever more than one accessibility icon
 
 	fx += ACCE_X;
 
@@ -3231,8 +3639,8 @@ static void K_drawKartAccessibilityIcons(INT32 fx)
 
 	if (stplyr->pflags & PF_KICKSTARTACCEL) // just KICKSTARTACCEL right now, maybe more later
 	{
-		SINT8 col = 0, wid, fil, ofs;
-		UINT8 i = 7;
+		int8_t col = 0, wid, fil, ofs;
+		uint8_t i = 7;
 		ofs = (stplyr->kickstartaccel == ACCEL_KICKSTART) ? 1 : 0;
 		fil = i-(stplyr->kickstartaccel*i)/ACCEL_KICKSTART;
 
@@ -3268,9 +3676,9 @@ static void K_drawKartAccessibilityIcons(INT32 fx)
 #define DIALSPDDIV 97090 // 1.48148; converts 200 to 135
 #define MPHDIV 68283 // 1.04192; converts 141 to 135
 
-static void K_DrawDialNum(INT32 x, INT32 y, boolean colorized, INT32 flags, INT32 num, INT32 digits, const UINT8 *colormap)
+static void K_DrawDialNum(int32_t x, int32_t y, dboolean colorized, int32_t flags, int32_t num, int32_t digits, const uint8_t *colormap)
 {
-	INT32 w = 0;
+	int32_t w = 0;
 	w = kp_dialnum[0]->width;
 
 	if (flags & V_NOSCALESTART)
@@ -3293,9 +3701,9 @@ static void K_DrawDialNum(INT32 x, INT32 y, boolean colorized, INT32 flags, INT3
 	} while (--digits);
 }
 
-static void K_DrawDialLaps(INT32 x, INT32 y, INT32 num, INT32 total, INT32 flags)
+static void K_DrawDialLaps(int32_t x, int32_t y, int32_t num, int32_t total, int32_t flags)
 {
-	INT32 fx;
+	int32_t fx;
 	fx = x + ((num < 10) ? 0 : 6);
 	V_DrawRankNum(fx, y, flags, num, (num < 10) ? 1 : 2, NULL);
 	V_DrawScaledPatch(fx + 2, y, flags, frameslash);
@@ -3304,25 +3712,19 @@ static void K_DrawDialLaps(INT32 x, INT32 y, INT32 num, INT32 total, INT32 flags
 
 static void K_DrawDialSpeedometer(fixed_t speed,
 								  fixed_t divisor,
-								  UINT16 labeln,
-								  INT32 splitflags,
-								  boolean battlemode,
-								  boolean infoactive,
-								  boolean colorized)
+								  uint16_t labeln,
+								  int32_t splitflags,
+								  dboolean battlemode,
+								  dboolean infoactive,
+								  dboolean colorized)
 {
-	const UINT8* colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
+	const uint8_t* colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
 
-	INT32 ringoffset = 0;
-	const UINT8 infoidx = (infoactive) ? 1 : 0;
+	const uint8_t infoidx = (infoactive) ? 1 : 0;
 
 	const fixed_t spd = FixedDiv(speed, divisor);
 	const angle_t speedangle =
 		FixedAngle(((min(135 * FRACUNIT, spd) - (45 * FRACUNIT))));
-
-	if (K_RingsActive() == true)
-	{
-		ringoffset = -16;
-	}
 
 	if (colorized)  // Colourized hud
 	{
@@ -3394,7 +3796,7 @@ static void K_DrawDialSpeedometer(fixed_t speed,
 			else  // the above doesn't need to account for weird stuff since the max amount of karma
 				// necessary is always 2 ^^^^
 			{
-				INT32 maxbumper = K_StartingBumperCount();
+				int32_t maxbumper = K_StartingBumperCount();
 				V_DrawMappedPatch(
 					SPDM_X + 28, SPDM_Y + 12, V_HUDTRANS | splitflags, kp_rankbumper, colormap);
 				K_DrawDialLaps(SPDM_X + 46,
@@ -3425,12 +3827,13 @@ static void K_DrawDialSpeedometer(fixed_t speed,
 static void K_drawKartSpeedometer(void)
 {
 	static fixed_t convSpeed[2] = {0};
-	UINT8 labeln = 0;
-	UINT8 numbers[3];
-	INT32 splitflags = V_SNAPTOBOTTOM|V_SNAPTOLEFT|V_SPLITSCREEN;
-	INT32 battleoffset = 0;
-	INT32 ringoffset = 0;
-	INT32 oldringoffset = 0;
+	uint8_t labeln = 0;
+	uint8_t numbers[3];
+	int32_t splitflags = V_SNAPTOBOTTOM|V_SNAPTOLEFT|V_SPLITSCREEN;
+	int32_t battleoffset = 0;
+	int32_t ringoffset = 0;
+	int32_t oldringoffset = 0;
+	int32_t freeroamoffset = 0;
 #ifdef ROTSPRITE
 	fixed_t dial_divisor = DIALSPDDIV;
 #endif
@@ -3482,22 +3885,25 @@ static void K_drawKartSpeedometer(void)
 			ringoffset = -16;
 			oldringoffset = 6;
 		}
+
+		if (gametype == GT_FREEROAM)
+			freeroamoffset = 20;
 	}
 
 	if (cv_newspeedometer.value == 0)
 	{
 		switch (cv_kartspeedometer.value) {
 			case 1:
-				V_DrawKartString(SPDM_X + oldringoffset, SPDM_Y-18 + battleoffset + ringoffset, V_HUDTRANS|splitflags, va("%3d km/h", convSpeed[1]));
+				V_DrawKartString(SPDM_X + oldringoffset, SPDM_Y-18 + battleoffset + ringoffset + freeroamoffset, V_HUDTRANS|splitflags, va("%3d km/h", convSpeed[1]));
 				break;
 			case 2:
-				V_DrawKartString(SPDM_X + oldringoffset, SPDM_Y-18 + battleoffset + ringoffset, V_HUDTRANS|splitflags, va("%3d mph", convSpeed[1]));
+				V_DrawKartString(SPDM_X + oldringoffset, SPDM_Y-18 + battleoffset + ringoffset + freeroamoffset, V_HUDTRANS|splitflags, va("%3d mph", convSpeed[1]));
 				break;
 			case 3:
-				V_DrawKartString(SPDM_X + oldringoffset, SPDM_Y-18 + battleoffset + ringoffset, V_HUDTRANS|splitflags, va("%3d fu/t", convSpeed[1]));
+				V_DrawKartString(SPDM_X + oldringoffset, SPDM_Y-18 + battleoffset + ringoffset + freeroamoffset, V_HUDTRANS|splitflags, va("%3d fu/t", convSpeed[1]));
 				break;
 			case 4:
-				V_DrawKartString(SPDM_X + oldringoffset, SPDM_Y-18 + battleoffset + ringoffset, V_HUDTRANS|splitflags, va("%4d %%", convSpeed[1]));
+				V_DrawKartString(SPDM_X + oldringoffset, SPDM_Y-18 + battleoffset + ringoffset + freeroamoffset, V_HUDTRANS|splitflags, va("%4d %%", convSpeed[1]));
 				break;
 			default:
 				break;
@@ -3512,24 +3918,24 @@ static void K_drawKartSpeedometer(void)
 		if (!K_UseColorHud())
 		{
 
-			V_DrawScaledPatch(SPDM_X, SPDM_Y-9 + battleoffset + ringoffset, V_HUDTRANS|splitflags, kp_speedometersticker[0]);
+			V_DrawScaledPatch(SPDM_X, SPDM_Y-9 + battleoffset + ringoffset + freeroamoffset, V_HUDTRANS|splitflags, kp_speedometersticker[0]);
 		}
 		else
 		{
-			UINT8 *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
-			V_DrawMappedPatch(SPDM_X, SPDM_Y-9 + battleoffset + ringoffset, V_HUDTRANS|splitflags, kp_speedometersticker[1], colormap);
+			uint8_t *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
+			V_DrawMappedPatch(SPDM_X, SPDM_Y-9 + battleoffset + ringoffset + freeroamoffset, V_HUDTRANS|splitflags, kp_speedometersticker[1], colormap);
 		}
 
-		V_DrawScaledPatch(SPDM_X+7, SPDM_Y-9 + battleoffset + ringoffset, V_HUDTRANS|splitflags, kp_facenum[numbers[0]]);
-		V_DrawScaledPatch(SPDM_X+13, SPDM_Y-9 + battleoffset + ringoffset, V_HUDTRANS|splitflags, kp_facenum[numbers[1]]);
-		V_DrawScaledPatch(SPDM_X+19, SPDM_Y-9 + battleoffset + ringoffset, V_HUDTRANS|splitflags, kp_facenum[numbers[2]]);
-		V_DrawScaledPatch(SPDM_X+29, SPDM_Y-9 + battleoffset + ringoffset, V_HUDTRANS|splitflags, kp_speedometerlabel[labeln]);
+		V_DrawScaledPatch(SPDM_X+7, SPDM_Y-9 + battleoffset + ringoffset + freeroamoffset, V_HUDTRANS|splitflags, kp_facenum[numbers[0]]);
+		V_DrawScaledPatch(SPDM_X+13, SPDM_Y-9 + battleoffset + ringoffset + freeroamoffset, V_HUDTRANS|splitflags, kp_facenum[numbers[1]]);
+		V_DrawScaledPatch(SPDM_X+19, SPDM_Y-9 + battleoffset + ringoffset + freeroamoffset, V_HUDTRANS|splitflags, kp_facenum[numbers[2]]);
+		V_DrawScaledPatch(SPDM_X+29, SPDM_Y-9 + battleoffset + ringoffset + freeroamoffset, V_HUDTRANS|splitflags, kp_speedometerlabel[labeln]);
 	}
 	else if (cv_newspeedometer.value == 2)
 	{
 		fixed_t fuspeed =  FixedDiv(stplyr->speed, mapobjectscale)/FRACUNIT;
-		INT32 spdpatch = 0;
-		SINT8 yoffset = K_RingsActive() ? 12 : 18;
+		int32_t spdpatch = 0;
+		int8_t yoffset = K_RingsActive() ? 12 : 18;
 
 #define NUM_INTERVALS 22
 		const int speedIntervals[NUM_INTERVALS] = {2, 5, 7, 10, 12, 15, 17, 20, 22, 25, 27, 30, 32, 35, 37, 40, 42, 45, 47, 50, 52, 55};
@@ -3549,7 +3955,7 @@ static void K_drawKartSpeedometer(void)
 		else if (((fuspeed < 57 && fuspeed > 54) || (fuspeed < 60 && fuspeed > 56) || (fuspeed > 59)) && !(leveltime & 4))
 			spdpatch = 23;
 
-		V_DrawScaledPatch(SPDM_X, SPDM_Y-yoffset + battleoffset + ringoffset, V_HUDTRANS|splitflags, (!K_RingsActive() ? kp_kartzspeedo : kp_kartzspeedo_smol)[spdpatch]);
+		V_DrawScaledPatch(SPDM_X, SPDM_Y-yoffset + battleoffset + ringoffset + freeroamoffset, V_HUDTRANS|splitflags, (!K_RingsActive() ? kp_kartzspeedo : kp_kartzspeedo_smol)[spdpatch]);
 	}
 #ifdef ROTSPRITE
 	else if (cv_newspeedometer.value == 3)
@@ -3558,8 +3964,8 @@ static void K_drawKartSpeedometer(void)
 							dial_divisor,
 							labeln,
 							splitflags,
-							(boolean)((gametypes[gametype]->rules & GTR_BUMPERS) == GTR_BUMPERS),
-							(LUA_HudEnabled(hud_gametypeinfo)),
+							(dboolean)((gametypes[gametype]->rules & GTR_BUMPERS) == GTR_BUMPERS),
+							(LUA_HudEnabled(hud_gametypeinfo)) && gametype != GT_FREEROAM,
 							(K_UseColorHud()));
 	}
 #endif
@@ -3574,13 +3980,13 @@ static void K_drawKartSpeedometer(void)
 
 static void K_drawRingMeter(void)
 {
-	UINT8 rn[2];
-	UINT8 *ringmap = NULL;
-	boolean colorring = false;
-	SINT8 ringcount = stplyr->rings;
-	// SINT8 overring = stplyr->rings % 20;
-	SINT8 ringmax = stplyr->ringmax;
-	INT32 fx = 0, fy = 0, splitflags = 0;	// stuff for 3p / 4p splitscreen.
+	uint8_t rn[2];
+	uint8_t *ringmap = NULL;
+	dboolean colorring = false;
+	int8_t ringcount = stplyr->rings;
+	// int8_t overring = stplyr->rings % 20;
+	int8_t ringmax = stplyr->ringmax;
+	int32_t fx = 0, fy = 0, splitflags = 0;	// stuff for 3p / 4p splitscreen.
 
 	rn[0] = ((abs(ringcount) / 10) % 10);
 	rn[1] = (abs(ringcount) % 10);
@@ -3613,10 +4019,10 @@ static void K_drawRingMeter(void)
 	}
 	else
 	{
-		SINT8 i;
-		SINT8 ringoffsety = 0;
-		UINT8 *colormap = NULL;
-		SINT8 coloroffset = 0;
+		int8_t i;
+		int8_t ringoffsety = 0;
+		uint8_t *colormap = NULL;
+		int8_t coloroffset = 0;
 
 		if (cv_speed_xoffset.value == 0 && cv_speed_yoffset.value == 0)
 		{
@@ -3661,8 +4067,8 @@ static void K_drawRingMeter(void)
 		// Draw the fillbars
 		if (stplyr->rings)
 		{
-			UINT8 barcolors[5] = {66,72,2,68};
-			boolean indebt = false;
+			uint8_t barcolors[5] = {66,72,2,68};
+			dboolean indebt = false;
 
 			if (stplyr->rings < 0)
 			{
@@ -3697,8 +4103,8 @@ static void K_drawRingMeter(void)
 
 static void K_drawKartBumpersOrKarma(void)
 {
-	UINT8 *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
-	INT32 fx = 0, fy = 0, splitflags = 0;	// stuff for 3p / 4p splitscreen.
+	uint8_t *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
+	int32_t fx = 0, fy = 0, splitflags = 0;	// stuff for 3p / 4p splitscreen.
 
 	drawinfo_t info;
 	K_getLapsDrawinfo(&info);
@@ -3717,7 +4123,7 @@ static void K_drawKartBumpersOrKarma(void)
 
 			if (numtargets > 9 || nummapboxes > 9)
 			{
-				UINT8 ln[2];
+				uint8_t ln[2];
 				ln[0] = ((numtargets / 10) % 10);
 				ln[1] = (numtargets % 10);
 
@@ -3746,12 +4152,12 @@ static void K_drawKartBumpersOrKarma(void)
 			}
 			else
 			{
-				INT32 maxbumper = K_StartingBumperCount();
+				int32_t maxbumper = K_StartingBumperCount();
 				V_DrawMappedPatch(fx+1, fy-2, V_HUDTRANS|splitflags, kp_rankbumper, colormap);
 
 				if (stplyr->bumper > 9 || maxbumper > 9)
 				{
-					UINT8 ln[2];
+					uint8_t ln[2];
 					ln[0] = (stplyr->bumper / 10 % 10);
 					ln[1] = (stplyr->bumper % 10);
 
@@ -3777,7 +4183,7 @@ static void K_drawKartBumpersOrKarma(void)
 		if (itembreaker)
 		{
 			patch_t *item = W_CachePatchName("RNDMA0", PU_PATCH);
-			UINT8 *itemcolormap = R_GetTranslationColormap(TC_BLINK, SKINCOLOR_BLACK, GTC_CACHE);
+			uint8_t *itemcolormap = R_GetTranslationColormap(TC_BLINK, SKINCOLOR_BLACK, GTC_CACHE);
 
 			if (!K_UseColorHud())
 			{
@@ -3801,7 +4207,7 @@ static void K_drawKartBumpersOrKarma(void)
 			}
 			else
 			{
-				INT32 maxbumper = K_StartingBumperCount();
+				int32_t maxbumper = K_StartingBumperCount();
 
 				if (stplyr->bumper > 9 && maxbumper > 9)
 					V_DrawMappedPatch(fx, fy, V_HUDTRANS|splitflags, (K_UseColorHud() ? kp_bumperstickerwide[1] : kp_bumperstickerwide[0]), colormap);
@@ -3816,9 +4222,9 @@ static void K_drawKartBumpersOrKarma(void)
 
 static void K_drawKartWanted(void)
 {
-	UINT8 i, numwanted = 0;
-	UINT8 *colormap = NULL;
-	INT32 basex = 0, basey = 0;
+	uint8_t i, numwanted = 0;
+	uint8_t *colormap = NULL;
+	int32_t basex = 0, basey = 0;
 
 	for (i = 0; i < 4; i++)
 	{
@@ -3864,7 +4270,7 @@ static void K_drawKartWanted(void)
 
 	for (i = 0; i < numwanted; i++)
 	{
-		INT32 x = basex+(r_splitscreen > 1 ? 13 : 8), y = basey+(r_splitscreen > 1 ? 16 : 21);
+		int32_t x = basex+(r_splitscreen > 1 ? 13 : 8), y = basey+(r_splitscreen > 1 ? 16 : 21);
 		fixed_t scale = FRACUNIT/2;
 		player_t *p = &players[battlewanted[i]];
 
@@ -3895,8 +4301,8 @@ static void K_drawKartWanted(void)
 static void K_drawKartPlayerCheck(void)
 {
 	const fixed_t maxdistance = FixedMul(1280 * mapobjectscale, K_GetKartGameSpeedScalar(gamespeed));
-	UINT8 i;
-	INT32 splitflags = V_SNAPTOBOTTOM|V_SPLITSCREEN;
+	uint8_t i;
+	int32_t splitflags = V_SNAPTOBOTTOM|V_SPLITSCREEN;
 	fixed_t y = CHEK_Y * FRACUNIT;
 
 	if (stplyr == NULL || stplyr->mo == NULL || P_MobjWasRemoved(stplyr->mo))
@@ -3918,8 +4324,8 @@ static void K_drawKartPlayerCheck(void)
 	{
 		player_t *checkplayer = &players[i];
 		fixed_t distance = maxdistance+1;
-		UINT8 *colormap = NULL;
-		UINT8 pnum = 0;
+		uint8_t *colormap = NULL;
+		uint8_t pnum = 0;
 		vector3_t v;
 		vector3_t pPos;
 		trackingResult_t result;
@@ -3995,9 +4401,9 @@ static void K_drawKartPlayerCheck(void)
 	}
 }
 
-static boolean K_ShowPlayerNametag(player_t *p)
+static dboolean K_ShowPlayerNametag(player_t *p)
 {
-	if (cv_seenames.value == NT_OFF)
+	if (cv_seenames.value == SEENAMES_OFF)
 	{
 		return false;
 	}
@@ -4033,29 +4439,29 @@ static boolean K_ShowPlayerNametag(player_t *p)
 	return true;
 }
 
-static void K_DrawLocalTagForPlayer(fixed_t x, fixed_t y, player_t *p, UINT8 id, UINT8 flags)
+static void K_DrawLocalTagForPlayer(fixed_t x, fixed_t y, player_t *p, uint8_t id, uint8_t flags)
 {
-	UINT16 chatcolor = skincolors[p->skincolor].chatcolor;
+	uint16_t chatcolor = skincolors[p->skincolor].chatcolor;
 
 	V_DrawCenteredSmallStringAtFixed(x, y, V_HUDTRANS|chatcolor|flags, va("P%d", id+1));
 }
 
-static void K_DrawRivalTagForPlayer(fixed_t x, fixed_t y, UINT8 flags)
+static void K_DrawRivalTagForPlayer(fixed_t x, fixed_t y, uint8_t flags)
 {
-	UINT8 blinkstates[4] = {SKINCOLOR_RED, SKINCOLOR_ORANGE, SKINCOLOR_YELLOW, SKINCOLOR_ORANGE};
-	UINT16 chatcolor = skincolors[blinkstates[(leveltime / 3) % 4]].chatcolor;
+	uint8_t blinkstates[4] = {SKINCOLOR_RED, SKINCOLOR_ORANGE, SKINCOLOR_YELLOW, SKINCOLOR_ORANGE};
+	uint16_t chatcolor = skincolors[blinkstates[(leveltime / 3) % 4]].chatcolor;
 
 	V_DrawCenteredSmallStringAtFixed(x, y, V_HUDTRANS|chatcolor|flags, "RIVAL");
 }
 
-static const char *K_StringTypingDot(UINT8 duration)
+static const char *K_StringTypingDot(uint8_t duration)
 {
 	static const char *dots = "...";
 
 	return dots + CLAMP(3 - duration/16, 0, 3);
 }
 
-static void K_DrawTypingNotifier(fixed_t x, fixed_t y, player_t *p, UINT8 flags)
+static void K_DrawTypingNotifier(fixed_t x, fixed_t y, player_t *p, uint8_t flags)
 {
 	if (p->cmd.flags & TICCMD_TYPING)
 	{
@@ -4063,18 +4469,18 @@ static void K_DrawTypingNotifier(fixed_t x, fixed_t y, player_t *p, UINT8 flags)
 	}
 }
 
-static void K_DrawNameTagForPlayer(fixed_t x, fixed_t y, player_t *p, UINT8 flags)
+static void K_DrawNameTagForPlayer(fixed_t x, fixed_t y, player_t *p, uint8_t flags)
 {
-	const INT32 clr = skincolors[p->skincolor].chatcolor;
-	INT32 namelen = V_ThinStringWidth(player_names[p - players], V_6WIDTHSPACE|V_ALLOWLOWERCASE);
+	const int32_t clr = skincolors[p->skincolor].chatcolor;
+	int32_t namelen = V_ThinStringWidth(player_names[p - players], V_6WIDTHSPACE|V_ALLOWLOWERCASE);
 
 	if (p->clan[0] != 0)
 		namelen = V_ThinStringWidth(va("%s%s", p->clan, player_names[p - players]), V_6WIDTHSPACE|V_ALLOWLOWERCASE)+2;
 
-	UINT8 *colormap = V_GetStringColormap(clr);
-	INT32 barx = x + 6*FRACUNIT, bary = y - 16*FRACUNIT, barw = namelen*FRACUNIT;
-	UINT8 backcolor = colormap ? colormap[31] : 31, frontcolor = colormap ? colormap[0] : 0;
-	INT32 vflags = V_SPLITSCREEN|flags;
+	uint8_t *colormap = V_GetStringColormap(clr);
+	int32_t barx = x + 6*FRACUNIT, bary = y - 16*FRACUNIT, barw = namelen*FRACUNIT;
+	uint8_t backcolor = colormap ? colormap[31] : 31, frontcolor = colormap ? colormap[0] : 0;
+	int32_t vflags = V_SPLITSCREEN|flags;
 	fixed_t textxoffset = 0;
 	fixed_t textyoffset = 0;
 	fixed_t barxoffset = 0;
@@ -4086,10 +4492,10 @@ static void K_DrawNameTagForPlayer(fixed_t x, fixed_t y, player_t *p, UINT8 flag
 	{
 		fixed_t stemx;
 		fixed_t stemy;
-		SINT8 stemcount = 4;
+		int8_t stemcount = 4;
 		int j;
-		boolean flipcam = (p->pflags & PF_FLIPCAM) && (p->mo->eflags & MFE_VERTICALFLIP);
-		boolean flipped;
+		dboolean flipcam = (p->pflags & PF_FLIPCAM) && (p->mo->eflags & MFE_VERTICALFLIP);
+		dboolean flipped;
 
 		if (flipcam)
 			flipped = (p->mo->eflags & MFE_VERTICALFLIP) != (stplyr->mo->eflags & MFE_VERTICALFLIP);
@@ -4101,16 +4507,16 @@ static void K_DrawNameTagForPlayer(fixed_t x, fixed_t y, player_t *p, UINT8 flag
 
 		switch(cv_seenames.value)
 		{
-			case NT_DEFAULT:
+			case SEENAMES_DEFAULT:
 				break;
-			case NT_SMALL:
+			case SEENAMES_SMALL:
 				stemcount = 2;
 				textxoffset = -2*FRACUNIT;
 				textyoffset = flipped ? -2*FRACUNIT : 12*FRACUNIT;
 				barxoffset = -3*FRACUNIT;
 				baryoffset = flipped ? -7*FRACUNIT : 7*FRACUNIT;
 				break;
-			case NT_TEXT:
+			case SEENAMES_TEXT:
 				textxoffset = -9*FRACUNIT;
 				textyoffset = 21*FRACUNIT;
 				stemcount = 0;
@@ -4148,7 +4554,7 @@ static void K_DrawNameTagForPlayer(fixed_t x, fixed_t y, player_t *p, UINT8 flag
 			}
 
 
-			if (cv_seenames.value == NT_SMALL)
+			if (cv_seenames.value == SEENAMES_SMALL)
 			{
 				fixed_t flipoffset = flipped ? 2*FRACUNIT : 0;
 				V_DrawFixedFill(barx + barxoffset - 2*FRACUNIT, bary + baryoffset + flipoffset, 3*FRACUNIT, 1*FRACUNIT, vflags|backcolor);
@@ -4161,11 +4567,11 @@ static void K_DrawNameTagForPlayer(fixed_t x, fixed_t y, player_t *p, UINT8 flag
 	}
 
 	// Draw the name itself
-	if (cv_seenames.value == NT_DEFAULT)
+	if (cv_seenames.value == SEENAMES_DEFAULT)
 	{
 		if (p->clan[0] != 0)
 		{
-			UINT8 length = V_ThinStringWidth(p->clan, vflags|V_6WIDTHSPACE|V_ALLOWLOWERCASE)+2;
+			uint8_t length = V_ThinStringWidth(p->clan, vflags|V_6WIDTHSPACE|V_ALLOWLOWERCASE)+2;
 			V_DrawThinStringAtFixed(x + (5*FRACUNIT) + textxoffset, y - (26*FRACUNIT) + textyoffset, vflags|V_6WIDTHSPACE|V_ALLOWLOWERCASE|V_SKYMAP, p->clan);
 			V_DrawThinStringAtFixed(x + (5*FRACUNIT) + textxoffset + (length*FRACUNIT), y - (26*FRACUNIT) + textyoffset, vflags|V_6WIDTHSPACE|V_ALLOWLOWERCASE|clr, player_names[p - players]);
 		}
@@ -4178,7 +4584,7 @@ static void K_DrawNameTagForPlayer(fixed_t x, fixed_t y, player_t *p, UINT8 flag
 	{
 		if (p->clan[0] != 0)
 		{
-			UINT8 length = V_SmallStringWidth(p->clan, vflags|V_6WIDTHSPACE|V_ALLOWLOWERCASE)+2;
+			uint8_t length = V_SmallStringWidth(p->clan, vflags|V_6WIDTHSPACE|V_ALLOWLOWERCASE)+2;
 			V_DrawSmallStringAtFixed(x + (5*FRACUNIT) + textxoffset, y - (26*FRACUNIT) + textyoffset, vflags|V_6WIDTHSPACE|V_ALLOWLOWERCASE|V_SKYMAP, p->clan);
 			V_DrawSmallStringAtFixed(x + (5*FRACUNIT) + textxoffset + (length*FRACUNIT), y - (26*FRACUNIT) + textyoffset, vflags|V_6WIDTHSPACE|V_ALLOWLOWERCASE|clr, player_names[p - players]);
 		}
@@ -4190,8 +4596,8 @@ static void K_DrawNameTagForPlayer(fixed_t x, fixed_t y, player_t *p, UINT8 flag
 	}
 
 	// Also draw stats of restated players.
-	if (cv_seenamerestat.value && (p->kartspeed != skins[p->skin].kartspeed
-		|| p->kartweight != skins[p->skin].kartweight))
+	if (cv_seenamerestat.value && (p->kartspeed != skins[p->skin]->kartspeed
+		|| p->kartweight != skins[p->skin]->kartweight))
 	{
 		V_DrawSmallStringAtFixed(x + (5*FRACUNIT) + textxoffset, y - (31*FRACUNIT) + textyoffset, vflags, va("\x84S%d ", p->kartspeed));
 		V_DrawSmallStringAtFixed(x + (15*FRACUNIT) + textxoffset, y - (31*FRACUNIT) + textyoffset, vflags, va("\x87W%d ", p->kartweight));
@@ -4200,7 +4606,7 @@ static void K_DrawNameTagForPlayer(fixed_t x, fixed_t y, player_t *p, UINT8 flag
 
 playertagtype_t K_WhichPlayerTag(player_t *p)
 {
-	const UINT8 cnum = R_GetViewNumber();
+	const uint8_t cnum = R_GetViewNumber();
 
 	if (!(demo.playback == true && camera[cnum].freecam == true) && P_IsDisplayPlayer(p) &&
 		p != &players[displayplayers[cnum]])
@@ -4229,9 +4635,9 @@ playertagtype_t K_WhichPlayerTag(player_t *p)
 	return PLAYERTAG_NONE;
 }
 
-void K_DrawPlayerTag(fixed_t x, fixed_t y, player_t *p, playertagtype_t type, boolean foreground)
+void K_DrawPlayerTag(fixed_t x, fixed_t y, player_t *p, playertagtype_t type, dboolean foreground)
 {
-	INT32 flags = 0;
+	int32_t flags = 0;
 
 	switch (type)
 	{
@@ -4267,16 +4673,16 @@ void K_DrawPlayerTag(fixed_t x, fixed_t y, player_t *p, playertagtype_t type, bo
 
 typedef struct weakspotdraw_t
 {
-	UINT8 i;
-	INT32 x;
-	INT32 y;
-	boolean candrawtag;
+	uint8_t i;
+	int32_t x;
+	int32_t y;
+	dboolean candrawtag;
 } weakspotdraw_t;
 
 static void K_DrawWeakSpot(weakspotdraw_t *ws)
 {
-	UINT8 *colormap;
-	UINT8 j = (bossinfo.weakspots[ws->i].type == SPOT_BUMP) ? 1 : 0;
+	uint8_t *colormap;
+	uint8_t j = (bossinfo.weakspots[ws->i].type == SPOT_BUMP) ? 1 : 0;
 	tic_t flashtime = ~1; // arbitrary high even number
 
 	if (bossinfo.weakspots[ws->i].time < TICRATE)
@@ -4305,7 +4711,7 @@ static void K_DrawWeakSpot(weakspotdraw_t *ws)
 static void K_drawKartNameTags(void)
 {
 	vector3_t c;
-	const UINT8 cnum = R_GetViewNumber();
+	const uint8_t cnum = R_GetViewNumber();
 	size_t i, j;
 
 	if (stplyr == NULL || stplyr->mo == NULL || P_MobjWasRemoved(stplyr->mo))
@@ -4329,8 +4735,8 @@ static void K_drawKartNameTags(void)
 	if (bossinfo.boss)
 	{
 		weakspotdraw_t weakspotdraw[NUMWEAKSPOTS];
-		UINT8 numdraw = 0;
-		boolean onleft = false;
+		uint8_t numdraw = 0;
+		dboolean onleft = false;
 
 		for (i = 0; i < NUMWEAKSPOTS; i++)
 		{
@@ -4407,7 +4813,20 @@ static void K_drawKartNameTags(void)
 
 #define MINIHEADSCALE (FRACUNIT / 2)
 
-static inline void K_drawKartMinimapIcon(fixed_t objx, fixed_t objy, INT32 hudx, INT32 hudy, INT32 flags, patch_t *icon, UINT8 *colormap, vector2_t *origin)
+position_t K_GetKartObjectPosToMinimapPos(fixed_t objx, fixed_t objy)
+{
+	fixed_t amnumxpos, amnumypos;
+	
+	amnumxpos = (FixedMul(objx, minimapinfo.zoom) - minimapinfo.offs_x);
+	amnumypos = -(FixedMul(objy, minimapinfo.zoom) - minimapinfo.offs_y);
+
+	if (encoremode)
+		amnumxpos = -amnumxpos;
+	
+	return (position_t){amnumxpos, amnumypos};
+}
+
+static inline void K_drawKartMinimapIcon(fixed_t objx, fixed_t objy, int32_t hudx, int32_t hudy, int32_t flags, angle_t ang, patch_t *icon, uint8_t *colormap, vector2_t *origin)
 {
 	// amnum xpos & ypos are the icon's speed around the HUD.
 	// The number being divided by is for how fast it moves.
@@ -4416,11 +4835,11 @@ static inline void K_drawKartMinimapIcon(fixed_t objx, fixed_t objy, INT32 hudx,
 	// am xpos & ypos are the icon's starting position. Withouht
 	// it, they wouldn't 'spawn' on the top-right side of the HUD.
 
-	fixed_t amnumxpos, amnumypos;
-	INT32 amxpos, amypos;
+	position_t amnumpos;
+	int32_t amxpos, amypos;
 	fixed_t scale = FRACUNIT;
 
-	INT16 w, h;
+	int16_t w, h;
 
 	if (origin)
 	{
@@ -4440,14 +4859,10 @@ static inline void K_drawKartMinimapIcon(fixed_t objx, fixed_t objy, INT32 hudx,
 	if (cv_minihead.value)
 		scale = MINIHEADSCALE;
 
-	amnumxpos = (FixedMul(objx, minimapinfo.zoom) - minimapinfo.offs_x);
-	amnumypos = -(FixedMul(objy, minimapinfo.zoom) - minimapinfo.offs_y);
+	amnumpos = K_GetKartObjectPosToMinimapPos(objx, objy);
 
-	if (encoremode)
-		amnumxpos = -amnumxpos;
-
-	amxpos = amnumxpos + ((hudx + (minimapinfo.minimap_pic->width-w)/2)<<FRACBITS);
-	amypos = amnumypos + ((hudy + (minimapinfo.minimap_pic->height-h)/2)<<FRACBITS);
+	amxpos = amnumpos.x + ((hudx + (minimapinfo.minimap_pic->width-w)/2)<<FRACBITS);
+	amypos = amnumpos.y + ((hudy + (minimapinfo.minimap_pic->height-h)/2)<<FRACBITS);
 
 	if (cv_minihead.value && (!(icon == kp_minimapdot)) && (!origin))
 	{
@@ -4461,10 +4876,10 @@ static inline void K_drawKartMinimapIcon(fixed_t objx, fixed_t objy, INT32 hudx,
 		amypos += 2 * FRACUNIT;
 	}
 
-	V_DrawFixedPatch(amxpos, amypos, scale, flags, icon, colormap);
+	V_DrawRotatedPatch(amxpos, amypos, ang, scale, scale, flags, icon, colormap);
 }
 
-static void K_drawKartMinimapHeadlight(fixed_t objx, fixed_t objy, INT32 hudx, INT32 hudy, INT32 flags, angle_t ang, UINT8 *colormap)
+static void K_drawKartMinimapHeadlight(fixed_t objx, fixed_t objy, int32_t hudx, int32_t hudy, int32_t flags, angle_t ang, uint8_t *colormap)
 {
 	// amnum xpos & ypos are the icon's speed around the HUD.
 	// The number being divided by is for how fast it moves.
@@ -4473,24 +4888,19 @@ static void K_drawKartMinimapHeadlight(fixed_t objx, fixed_t objy, INT32 hudx, I
 	// am xpos & ypos are the icon's starting position. Withouht
 	// it, they wouldn't 'spawn' on the top-right side of the HUD.
 
-	fixed_t amnumxpos, amnumypos;
-	INT32 amxpos, amypos;
+	position_t amnumpos;
+	int32_t amxpos, amypos;
 	fixed_t scale = FRACUNIT;
-	patch_t *icon = W_CachePatchNameRotated("MMAPHDLT", R_GetRollAngle(ang), PU_PATCH);
 
-	amnumxpos = (FixedMul(objx, minimapinfo.zoom) - minimapinfo.offs_x);
-	amnumypos = -(FixedMul(objy, minimapinfo.zoom) - minimapinfo.offs_y);
+	amnumpos = K_GetKartObjectPosToMinimapPos(objx, objy);
 
-	if (encoremode)
-		amnumxpos = -amnumxpos;
+	amxpos = amnumpos.x + ((hudx + (minimapinfo.minimap_pic->width-48)/2)<<FRACBITS);
+	amypos = amnumpos.y + ((hudy + (minimapinfo.minimap_pic->height-24)/2)<<FRACBITS);
 
-	amxpos = amnumxpos + ((hudx + (minimapinfo.minimap_pic->width-48)/2)<<FRACBITS);
-	amypos = amnumypos + ((hudy + (minimapinfo.minimap_pic->height-24)/2)<<FRACBITS);
-
-	V_DrawFixedPatch(amxpos, amypos, scale, flags|V_ADD, icon, colormap);
+	V_DrawRotatedPatch(amxpos, amypos, ang, scale, scale, flags|V_ADD, kp_minimaplight, colormap);
 }
 
-static void K_drawKartMinimapNametag(fixed_t objx, fixed_t objy, INT32 hudx, INT32 hudy, INT32 flags, player_t *player)
+static void K_drawKartMinimapNametag(fixed_t objx, fixed_t objy, int32_t hudx, int32_t hudy, int32_t flags, player_t *player)
 {
 	// amnum xpos & ypos are the icon's speed around the HUD.
 	// The number being divided by is for how fast it moves.
@@ -4514,47 +4924,39 @@ static void K_drawKartMinimapNametag(fixed_t objx, fixed_t objy, INT32 hudx, INT
 		return;
 	}
 
-	fixed_t amnumxpos, amnumypos;
-	INT32 amxpos, amypos;
-	UINT16 skin = 0;
-	UINT16 chatcolor = skincolors[player->mo->color].chatcolor;
+	position_t amnumpos;
+	int32_t amxpos, amypos;
+	uint16_t skin = 0;
+	uint16_t chatcolor = skincolors[player->mo->color].chatcolor;
 
-	amnumxpos = (FixedMul(objx, minimapinfo.zoom) - minimapinfo.offs_x);
-	amnumypos = -(FixedMul(objy, minimapinfo.zoom) - minimapinfo.offs_y);
+	amnumpos = K_GetKartObjectPosToMinimapPos(objx, objy);
 
-	if (encoremode)
-		amnumxpos = -amnumxpos;
+	skin = ((skin_t*)player->mo->skin)->skinnum;
 
-	skin = ((skin_t*)player->mo->skin)-skins;
-
-	amxpos = amnumxpos + ((hudx + (minimapinfo.minimap_pic->width-faceprefix[skin][FACE_MINIMAP]->width)/2)<<FRACBITS);
-	amypos = amnumypos + ((hudy + (minimapinfo.minimap_pic->height-faceprefix[skin][FACE_MINIMAP]->height)/2)<<FRACBITS);
+	amxpos = amnumpos.x + ((hudx + (minimapinfo.minimap_pic->width-faceprefix[skin][FACE_MINIMAP]->width)/2)<<FRACBITS);
+	amypos = amnumpos.y + ((hudy + (minimapinfo.minimap_pic->height-faceprefix[skin][FACE_MINIMAP]->height)/2)<<FRACBITS);
 
 	const char *player_name = va("%s",player_names[player - players]);
 	V_DrawCenteredSmallStringAtFixed(amxpos + (6*FRACUNIT), amypos - (5*FRACUNIT), V_ALLOWLOWERCASE|flags|chatcolor, player_name);
 }
 
-static inline void K_drawKartMinimapDot(fixed_t objx, fixed_t objy, INT32 hudx, INT32 hudy, INT32 flags, UINT8 color, UINT8 intsize)
+static inline void K_drawKartMinimapDot(fixed_t objx, fixed_t objy, int32_t hudx, int32_t hudy, int32_t flags, uint8_t color, uint8_t intsize)
 {
-	fixed_t amnumxpos, amnumypos;
+	position_t amnumpos;
 	fixed_t size = intsize * FRACUNIT;
 
-	amnumxpos = (FixedMul(objx, minimapinfo.zoom) - minimapinfo.offs_x);
-	amnumypos = -(FixedMul(objy, minimapinfo.zoom) - minimapinfo.offs_y);
+	amnumpos = K_GetKartObjectPosToMinimapPos(objx, objy);
 
-	if (encoremode)
-		amnumxpos = -amnumxpos;
+	amnumpos.x += minimapinfo.minimap_pic->width*FRACUNIT/2;
+	amnumpos.y += minimapinfo.minimap_pic->height*FRACUNIT/2;
 
-	amnumxpos += minimapinfo.minimap_pic->width*FRACUNIT/2;
-	amnumypos += minimapinfo.minimap_pic->height*FRACUNIT/2;
-
-	V_DrawFixedFill((amnumxpos + hudx*FRACUNIT) - (size / 2), (amnumypos + hudy*FRACUNIT) - (size / 2), size, size, flags | color);
+	V_DrawFixedFill((amnumpos.x + hudx*FRACUNIT) - (size / 2), (amnumpos.y + hudy*FRACUNIT) - (size / 2), size, size, flags | color);
 }
 
-static void K_drawKartMinimapWaypoint(waypoint_t *wp, INT32 hudx, INT32 hudy, INT32 flags)
+static void K_drawKartMinimapWaypoint(waypoint_t *wp, int32_t hudx, int32_t hudy, int32_t flags)
 {
-	UINT8 pal = 0x95; // blue
-	UINT8 size = 3;
+	uint8_t pal = 0x95; // blue
+	uint8_t size = 3;
 
 	if (wp == stplyr->nextwaypoint)
 	{
@@ -4577,20 +4979,20 @@ static void K_drawKartMinimapWaypoint(waypoint_t *wp, INT32 hudx, INT32 hudy, IN
 	K_drawKartMinimapDot(wp->mobj->x, wp->mobj->y, hudx, hudy, flags, pal, size);
 }
 
-static void K_drawKartMinimapRings(mobj_t *mobj, INT32 hudx, INT32 hudy, INT32 flags)
+static void K_drawKartMinimapRings(mobj_t *mobj, int32_t hudx, int32_t hudy, int32_t flags)
 {
-	UINT8 pal = 0x40; // yellow
-	UINT8 size = 1;
+	uint8_t pal = 0x40; // yellow
+	uint8_t size = 1;
 
 	K_drawKartMinimapDot(mobj->x, mobj->y, hudx, hudy, flags, pal, size);
 }
 
-static void K_drawKartMinimapCluster(INT32 hudx, INT32 hudy, INT32 flags)
+static void K_drawKartMinimapCluster(int32_t hudx, int32_t hudy, int32_t flags)
 {
-	UINT8 pal = 180; // Strong pink color.
-	UINT8 pal2 = 0x95; // Miscellaneous clusters get a blue color (FIXME: rainbow-color by ID?)
-	UINT8 size = 6;
-	UINT8 size2 = 3;
+	uint8_t pal = 180; // Strong pink color.
+	uint8_t pal2 = 0x95; // Miscellaneous clusters get a blue color (FIXME: rainbow-color by ID?)
+	uint8_t size = 6;
+	uint8_t size2 = 3;
 
 	fixed_t clusterx, clustery;
 
@@ -4600,7 +5002,7 @@ static void K_drawKartMinimapCluster(INT32 hudx, INT32 hudy, INT32 flags)
 	{
 		// More than just the main cluster is in this race!
 
-		INT32 i = 0;
+		int32_t i = 0;
 		for (i = 0; i < num_player_clusters; i++)
 		{
 			K_drawKartMinimapDot(player_clusters[i].nucleus.x, player_clusters[i].nucleus.y, hudx, hudy, flags, pal2, size2);
@@ -4621,12 +5023,38 @@ static void K_drawKartMinimapCluster(INT32 hudx, INT32 hudy, INT32 flags)
 	K_drawKartMinimapDot(clusterx, clustery, hudx, hudy, flags, pal, size);
 }
 
+int32_t K_GetMinimapTransFlags(void)
+{
+	int32_t minimaptrans = cv_kartminimap.value;
+	dboolean dofade = (((r_splitscreen < 2)) || (r_splitscreen == 3));
+
+	if (dofade)
+	{
+		// No exit ticker? No point. Return 0.
+		if (!lt_exitticker)
+			return 0;
+
+		const tic_t length = TICRATE/2;
+
+		if (lt_exitticker < length)
+			minimaptrans = (((int32_t)lt_exitticker)*minimaptrans)/((int32_t)length);
+		
+		// If the minimap is fully transparent, just get your 0 back. Bail out with this.
+		if (!minimaptrans)
+			return minimaptrans;
+	}
+
+	minimaptrans = ((10-minimaptrans)<<V_ALPHASHIFT);
+
+	return minimaptrans;
+}
+
 #define ICON_DOT_RADIUS (cv_minihead.value && !cv_showminimapnames.value) ? 8 : 10
 
 typedef struct
 {
-	boolean draw;
-	boolean red;
+	dboolean draw;
+	dboolean red;
 } spbdraw_t;
 
 static spbdraw_t K_ShouldDrawSPB(mobj_t *mobj)
@@ -4661,35 +5089,34 @@ static spbdraw_t K_ShouldDrawSPB(mobj_t *mobj)
 static void K_drawKartMinimap(void)
 {
 	patch_t *workingPic;
-	INT32 i = 0;
-	INT32 x, y;
-	INT32 minimaptrans = cv_kartminimap.value;
-	INT32 splitflags = 0;
-	UINT16 skin = 0;
-	UINT8 *colormap = NULL;
+	int32_t i = 0;
+	int32_t x, y;
+	int32_t minimaptrans = cv_kartminimap.value;
+	int32_t splitflags = 0;
+	uint16_t skin = 0;
+	uint8_t *colormap = NULL;
 	skincolornum_t minimapcolor;
-	SINT8 localplayers[MAXSPLITSCREENPLAYERS];
-	SINT8 numlocalplayers = 0;
+	int8_t localplayers[MAXSPLITSCREENPLAYERS];
+	int8_t numlocalplayers = 0;
 	mobj_t *mobj, *next;	// for SPB drawing (or any other item(s) we may wanna draw, I dunno!)
 	fixed_t interpx, interpy;
 	spbdraw_t spb;
-	UINT16 usecolor;
-	boolean colorizeplayer;
+	uint16_t usecolor;
+	dboolean colorizeplayer;
 	fixed_t smntrgradient = 0;
 
 #ifdef ROTSPRITE
 	angle_t rollangle = 0;
-	INT32 rot = 0;
-	INT32 sparkleflags;
+	int32_t sparkleflags;
 	patch_t *rotsparkle;
-	boolean halftrans = false;
+	dboolean halftrans = false;
 	fixed_t transmul = 0;
-	UINT32 smonitortrans = 0;
+	uint32_t smonitortrans = 0;
 #endif
 
 	vector2_t iconoffsets;
-	INT32 widthhalf, heighthalf;
-	INT32 adjustx, adjusty;
+	int32_t widthhalf, heighthalf;
+	int32_t adjustx, adjusty;
 
 	// Draw the HUD only when playing in a level.
 	// hu_stuff needs this, unlike st_stuff.
@@ -4716,38 +5143,21 @@ static void K_drawKartMinimap(void)
 	K_getMinimapDrawinfo(&info);
 	x = info.x;
 	y = info.y;
+
+	minimaptrans = K_GetMinimapTransFlags();
+	if (!minimaptrans) return; // Exit early if it wouldn't draw anyway.
+
 	splitflags = info.flags;
 
-	if (r_splitscreen < 2) // 1/2P right aligned
+	if ((r_splitscreen < 2)||(r_splitscreen == 3)) // 1/2P right aligned
 	{
-		const tic_t length = TICRATE/2;
-
 		if (!lt_exitticker)
 			return;
-		if (lt_exitticker < length)
-			minimaptrans = (((INT32)lt_exitticker)*minimaptrans)/((INT32)length);
-
 	}
-	else if (r_splitscreen == 3) // 4P centered
-	{
-		const tic_t length = TICRATE/2;
-
-		if (!lt_exitticker)
-			return;
-		if (lt_exitticker < length)
-			minimaptrans = (((INT32)lt_exitticker)*minimaptrans)/((INT32)length);
-	}
-	// 3P lives in the middle of the bottom right player and shouldn't fade in OR slide
-
-	if (!minimaptrans)
-		return;
 
 	colorizeplayer = false;
 
-	minimaptrans = ((10-minimaptrans)<<FF_TRANSSHIFT);
-
-
-	UINT8 bestplayer = MAXPLAYERS;
+	uint8_t bestplayer = MAXPLAYERS;
 	if (mapnamespace != MNS_SRB2KART)
 	{
 		// Really looking forward to never writing this loop again
@@ -4786,10 +5196,10 @@ static void K_drawKartMinimap(void)
 
 	// let offsets transfer to the heads, too!
 	if (encoremode)
-		x += SHORT(minimapinfo.minimap_pic->leftoffset);
+		x += LSBF_SHORT(minimapinfo.minimap_pic->leftoffset);
 	else
-		x -= SHORT(minimapinfo.minimap_pic->leftoffset);
-	y -= SHORT(minimapinfo.minimap_pic->topoffset);
+		x -= LSBF_SHORT(minimapinfo.minimap_pic->leftoffset);
+	y -= LSBF_SHORT(minimapinfo.minimap_pic->topoffset);
 
 	// initialize
 	for (i = 0; i < MAXSPLITSCREENPLAYERS; i++)
@@ -4801,8 +5211,10 @@ static void K_drawKartMinimap(void)
 		demoghost *g = ghosts;
 		while (g)
 		{
+			rollangle = 0;
+
 			if (g->mo->skin)
-				skin = ((skin_t*)g->mo->skin)-skins;
+				skin = ((skin_t*)g->mo->skin)->skinnum;
 			else
 				skin = 0;
 			if (g->mo->color)
@@ -4823,17 +5235,10 @@ static void K_drawKartMinimap(void)
 			widthhalf = ((ghostPic->width) / 2);
 			heighthalf = ((ghostPic->height) / 2);
 
-			if (cv_minihead.value)
-			{
-				adjustx = FixedMul(4, (widthhalf - ghostPic->leftoffset) * FRACUNIT / widthhalf);
-				adjusty = FixedMul(4, (heighthalf - ghostPic->topoffset) *
-						  FRACUNIT / heighthalf);
-			}
+			iconoffsets.x = widthhalf;
+			iconoffsets.y = heighthalf;
 
-			iconoffsets.x = widthhalf - ghostPic->leftoffset - adjustx;
-			iconoffsets.y = heighthalf - ghostPic->topoffset - adjusty;
-
-			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, ghostPic, colormap, &iconoffsets);
+			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, ghostPic, colormap, &iconoffsets);
 			g = g->next;
 		}
 
@@ -4846,6 +5251,7 @@ static void K_drawKartMinimap(void)
 	{
 		for (i = MAXPLAYERS-1; i >= 0; i--)
 		{
+			rollangle = 0;
 
 			if (!playeringame[i])
 				continue;
@@ -4875,6 +5281,16 @@ static void K_drawKartMinimap(void)
 
 			if (mobj->health <= 0 && (players[i].pflags & PF_NOCONTEST))
 			{
+				if (P_MobjWasRemoved(mobj->tracer))
+				{
+					continue;
+				}
+
+				if (mobj->tracer->renderflags & RF_DONTDRAW)
+				{
+					continue;
+				}
+
 				workingPic = kp_nocontestminimap;
 
 				widthhalf = ((workingPic->width) / 2);
@@ -4897,35 +5313,28 @@ static void K_drawKartMinimap(void)
 			}
 			else
 			{
-				skin = ((skin_t*)mobj->skin)-skins;
+				skin = ((skin_t*)mobj->skin)->skinnum;
 
 				workingPic = faceprefix[skin][FACE_MINIMAP];
+
+				dboolean dots = (cv_minimapstyle.value == MINIMAPSTYLE_DOTS || cv_minimapstyle.value == MINIMAPSTYLE_ARROWDOTS || cv_minimapstyle.value == MINIMAPSTYLE_PLAYERDOTS);
+
+				if (dots)
+				{
+					workingPic = kp_minimapdot;
+				}
 
 				widthhalf = ((workingPic->width) / 2);
 				heighthalf = ((workingPic->height) / 2);
 
-				if (cv_minihead.value)
-				{
-					adjustx = FixedMul(4, (widthhalf - workingPic->leftoffset) *
-							  FRACUNIT / widthhalf);
-					adjusty = FixedMul(4, (heighthalf - workingPic->topoffset) *
-							  FRACUNIT / heighthalf);
-				}
-
-				iconoffsets.x = widthhalf - workingPic->leftoffset - adjustx;
-				iconoffsets.y = heighthalf - workingPic->topoffset - adjusty;
+				iconoffsets.x = widthhalf;
+				iconoffsets.y = heighthalf;
 
 #ifdef ROTSPRITE
 				if ((K_MinimapIconCanSpinout()) && (players[i].spinoutrot))
 				{
 					// Rotate counterclockwise.
 					rollangle = FixedAngle(players[i].spinoutrot * -1);
-					rot = R_GetRollAngle(rollangle);
-
-					if (rot)
-					{
-						workingPic = Patch_GetRotated(workingPic, rot, false);
-					}
 				}
 #endif
 
@@ -4970,7 +5379,7 @@ static void K_drawKartMinimap(void)
 				interpx = R_InterpolateFixed(mobj->old_x, mobj->x);
 				interpy = R_InterpolateFixed(mobj->old_y, mobj->y);
 
-				K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, workingPic, colormap, &iconoffsets);
+				K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, &iconoffsets);
 
 #ifdef ROTSPRITE
 				if ((players[i].smonitortimer) && (smntrgradient))
@@ -5005,49 +5414,24 @@ static void K_drawKartMinimap(void)
 
 					if (kp_smonitorsparkle)
 					{
-						rot = R_GetRollAngle(-TICTOANGLE(leveltime));
+						rollangle = -TICTOANGLE(leveltime);
 
-						if (rot)
-						{
-							rotsparkle = Patch_GetRotated(
-							    kp_smonitorsparkle, rot, false);
-						}
-						else
-						{
-							rotsparkle = kp_smonitorsparkle;
-						}
+						rotsparkle = kp_smonitorsparkle;
 
 						if (rotsparkle)
 						{
 							widthhalf = ((kp_smonitorsparkle->width) / 2);
 							heighthalf = ((kp_smonitorsparkle->height) / 2);
 
-							if (cv_minihead.value)
-							{
-								adjustx = FixedMul(
-								    4,
-								    (widthhalf -
-								     kp_smonitorsparkle->leftoffset) *
-									FRACUNIT / widthhalf);
-								adjusty = FixedMul(
-								    4,
-								    (heighthalf -
-								     kp_smonitorsparkle->topoffset) *
-									FRACUNIT / heighthalf);
-							}
-
-							iconoffsets.x = widthhalf -
-									kp_smonitorsparkle->leftoffset -
-									adjustx;
-							iconoffsets.y = heighthalf -
-									kp_smonitorsparkle->topoffset -
-									adjusty;
+							iconoffsets.x = widthhalf;
+							iconoffsets.y = heighthalf;
 
 							K_drawKartMinimapIcon(interpx,
 									      interpy,
 									      x,
 									      y,
 									      sparkleflags | V_ADD,
+										  rollangle,
 									      rotsparkle,
 									      colormap,
 									      &iconoffsets);
@@ -5066,15 +5450,30 @@ static void K_drawKartMinimap(void)
 				if ((gametype == GT_RACE && players[i].position == spbplace)
 					|| ((gametypes[gametype]->rules & GTR_WANTED) && K_IsPlayerWanted(&players[i])))
 				{
-					K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, kp_wantedreticle, NULL, NULL);
+					workingPic = kp_wantedreticle;       
+					widthhalf = ((workingPic->width) / 2);
+					heighthalf = ((workingPic->height) / 2);
+
+					iconoffsets.x = widthhalf;
+					iconoffsets.y = heighthalf;
+
+					K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, kp_wantedreticle, NULL, &iconoffsets);
 				}
 			}
 		}
 	}
 
+	// draw our local players and various other things opaque.
+	{
+		splitflags &= ~V_HUDTRANSHALF;
+		splitflags |= V_HUDTRANS;
+	}
+
 	// draw minimap-pertinent objects
 	for (mobj = kitemcap; mobj; mobj = next)
 	{
+		rollangle = 0;
+
 		workingPic = NULL;
 		colormap = NULL;
 		next = mobj->itnext;
@@ -5089,7 +5488,7 @@ static void K_drawKartMinimap(void)
 
 				if (spb.draw)
 				{
-					INT32 tc = spb.red ? TC_BLINK : TC_DEFAULT;
+					int32_t tc = spb.red ? TC_BLINK : TC_DEFAULT;
 					skincolornum_t color = SKINCOLOR_RED;
 
 					// If not flashing red then...
@@ -5117,11 +5516,13 @@ static void K_drawKartMinimap(void)
 		interpx = R_InterpolateFixed(mobj->old_x, mobj->x);
 		interpy = R_InterpolateFixed(mobj->old_y, mobj->y);
 
-		K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, workingPic, colormap, NULL);
+		K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, NULL);
 	}
 
 	for (mobj = misccap; mobj; mobj = next)
 	{
+		rollangle = 0;
+
 		workingPic = NULL;
 		colormap = NULL;
 		next = mobj->itnext;
@@ -5152,13 +5553,7 @@ static void K_drawKartMinimap(void)
 		interpx = R_InterpolateFixed(mobj->old_x, mobj->x);
 		interpy = R_InterpolateFixed(mobj->old_y, mobj->y);
 
-		K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, workingPic, colormap, NULL);
-	}
-
-	// draw our local players here, opaque.
-	{
-		splitflags &= ~V_HUDTRANSHALF;
-		splitflags |= V_HUDTRANS;
+		K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, NULL);
 	}
 
 	// ...but first, any boss targets.
@@ -5166,6 +5561,8 @@ static void K_drawKartMinimap(void)
 	{
 		for (i = 0; i < NUMWEAKSPOTS; i++)
 		{
+			rollangle = 0;
+
 			// exists at all?
 			if (bossinfo.weakspots[i].spot == NULL || P_MobjWasRemoved(bossinfo.weakspots[i].spot))
 				continue;
@@ -5185,13 +5582,15 @@ static void K_drawKartMinimap(void)
 			interpy = R_InterpolateFixed(bossinfo.weakspots[i].spot->old_y, bossinfo.weakspots[i].spot->y);
 
 			// temporary graphic?
-			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, kp_wantedreticle, colormap, NULL);
+			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, kp_wantedreticle, colormap, NULL);
 		}
 	}
 
 	for (i = 0; i < numlocalplayers; i++)
 	{
-		boolean nocontest = false;
+		dboolean nocontest = false;
+
+		rollangle = 0;
 
 		if (localplayers[i] == -1)
 			continue; // this doesn't interest us
@@ -5203,6 +5602,16 @@ static void K_drawKartMinimap(void)
 
 		if (mobj->health <= 0 && (players[localplayers[i]].pflags & PF_NOCONTEST))
 		{
+			if (P_MobjWasRemoved(mobj->tracer))
+			{
+				continue;
+			}
+
+			if (mobj->tracer->renderflags & RF_DONTDRAW)
+			{
+				continue;
+			}
+
 			workingPic = kp_nocontestminimap;
 
 			widthhalf = ((workingPic->width) / 2);
@@ -5227,34 +5636,39 @@ static void K_drawKartMinimap(void)
 		}
 		else
 		{
-			skin = ((skin_t*)mobj->skin)-skins;
+			skin = ((skin_t*)mobj->skin)->skinnum;
 
 			workingPic = faceprefix[skin][FACE_MINIMAP];
+
+			dboolean arrow = (cv_minimapstyle.value == MINIMAPSTYLE_ARROWDOTS || cv_minimapstyle.value == MINIMAPSTYLE_ARROW);
+			dboolean dots = (cv_minimapstyle.value == MINIMAPSTYLE_DOTS);
+
+			if (arrow)
+			{
+				workingPic = kp_minimaparrow;
+			}
+			else if (dots)
+			{
+				workingPic = kp_minimapdot;
+			}
 
 			widthhalf = ((workingPic->width) / 2);
 			heighthalf = ((workingPic->height) / 2);
 
-			if (cv_minihead.value)
-			{
-				adjustx = FixedMul(4, (widthhalf - workingPic->leftoffset) * FRACUNIT / widthhalf);
-				adjusty = FixedMul(4, (heighthalf - workingPic->topoffset) *
-						  FRACUNIT / heighthalf);
-			}
-
-			iconoffsets.x = widthhalf - workingPic->leftoffset - adjustx;
-			iconoffsets.y = heighthalf - workingPic->topoffset - adjusty;
+			iconoffsets.x = widthhalf;
+			iconoffsets.y = heighthalf;
 
 #ifdef ROTSPRITE
-			if ((K_MinimapIconCanSpinout()) && (players[localplayers[i]].spinoutrot))
+			if (arrow)
+			{
+				// Rotate based on (visual) player angle.
+				rollangle = players[localplayers[i]].drawangle - ANGLE_90;
+				rollangle *= (encoremode ? -1 : 1);
+			}
+			else if ((K_MinimapIconCanSpinout()) && (players[localplayers[i]].spinoutrot))
 			{
 				// Rotate counterclockwise.
-				rollangle = FixedAngle(players[localplayers[i]].spinoutrot * -1);
-				rot = R_GetRollAngle(rollangle);
-
-				if (rot)
-				{
-					workingPic = Patch_GetRotated(workingPic, rot, false);
-				}
+				rollangle = -FixedAngle(players[localplayers[i]].spinoutrot);
 			}
 #endif
 
@@ -5297,17 +5711,13 @@ static void K_drawKartMinimap(void)
 			if (encoremode)
 				ang = ANGLE_180 - ang;
 
-			if (skin && mobj->color && !mobj->colorized // relevant to redo
-				&& skins[skin].starttranscolor != skins[0].starttranscolor) // redoing would have an affect
-			{
-				colormap = R_GetTranslationColormap(TC_DEFAULT, mobj->color, GTC_CACHE);
-			}
-
 			interpx = R_InterpolateFixed(mobj->old_x, mobj->x);
 			interpy = R_InterpolateFixed(mobj->old_y, mobj->y);
 
 			if (!nocontest)
 			{
+				uint8_t *misccolormap = R_GetTranslationColormap(TC_DEFAULT, mobj->color, GTC_CACHE);
+
 				if (cv_showminimapangle.value == 1)
 				{
 					K_drawKartMinimapIcon(
@@ -5316,8 +5726,9 @@ static void K_drawKartMinimap(void)
 							x + FixedMul(FCOS(ang), ICON_DOT_RADIUS),
 							y - FixedMul(FSIN(ang), ICON_DOT_RADIUS),
 							splitflags,
+							0,
 							kp_minimapdot,
-							colormap,
+							misccolormap,
 							NULL
 					);
 				}
@@ -5330,13 +5741,12 @@ static void K_drawKartMinimap(void)
 						y,
 						splitflags,
 						ang,
-						colormap
+						misccolormap
 					);
-
 				}
 			}
 
-			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, workingPic, colormap, &iconoffsets);
+			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, &iconoffsets);
 
 #ifdef ROTSPRITE
 			if ((!nocontest) && (players[localplayers[i]].smonitortimer) && (smntrgradient))
@@ -5368,48 +5778,27 @@ static void K_drawKartMinimap(void)
 
 				if (kp_smonitorsparkle)
 				{
-					rot = R_GetRollAngle(-TICTOANGLE(leveltime));
+					rollangle = -TICTOANGLE(leveltime);
 
-					if (rot)
-					{
-						rotsparkle = Patch_GetRotated(
-						    kp_smonitorsparkle, rot, false);
-					}
-					else
-					{
-						rotsparkle = kp_smonitorsparkle;
-					}
+					rotsparkle = kp_smonitorsparkle;
 
 					if (rotsparkle)
 					{
 						widthhalf = ((kp_smonitorsparkle->width) / 2);
 						heighthalf = ((kp_smonitorsparkle->height) / 2);
 
-						if (cv_minihead.value)
-						{
-							adjustx = FixedMul(
-							    4,
-							    (widthhalf - kp_smonitorsparkle->leftoffset) *
-								FRACUNIT / widthhalf);
-							adjusty = FixedMul(
-							    4,
-							    (heighthalf - kp_smonitorsparkle->topoffset) *
-								FRACUNIT / heighthalf);
-						}
-
-						iconoffsets.x =
-						    widthhalf - kp_smonitorsparkle->leftoffset - adjustx;
-						iconoffsets.y =
-						    heighthalf - kp_smonitorsparkle->topoffset - adjusty;
+						iconoffsets.x = widthhalf;
+						iconoffsets.y = heighthalf;
 
 						K_drawKartMinimapIcon(interpx,
-								      interpy,
-								      x,
-								      y,
-								      sparkleflags | V_ADD,
-								      rotsparkle,
-								      colormap,
-								      &iconoffsets);
+									interpy,
+									x,
+									y,
+									sparkleflags | V_ADD,
+									rollangle,
+									rotsparkle,
+									colormap,
+									&iconoffsets);
 					}
 				}
 			}
@@ -5419,7 +5808,14 @@ static void K_drawKartMinimap(void)
 			if ((gametype == GT_RACE && players[localplayers[i]].position == spbplace)
 				|| ((gametypes[gametype]->rules & GTR_WANTED) && K_IsPlayerWanted(&players[localplayers[i]])))
 			{
-				K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, kp_wantedreticle, NULL, NULL);
+				workingPic = kp_wantedreticle;       
+				widthhalf = ((workingPic->width) / 2);
+				heighthalf = ((workingPic->height) / 2);
+
+				iconoffsets.x = widthhalf;
+				iconoffsets.y = heighthalf;
+
+				K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, 0, kp_wantedreticle, NULL, &iconoffsets);
 			}
 
 			K_drawKartMinimapNametag(interpx, interpy, x, y, splitflags, mobj->player);
@@ -5473,7 +5869,7 @@ static void K_drawKartMinimap(void)
 
 static void K_drawKartFinish(void)
 {
-	INT32 timer, minsplitstationary, pnum = 0, splitflags = V_SPLITSCREEN;
+	int32_t timer, minsplitstationary, pnum = 0, splitflags = V_SPLITSCREEN;
 	patch_t **kptodraw;
 
 	{
@@ -5493,16 +5889,16 @@ static void K_drawKartFinish(void)
 
 	if (r_splitscreen >= minsplitstationary) // 3/4p, stationary FIN
 	{
-		V_DrawScaledPatch(STCD_X - (SHORT(kptodraw[pnum]->width)/2), STCD_Y - (SHORT(kptodraw[pnum]->height)/2), splitflags, kptodraw[pnum]);
+		V_DrawScaledPatch(STCD_X - (LSBF_SHORT(kptodraw[pnum]->width)/2), STCD_Y - (LSBF_SHORT(kptodraw[pnum]->height)/2), splitflags, kptodraw[pnum]);
 		return;
 	}
 
 	//else -- 1/2p, scrolling FINISH
 	{
-		INT32 x, xval, ox, interpx, pwidth;
+		int32_t x, xval, ox, interpx, pwidth;
 
 		x = ((vid.width<<FRACBITS)/vid.dup);
-		xval = (SHORT(kptodraw[pnum]->width)<<FRACBITS);
+		xval = (LSBF_SHORT(kptodraw[pnum]->width)<<FRACBITS);
 
 		pwidth = max(xval, x);
 
@@ -5515,7 +5911,7 @@ static void K_drawKartFinish(void)
 			interpx = -interpx;
 
 		V_DrawFixedPatch(interpx + (STCD_X<<FRACBITS) - (pwidth / 2),
-			(STCD_Y<<FRACBITS) - (SHORT(kptodraw[pnum]->height)<<(FRACBITS-1)),
+			(STCD_Y<<FRACBITS) - (LSBF_SHORT(kptodraw[pnum]->height)<<(FRACBITS-1)),
 			FRACUNIT,
 			splitflags, kptodraw[pnum], NULL);
 	}
@@ -5523,7 +5919,7 @@ static void K_drawKartFinish(void)
 
 static void K_drawKartStartCountdown(void)
 {
-	INT32 pnum = 0;
+	int32_t pnum = 0;
 
 	if (leveltime > starttime-(3*TICRATE))
 	{
@@ -5535,8 +5931,8 @@ static void K_drawKartStartCountdown(void)
 
 		if (leveltime >= starttime) // GO!
 		{
-			UINT8 i;
-			UINT8 numplayers = 0;
+			uint8_t i;
+			uint8_t numplayers = 0;
 
 			pnum++;
 
@@ -5567,23 +5963,23 @@ static void K_drawKartStartCountdown(void)
 
 static void K_drawBattleFullscreen(void)
 {
-	INT32 cardanim = stplyr->karthud[khud_cardanimation] << FRACBITS;
+	int32_t cardanim = stplyr->karthud[khud_cardanimation] << FRACBITS;
 
 	// fill in the fractional bits
 	if (cardanim && cardanim != 164*FRACUNIT)
 	{
-		INT32 frac = R_GetTimeFrac(RTF_LEVEL) * ((164 - stplyr->karthud[khud_cardanimation])/8 + 1);
+		int32_t frac = R_GetTimeFrac(RTF_LEVEL) * ((164 - stplyr->karthud[khud_cardanimation])/8 + 1);
 		if (stplyr->exiting)
 			cardanim += frac;
 		else
 			cardanim += stplyr->karmadelay < 6*TICRATE ? -frac : frac;
 	}
 
-	INT32 x = BASEVIDWIDTH/2;
-	INT32 y = (-64*FRACUNIT) + cardanim; // card animation goes from 0 to 164, 164 is the middle of the screen the screen
-	INT32 splitflags = V_SNAPTOTOP; // I don't feel like properly supporting non-green resolutions, so you can have a misuse of SNAPTO instead
+	int32_t x = BASEVIDWIDTH/2;
+	int32_t y = (-64*FRACUNIT) + cardanim; // card animation goes from 0 to 164, 164 is the middle of the screen the screen
+	int32_t splitflags = V_SNAPTOTOP; // I don't feel like properly supporting non-green resolutions, so you can have a misuse of SNAPTO instead
 	fixed_t scale = FRACUNIT;
-	boolean drawcomebacktimer = true;	// lazy hack because it's cleaner in the long run.
+	dboolean drawcomebacktimer = true;	// lazy hack because it's cleaner in the long run.
 
 	if (!LUA_HudEnabled(hud_battlecomebacktimer))
 		drawcomebacktimer = false;
@@ -5641,9 +6037,9 @@ static void K_drawBattleFullscreen(void)
 	}
 	else if (stplyr->bumper <= 0 && stplyr->karmadelay && comeback && !stplyr->spectator && drawcomebacktimer)
 	{
-		UINT16 t = stplyr->karmadelay/(10*TICRATE);
-		INT32 txoff, adjust = (r_splitscreen > 1) ? 4 : 6; // normal string is 8, kart string is 12, half of that for ease
-		INT32 ty = (BASEVIDHEIGHT/2)+66;
+		uint16_t t = stplyr->karmadelay/(10*TICRATE);
+		int32_t txoff, adjust = (r_splitscreen > 1) ? 4 : 6; // normal string is 8, kart string is 12, half of that for ease
+		int32_t ty = (BASEVIDHEIGHT/2)+66;
 
 		txoff = adjust;
 
@@ -5676,7 +6072,7 @@ static void K_drawBattleFullscreen(void)
 				V_DrawFixedPatch(x<<FRACBITS, ty<<FRACBITS, scale, 0, kp_timeoutsticker[0], NULL);
 			else //Colourized hud
 			{
-				UINT8 *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
+				uint8_t *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
 				V_DrawFixedPatch(x<<FRACBITS, ty<<FRACBITS, scale, 0, kp_timeoutsticker[1], colormap);
 			}
 			V_DrawKartString(x-txoff, ty, 0, va("%d", stplyr->karmadelay/TICRATE));
@@ -5685,7 +6081,7 @@ static void K_drawBattleFullscreen(void)
 
 	// FREE PLAY?
 	{
-		UINT8 i;
+		uint8_t i;
 
 		// check to see if there's anyone else at all
 		for (i = 0; i < MAXPLAYERS; i++)
@@ -5703,13 +6099,13 @@ static void K_drawBattleFullscreen(void)
 
 static void K_drawKartFirstPerson(void)
 {
-	static INT32 pnum[4], turn[4], drift[4];
-	const INT16 steerThreshold = KART_FULLTURN / 2;
-	INT32 pn = 0, tn = 0, dr = 0;
-	INT32 target = 0, splitflags = V_SNAPTOBOTTOM|V_SPLITSCREEN;
-	INT32 x = BASEVIDWIDTH/2, y = BASEVIDHEIGHT;
+	static int32_t pnum[4], turn[4], drift[4];
+	const int16_t steerThreshold = KART_FULLTURN / 2;
+	int32_t pn = 0, tn = 0, dr = 0;
+	int32_t target = 0, splitflags = V_SNAPTOBOTTOM|V_SPLITSCREEN;
+	int32_t x = BASEVIDWIDTH/2, y = BASEVIDHEIGHT;
 	fixed_t scale;
-	UINT8 *colmap = NULL;
+	uint8_t *colmap = NULL;
 
 	if (stplyr->spectator || !stplyr->mo || (stplyr->mo->renderflags & RF_DONTDRAW))
 		return;
@@ -5787,7 +6183,7 @@ static void K_drawKartFirstPerson(void)
 
 	if (stplyr->mo)
 	{
-		UINT8 driftcolor = K_DriftSparkColor(stplyr, stplyr->driftcharge);
+		uint8_t driftcolor = K_DriftSparkColor(stplyr, stplyr->driftcharge);
 		const angle_t ang = R_PointToAngle2(0, 0, stplyr->rmomx, stplyr->rmomy) - stplyr->drawangle;
 		// yes, the following is correct. no, you do not need to swap the x and y.
 		fixed_t xoffs = -P_ReturnThrustY(stplyr->mo, ang, (BASEVIDWIDTH<<(FRACBITS-2))/2);
@@ -5846,14 +6242,14 @@ static void K_drawKartFirstPerson(void)
 // doesn't need to ever support 4p
 static void K_drawInput(void)
 {
-	INT32 splitflags = (V_SNAPTOBOTTOM|V_SNAPTORIGHT|V_SLIDEIN);
-	INT32 x = (BASEVIDWIDTH - 32)*FRACUNIT, y = (BASEVIDHEIGHT - 24)*FRACUNIT;
-	UINT8 *shadowcolormap = NULL;
-	INT32 offs, col;
+	int32_t splitflags = (V_SNAPTOBOTTOM|V_SNAPTORIGHT|V_SLIDEIN);
+	int32_t x = (BASEVIDWIDTH - 32)*FRACUNIT, y = (BASEVIDHEIGHT - 24)*FRACUNIT;
+	uint8_t *shadowcolormap = NULL;
+	int32_t offs, col;
 	const skincolornum_t hudcolor = K_GetHudColor();
-	const INT32 accent1 = splitflags | skincolors[hudcolor].ramp[5];
-	const INT32 accent2 = splitflags | skincolors[hudcolor].ramp[9];
-	const UINT8 *hudcolormap = R_GetTranslationColormap(0, hudcolor, GTC_CACHE);
+	const int32_t accent1 = splitflags | skincolors[hudcolor].ramp[5];
+	const int32_t accent2 = splitflags | skincolors[hudcolor].ramp[9];
+	const uint8_t *hudcolormap = R_GetTranslationColormap(0, hudcolor, GTC_CACHE);
 
 	if (r_splitscreen)
 		return;
@@ -5890,7 +6286,7 @@ static void K_drawInput(void)
 
 	if (cv_showinput.value > 1)
 	{
-		INT32 joyx, joyxoffs, joyy, joyyoffs;
+		int32_t joyx, joyxoffs, joyy, joyyoffs;
 		joyxoffs = -8, joyyoffs = -24;
 		joyx = x>>FRACBITS, joyy = y>>FRACBITS;
 
@@ -5908,7 +6304,7 @@ static void K_drawInput(void)
 
 		if (stplyr->cmd.turning || stplyr->cmd.throwdir)
 		{
-			INT16 turning = encoremode ? -stplyr->cmd.turning : stplyr->cmd.turning;
+			int16_t turning = encoremode ? -stplyr->cmd.turning : stplyr->cmd.turning;
 			if (cv_showinput.value == 2)
 			{
 				V_DrawFixedPatch((joyx+joyxoffs+3-turning/80)<<FRACBITS, (joyy+joyyoffs+2-stplyr->cmd.throwdir/80)<<FRACBITS, FRACUNIT, splitflags, joyknob, shadowcolormap);
@@ -5948,9 +6344,9 @@ static void K_drawInput(void)
 		patch_t *workingPic = kp_inputwheel;
 		patch_t *shadowPic = kp_inputwheel_shadow;
 
-		INT16 turning = encoremode ? -stplyr->cmd.turning : stplyr->cmd.turning;
+		int16_t turning = encoremode ? -stplyr->cmd.turning : stplyr->cmd.turning;
 		angle_t rotate = FixedAngle(60 * FixedDiv(abs(turning), 1024) * intsign(turning));
-		UINT8 *colormap;
+		uint8_t *colormap;
 
 		if (!K_GetHudColor())
 		{
@@ -5992,20 +6388,20 @@ static void K_drawInput(void)
 static void K_drawChallengerScreen(void)
 {
 	// This is an insanely complicated animation.
-	static UINT8 anim[52] = {
+	static uint8_t anim[52] = {
 		0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13, // frame 1-14, 2 tics: HERE COMES A NEW slides in
 		14,14,14,14,14,14, // frame 15, 6 tics: pause on the W
 		15,16,17,18, // frame 16-19, 1 tic: CHALLENGER approaches screen
 		19,20,19,20,19,20,19,20,19,20, // frame 20-21, 1 tic, 5 alternating: all text vibrates from impact
 		21,22,23,24 // frame 22-25, 1 tic: CHALLENGER turns gold
 	};
-	const UINT8 offset = min(52-1, (3*TICRATE)-mapreset);
+	const uint8_t offset = min(52-1, (3*TICRATE)-mapreset);
 
 	V_DrawFadeScreen(0xFF00, 16); // Fade out
 	V_DrawScaledPatch(0, 0, 0, kp_challenger[anim[offset]]);
 }
 
-static boolean K_DisplayingLapEmblem(void)
+static dboolean K_DisplayingLapEmblem(void)
 {
 	return ((cv_showlapemblem.value & 1) && (stplyr->karthud[khud_lapanimation]));
 }
@@ -6016,15 +6412,15 @@ static void K_drawLapStartAnim(void)
 		return;
 
 	// This is an EVEN MORE insanely complicated animation.
-	const UINT8 t = stplyr->karthud[khud_lapanimation];
-	const UINT8 progress = 80 - t;
+	const uint8_t t = stplyr->karthud[khud_lapanimation];
+	const uint8_t progress = 80 - t;
 
-	const UINT8 tOld = t + 1;
-	const UINT8 progressOld = 80 - tOld;
+	const uint8_t tOld = t + 1;
+	const uint8_t progressOld = 80 - tOld;
 
 	const tic_t leveltimeOld = leveltime - 1;
 
-	UINT8 *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
+	uint8_t *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
 
 	fixed_t interpx, interpy, newval, oldval;
 
@@ -6053,7 +6449,7 @@ static void K_drawLapStartAnim(void)
 			kp_lapanim_hand[stplyr->karthud[khud_laphand]-1], NULL);
 	}
 
-	if (stplyr->laps == (UINT8)(numlaps))
+	if (stplyr->laps == (uint8_t)(numlaps))
 	{
 		newval = (62 - (32 * max(0, progress - 76))) * FRACUNIT;
 		oldval = (62 - (32 * max(0, progressOld - 76))) * FRACUNIT;
@@ -6100,7 +6496,7 @@ static void K_drawLapStartAnim(void)
 				interpx, // 194
 				30*FRACUNIT, // 24
 				FRACUNIT, V_SNAPTOTOP|V_HUDTRANS,
-				kp_lapanim_number[(((UINT32)stplyr->laps) / 10)][min(progress/2-8, 2)], NULL);
+				kp_lapanim_number[(((uint32_t)stplyr->laps) / 10)][min(progress/2-8, 2)], NULL);
 
 			if (progress/2-10 >= 0)
 			{
@@ -6112,14 +6508,14 @@ static void K_drawLapStartAnim(void)
 					interpx, // 221
 					30*FRACUNIT, // 24
 					FRACUNIT, V_SNAPTOTOP|V_HUDTRANS,
-					kp_lapanim_number[(((UINT32)stplyr->laps) % 10)][min(progress/2-10, 2)], NULL);
+					kp_lapanim_number[(((uint32_t)stplyr->laps) % 10)][min(progress/2-10, 2)], NULL);
 			}
 		}
 	}
 }
 
 // Redundant copy from k_kart.
-static INT32 K_GetRaceSplitsToggle(void)
+static int32_t K_GetRaceSplitsToggle(void)
 {
 	if (cv_showlapemblem.value < 2)
 	{
@@ -6128,10 +6524,10 @@ static INT32 K_GetRaceSplitsToggle(void)
 	}
 
 	// Not taking any chances with this stupid goddamn engine.
-	return max((INT32)(cv_racesplits.value), 1);
+	return max((int32_t)(cv_racesplits.value), 1);
 }
 
-static boolean K_doDrawSplits(void)
+static dboolean K_doDrawSplits(void)
 {
 	return (!K_DisplayingLapEmblem()) &&
 			stplyr->karthud[khud_splittimer] &&
@@ -6146,16 +6542,16 @@ static void K_drawLapSplitTimestamp(void)
 	}
 
 	// Draw the timestamp
-	boolean debug_alwaysdrawsplits = false;
+	dboolean debug_alwaysdrawsplits = false;
 	if (K_doDrawSplits() || debug_alwaysdrawsplits)
 	{
-		INT32 split = stplyr->karthud[khud_splittime];
-		INT32 skin = stplyr->karthud[khud_splitskin];
-		INT32 color = stplyr->karthud[khud_splitcolor];
-		INT32 ahead = stplyr->karthud[khud_splitwin];
-		// INT32 pos = stplyr->karthud[khud_splitposition];
+		int32_t split = stplyr->karthud[khud_splittime];
+		int32_t skin = stplyr->karthud[khud_splitskin];
+		int32_t color = stplyr->karthud[khud_splitcolor];
+		int32_t ahead = stplyr->karthud[khud_splitwin];
+		// int32_t pos = stplyr->karthud[khud_splitposition];
 
-		INT32 splitflags = V_HUDTRANS|V_SNAPTOTOP|V_SNAPTORIGHT|V_SPLITSCREEN;
+		int32_t splitflags = V_HUDTRANS|V_SNAPTOTOP|V_SNAPTORIGHT|V_SPLITSCREEN;
 
 		// debug
 		if (!stplyr->karthud[khud_splittimer])
@@ -6168,9 +6564,9 @@ static void K_drawLapSplitTimestamp(void)
 
 		split = abs(split);
 
-		UINT8 *skincolor = R_GetTranslationColormap(skin, color, GTC_CACHE);
+		uint8_t *skincolor = R_GetTranslationColormap(skin, color, GTC_CACHE);
 
-		UINT8 *textcolor = 0;
+		uint8_t *textcolor = 0;
 		switch (ahead)
 		{
 			case 2:
@@ -6191,7 +6587,7 @@ static void K_drawLapSplitTimestamp(void)
 			V_DrawScaledPatch(TIME_X, TIME_Y, splitflags, ((gamemap == 2) ? kp_lapstickerwide[0] : kp_timestickerwide[0]));
 		else //Colourized hud
 		{
-			UINT8 *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
+			uint8_t *colormap = R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE);
 			V_DrawMappedPatch(TIME_X, TIME_Y, splitflags, ((gamemap == 2) ? kp_lapstickerwide[1] : kp_timestickerwide[1]), colormap);
 		}
 
@@ -6240,14 +6636,14 @@ static void K_drawLapSplitComparison(void)
 	}
 
 	// Draw the timestamp
-	boolean debug_alwaysdrawsplits = false;
+	dboolean debug_alwaysdrawsplits = false;
 	if (K_doDrawSplits() || debug_alwaysdrawsplits)
 	{
-		INT32 split = stplyr->karthud[khud_splittime];
-		INT32 skin = stplyr->karthud[khud_splitskin];
-		INT32 color = stplyr->karthud[khud_splitcolor];
-		INT32 ahead = stplyr->karthud[khud_splitwin];
-		INT32 pos = stplyr->karthud[khud_splitposition];
+		int32_t split = stplyr->karthud[khud_splittime];
+		int32_t skin = stplyr->karthud[khud_splitskin];
+		int32_t color = stplyr->karthud[khud_splitcolor];
+		int32_t ahead = stplyr->karthud[khud_splitwin];
+		int32_t pos = stplyr->karthud[khud_splitposition];
 
 		// debug
 		if (!stplyr->karthud[khud_splittimer])
@@ -6260,9 +6656,9 @@ static void K_drawLapSplitComparison(void)
 
 		split = abs(split);
 
-		UINT8 *skincolor = R_GetTranslationColormap(skin, color, GTC_CACHE);
+		uint8_t *skincolor = R_GetTranslationColormap(skin, color, GTC_CACHE);
 
-		UINT32 textcolor = 0;
+		uint32_t textcolor = 0;
 		switch (ahead)
 		{
 			case 2:
@@ -6283,7 +6679,7 @@ static void K_drawLapSplitComparison(void)
 			BASEVIDWIDTH/2 + cv_lapem_xoffset.value,
 			BASEVIDHEIGHT/4 + cv_lapem_yoffset.value
 		};
-		UINT32 splitflags = V_30TRANS;
+		uint32_t splitflags = V_30TRANS;
 
 		const char *arrow = (ahead == 1 || ahead == -2) ? "\x1B" : "\x1A";
 		char buffer[256];
@@ -6295,7 +6691,7 @@ static void K_drawLapSplitComparison(void)
 			arrow
 		);
 
-		INT32 stwidth = V_StringWidth(buffer, splitflags) / 2;
+		int32_t stwidth = V_StringWidth(buffer, splitflags) / 2;
 
 		// vibes offset
 		V_DrawMappedPatch(row_position[0] - stwidth - 35, row_position[1], splitflags, faceprefix[skin][FACE_MINIMAP], skincolor);
@@ -6335,18 +6731,18 @@ void K_drawKartFreePlay(void)
 }
 
 static void
-Draw_party_ping (int ss, INT32 snap)
+Draw_party_ping (int ss, int32_t snap)
 {
-	UINT32 ping = playerpingtable[displayplayers[ss]];
-	UINT32 mindelay = playerdelaytable[displayplayers[ss]];
+	uint32_t ping = playerpingtable[displayplayers[ss]];
+	uint32_t mindelay = playerdelaytable[displayplayers[ss]];
 	HU_drawMiniPing(0, 0, ping, max(ping, mindelay), V_HUDTRANS|V_SPLITSCREEN|V_SNAPTOTOP|snap);
 }
 
 static void
 K_drawMiniPing (void)
 {
-	UINT32 f = V_SNAPTORIGHT;
-	UINT8 i;
+	uint32_t f = V_SNAPTORIGHT;
+	uint8_t i;
 
 	if (!cv_showping.value)
 	{
@@ -6368,15 +6764,57 @@ K_drawMiniPing (void)
 	}
 }
 
+void K_drawButton(fixed_t x, fixed_t y, int32_t flags, patch_t *button[2], dboolean pressed, gamecontrols_e type)
+{
+	int32_t keynum = G_KeynumFromGamecontrol(type);
+	const char *teststring = G_KeynumToString(keynum);
+
+	if (G_SupportedGamePadButtonDrawing(keynum))
+	{
+		V_DrawFixedPatch(x, y, FRACUNIT, flags, button[(pressed == true) ? 1 : 0], NULL);;
+	}
+	else
+	{
+		int32_t colorflag = pressed ? V_GRAYMAP : 0;
+		int8_t length = strlen(teststring);
+
+		if (length > 1)
+		{
+			int32_t width = V_SmallStringWidth(teststring, 0);
+			int32_t xoffset = 0;
+
+			if (length > 3 && (width + (width / 2) > 16))
+			{
+				xoffset = (width/2)*FRACUNIT;
+			}
+
+			V_DrawFixedPatch(x+xoffset, y, FRACUNIT, flags, button[(pressed == true) ? 1 : 0], NULL);
+			V_DrawSmallStringAtFixed(x+8*FRACUNIT, y+5*FRACUNIT, flags|colorflag, teststring);
+		}
+		else
+		{
+			V_DrawFixedPatch(x, y, FRACUNIT, flags, button[(pressed == true) ? 1 : 0], NULL);
+			V_DrawThinStringAtFixed(x+5*FRACUNIT, y+3*FRACUNIT, flags|colorflag, teststring);
+		}
+	}
+}
+
+void K_drawButtonAnim(int32_t x, int32_t y, int32_t flags, patch_t *button[2], tic_t animtic, gamecontrols_e type)
+{
+	const uint16_t anim_duration = 16;
+	const dboolean anim = ((animtic % (anim_duration * 2)) < anim_duration);
+	K_drawButton(x << FRACBITS, y << FRACBITS, flags, button, anim, type);
+}
+
 static void K_drawDistributionDebugger(void)
 {
-	UINT8 useodds = 0;
-	UINT8 pingame = 0, bestbumper = 0;
-	UINT32 pdis = 0;
-	INT32 i;
-	INT32 x = -9, y = -9;
-	//boolean dontforcespb = false;
-	boolean spbrush = false;
+	uint8_t useodds = 0;
+	uint8_t pingame = 0, bestbumper = 0;
+	uint32_t pdis = 0;
+	int32_t i;
+	int32_t x = -9, y = -9;
+	//dboolean dontforcespb = false;
+	dboolean spbrush = false;
 
 	//if (stplyrnum != 0) // only for p1
 		//return;
@@ -6407,13 +6845,13 @@ static void K_drawDistributionDebugger(void)
 	}
 	else
 	{
-		INT32 itemodds[MAXKARTRESULTS];
+		int32_t itemodds[MAXKARTRESULTS];
 		kartroulette_t roulette = {
 			.pdis = pdis,
 			.playerpos = stplyr->position,
 			.pos = useodds,
 			.ourDist = stplyr->distancetofinish,
-			.clusterDist = stplyr->distancefromcluster,
+			.clusterDist = K_GetClusterDistanceForPlayer(stplyr),
 			.mashed = 0,
 			.spbrush = spbrush,
 			.bot = stplyr->bot,
@@ -6464,7 +6902,7 @@ static void K_drawDistributionDebugger(void)
 		kartresult_t *result = &kartresults[i];
 		if (result->cooldown > 0 && result->isalt == K_IsKartItemAlternate(result->type))
 		{
-			INT32 color = result->flags & KRF_INDIRECTITEM ? V_ORANGEMAP : K_GetItemFlags(result->type) & KIF_UNIQUE ? V_YELLOWMAP : 0;
+			int32_t color = result->flags & KRF_INDIRECTITEM ? V_ORANGEMAP : K_GetItemFlags(result->type) & KIF_UNIQUE ? V_YELLOWMAP : 0;
 			V_DrawScaledPatch(x, y, V_HUDTRANS|V_SNAPTOBOTTOM, K_GetCachedItemPatch(result->type, true, 0));
 			if (result->amount > 1)
 				V_DrawThinString(x+30, y+30, V_ALLOWLOWERCASE|V_HUDTRANS|V_SNAPTOBOTTOM|V_6WIDTHSPACE, va("x%d", result->amount));
@@ -6539,9 +6977,9 @@ static void K_DrawClusterDebugger(void)
 	if (stplyrnum != 0) // only for p1
 		return;
 
-	INT32 vflags = V_6WIDTHSPACE|V_ALLOWLOWERCASE;
+	int32_t vflags = V_6WIDTHSPACE|V_ALLOWLOWERCASE;
 
-	INT32 y = 146;
+	int32_t y = 146;
 
 	if (K_LegacyOddsMode())
 	{
@@ -6581,7 +7019,7 @@ static void K_DrawClusterDebugger(void)
 
 		if (clusterid != UINT32_MAX)
 		{
-			V_DrawThinString(8, y, vflags, va("Cluster DtF: %d, Your DtF: %d", (UINT32)(clusterdtf.x), stplyr->distancetofinish));
+			V_DrawThinString(8, y, vflags, va("Cluster DtF: %d, Your DtF: %d", (uint32_t)(clusterdtf.x), stplyr->distancetofinish));
 			y -= 10;
 		}
 
@@ -6604,9 +7042,32 @@ static void K_DrawClusterDebugger(void)
 	}
 }
 
+static void K_DrawProgressDebugger(void)
+{
+	if (cv_kartdebugprogress.value == 0)
+		return;
+
+	if (stplyrnum != 0) // only for p1
+		return;
+
+	int32_t vflags = V_6WIDTHSPACE|V_ALLOWLOWERCASE;
+
+	int32_t y = 146;
+
+	const int32_t leaderscore = stplyr->ranklog.leaderscore;
+	const uint32_t progress = stplyr->progressthrumap;
+	const double prog_d = FixedToDouble(progress >> BIGTOSTDBITS);
+
+	V_DrawThinString(8, y, vflags, va("Leader score: %f, raw: %d", FixedToDouble((leaderscore / 32) >> BIGTOSTDBITS) * 100.0, leaderscore));
+	y -= 10;
+
+	V_DrawThinString(8, y, vflags, va("Progress percentage: %f, fixed: %d, raw: %d", (prog_d * 100.0), (progress >> BIGTOSTDBITS), progress));
+	y -= 10;
+}
+
 void K_getSlipstreamDrawinfo(drawinfo_t *out)
 {
-	INT32 fx, fy, splitflags = 0;
+	int32_t fx, fy, splitflags = 0;
 
 	if (r_splitscreen < 2) // don't change shit for THIS splitscreen.
 	{
@@ -6640,7 +7101,7 @@ void K_getSlipstreamDrawinfo(drawinfo_t *out)
 	out->flags = splitflags;
 }
 
-static void K_SlipstreamIndicator(boolean tiny)
+static void K_SlipstreamIndicator(dboolean tiny)
 {
 	 if (!K_DraftingActive())
 		return;
@@ -6650,10 +7111,10 @@ static void K_SlipstreamIndicator(boolean tiny)
 
     const char *fullstr = "DRAFTING";
 	char str[256] = {0};
-	SINT8 stringlen = strlen(fullstr);
-    SINT8 len = min(stplyr->draftpower / (FRACUNIT / stringlen), stringlen);
-	INT32 flags;
-	INT32 fx, fy;
+	int8_t stringlen = strlen(fullstr);
+    int8_t len = min(stplyr->draftpower / (FRACUNIT / stringlen), stringlen);
+	int32_t flags;
+	int32_t fx, fy;
 
 	drawinfo_t info;
 	K_getSlipstreamDrawinfo(&info);
@@ -6669,7 +7130,7 @@ static void K_SlipstreamIndicator(boolean tiny)
 
     if (stplyr->draftpower >= FRACUNIT)
 	{
-		const INT32 clr = skincolors[stplyr->skincolor].chatcolor;
+		const int32_t clr = skincolors[stplyr->skincolor].chatcolor;
 		flags |= clr;
 	}
 
@@ -6680,7 +7141,7 @@ static void K_SlipstreamIndicator(boolean tiny)
 }
 
 // determines if gametype info (laps/bumpers) should be hidden
-static boolean K_DisableGametypeInfo(void)
+static dboolean K_DisableGametypeInfo(void)
 {
 	if (!LUA_HudEnabled(hud_gametypeinfo))
 	{
@@ -6701,14 +7162,77 @@ static boolean K_DisableGametypeInfo(void)
 	return false;
 }
 
+void K_getAccelPromptDrawinfo(drawinfo_t *out)
+{
+	mobj_t *mo = NULL;
+	vector3_t pos = {0};
+	trackingResult_t res = {0};
+	fixed_t fx = 0;
+	fixed_t fy = 0;
+	int32_t flags = 0;
+	dboolean vflip = false;
+
+	if (!P_MobjWasRemoved(stplyr->mo))
+	{
+		mo = stplyr->mo;
+
+		vflip = ((mo->eflags & MFE_VERTICALFLIP) == MFE_VERTICALFLIP);
+
+		pos.x = R_InterpolateFixed(mo->old_x, mo->x) + mo->sprxoff;
+		pos.y = R_InterpolateFixed(mo->old_y, mo->y) + mo->spryoff;
+		pos.z = R_InterpolateFixed(mo->old_z, mo->z) + mo->sprzoff + (vflip ? mo->height : 0);
+
+		K_ObjectTracking(&res, &pos, false);
+	}
+
+	fx = res.x;
+	fy = res.y;
+
+	out->x = fx;
+	out->y = fy + (6 * (vflip ? -FRACUNIT : FRACUNIT));
+	out->flags = flags;
+}
+
+static void K_DrawAccelPrompt(dboolean pedalonly, tic_t ticker)
+{
+	patch_t *prompt_patch = NULL;
+	const tic_t anim_tic = (ticker / 3);
+	fixed_t prompt_offset = 36;
+	int32_t splitflags = V_HUDTRANS;
+
+	drawinfo_t info;
+	K_getAccelPromptDrawinfo(&info);
+
+	if (pedalonly)
+	{
+		prompt_patch = kp_accelpedal[anim_tic & 1];
+		prompt_offset = 8;
+	}
+	else
+	{
+		prompt_patch = kp_accelprompt[anim_tic % 12];
+	}
+
+	if (r_splitscreen > 0)
+	{
+		splitflags &= ~V_HUDTRANS;
+		splitflags |= V_HUDTRANSHALF;
+	}
+
+	if (prompt_patch)
+	{
+		V_DrawFixedPatch(info.x - (prompt_offset * FRACUNIT), info.y, FRACUNIT, info.flags|splitflags, prompt_patch, NULL);
+	}
+}
+
 void K_drawKartHUD(void)
 {
-	boolean islonesome = false;
-	boolean battlefullscreen = false;
-	boolean gameinfovisible = false;
-	UINT8 viewnum = R_GetViewNumber();
-	boolean freecam = camera[viewnum].freecam;	//disable some hud elements w/ freecam
-	UINT8 i;
+	dboolean islonesome = false;
+	dboolean battlefullscreen = false;
+	dboolean gameinfovisible = false;
+	uint8_t viewnum = R_GetViewNumber();
+	dboolean freecam = camera[viewnum].freecam;	//disable some hud elements w/ freecam
+	uint8_t i;
 
 	// Define the X and Y for each drawn object
 	// This is handled by console/menu values
@@ -6744,7 +7268,7 @@ void K_drawKartHUD(void)
 				K_drawKartPlayerCheck();
 
 		// nametags
-		if (LUA_HudEnabled(hud_names))
+		if (LUA_HudEnabled(hud_nametags))
 			K_drawKartNameTags();
 
 		// Draw WANTED status
@@ -6781,36 +7305,39 @@ void K_drawKartHUD(void)
 	// If not splitscreen, draw...
 	if (!r_splitscreen && !demo.title)
 	{
-		// Draw the timestamp
-		// this branching code sucks now gotta fix later :,)
-		if (LUA_HudEnabled(hud_time))
+		if (gametype != GT_FREEROAM)
 		{
-			if (!(K_GetRaceSplitsToggle() || K_doDrawSplits()))
+			// Draw the timestamp
+			// this branching code sucks now gotta fix later :,)
+			if (LUA_HudEnabled(hud_time))
 			{
-				K_drawKartTimestamp(stplyr->realtime, TIME_X, TIME_Y, gamemap-1, 0);
-			}
-			else
-			{
-				// Draw splits
-				if (cv_lapemblemmode.value)
+				if (!(K_GetRaceSplitsToggle() || K_doDrawSplits()))
 				{
-					if (K_doDrawSplits())
-						K_drawLapSplitTimestamp();
-					else
-						K_drawKartTimestamp(stplyr->realtime, TIME_X, TIME_Y, gamemap-1, 0);
+					K_drawKartTimestamp(stplyr->realtime, TIME_X, TIME_Y, gamemap-1, 0);
 				}
 				else
 				{
-					K_drawKartTimestamp(stplyr->realtime, TIME_X, TIME_Y, gamemap-1, 0);
-					// mine: moved this here to avoid redundant comparisions
-					K_drawLapSplitComparison();
+					// Draw splits
+					if (cv_lapemblemmode.value)
+					{
+						if (K_doDrawSplits())
+							K_drawLapSplitTimestamp();
+						else
+							K_drawKartTimestamp(stplyr->realtime, TIME_X, TIME_Y, gamemap-1, 0);
+					}
+					else
+					{
+						K_drawKartTimestamp(stplyr->realtime, TIME_X, TIME_Y, gamemap-1, 0);
+						// mine: moved this here to avoid redundant comparisions
+						K_drawLapSplitComparison();
+					}
 				}
 			}
+
+			islonesome = K_drawKartPositionFaces();
+
+			RR_drawRidersFinishTicker();
 		}
-
-		islonesome = K_drawKartPositionFaces();
-
-		RR_drawRidersFinishTicker();
 	}
 
 	if (!stplyr->spectator && !freecam) // Bottom of the screen elements, don't need in spectate mode
@@ -6820,7 +7347,7 @@ void K_drawKartHUD(void)
 
 		if (demo.title) // Draw title logo instead in demo.titles
 		{
-			INT32 x = (BASEVIDWIDTH - 32), y = 128, snapflags = V_SNAPTOBOTTOM|V_SNAPTORIGHT;
+			int32_t x = (BASEVIDWIDTH - 32), y = 128, snapflags = V_SNAPTOBOTTOM|V_SNAPTORIGHT;
 
 			if (r_splitscreen == 3)
 			{
@@ -6876,9 +7403,60 @@ void K_drawKartHUD(void)
 				K_drawKartAccessibilityIcons((cv_newspeedometer.value == 0 || cv_newspeedometer.value == 2) ? 50 : 0);
 			}
 
+			// Draw the player's rank score
+			if (!(dedicated || cannotrank))
+			{
+				const skincolornum_t ranktier_color =
+				    (stplyr->ranktier >= RTIER_ONESTAR) ? SKINCOLOR_GOLD
+									: SKINCOLOR_SILVER;
+				uint8_t* cmap =
+				    (stplyr->ranklog.prankeligible && stplyr->ranktier == RTIER_P)
+					? R_GetTranslationColormap(
+					      TC_RAINBOW, K_SMonitorColor(leveltime / 2), GTC_CACHE)
+					: R_GetTranslationColormap(
+					      TC_RAINBOW, ranktier_color, GTC_CACHE);
+
+				if (r_splitscreen < 1)
+				{
+					k_drawKartRaceRank(
+					    stplyr,
+					    RANK_X,
+					    RANK_Y,
+					    V_HUDTRANS | V_SNAPTOBOTTOM | V_SNAPTOLEFT,
+					    cmap);
+				}
+				else if (r_splitscreen == 1)
+				{
+					k_drawKartRaceRank(stplyr,
+							   RANK_X,
+							   RANK_Y,
+							   V_SNAPTOBOTTOM | V_SNAPTOLEFT |
+							       V_HUDTRANS | V_SPLITSCREEN,
+							   cmap);
+				}
+				else if (r_splitscreen >= 2)
+				{
+					const dboolean oppositeside = ((stplyrnum & 1) == 1);
+					const dboolean onbottom = (stplyrnum >= 2);
+					const uint32_t snapflags =
+					    (onbottom) ? V_SNAPTOBOTTOM : V_SNAPTOTOP;
+
+					k_drawKartRaceRank(stplyr,
+							   (oppositeside) ? RANK2_X : RANK_X,
+							   (onbottom) ? RANK2_Y : RANK_Y,
+							   V_HUDTRANS | snapflags,
+							   cmap);
+				}
+			}
+
 			if (LUA_HudEnabled(hud_rings) && K_RingsActive() == true)
 			{
 				K_drawRingMeter();
+			}
+
+			if ((stplyr->accelprompt) && cv_showaccelprompt.value)
+			{
+				K_DrawAccelPrompt((r_splitscreen > 0) || (cv_showaccelprompt.value == 2), leveltime);
 			}
 
 			if (cv_showinput.value > 0)
@@ -6905,7 +7483,7 @@ void K_drawKartHUD(void)
 			V_DrawCenteredString(BASEVIDWIDTH/4, LAPS_Y+1, V_SPLITSCREEN, countstr);
 		else
 		{
-			INT32 karlen = strlen(countstr)*6; // half of 12
+			int32_t karlen = strlen(countstr)*6; // half of 12
 			V_DrawKartString((BASEVIDWIDTH/2)-karlen, LAPS_Y+3, V_SNAPTOBOTTOM, countstr);
 		}
 	}
@@ -6951,21 +7529,21 @@ void K_drawKartHUD(void)
 
 	if (cv_kartdebugnodes.value)
 	{
-		UINT8 p;
+		uint8_t p;
 		for (p = 0; p < MAXPLAYERS; p++)
 			V_DrawString(8, 64+(8*p), V_YELLOWMAP, va("%d - %d (%dl)", p, playernode[p], players[p].cmd.latency));
 	}
 
 	if (cv_kartdebugcolorize.value && stplyr->mo && stplyr->mo->skin)
 	{
-		INT32 x = 0, y = 0;
-		UINT16 c;
+		int32_t x = 0, y = 0;
+		uint16_t c;
 
 		for (c = 0; c < numskincolors; c++)
 		{
 			if (skincolors[c].accessible)
 			{
-				UINT8 *cm = R_GetTranslationColormap(TC_RAINBOW, c, GTC_CACHE);
+				uint8_t *cm = R_GetTranslationColormap(TC_RAINBOW, c, GTC_CACHE);
 				V_DrawFixedPatch(x<<FRACBITS, y<<FRACBITS, FRACUNIT>>1, 0, faceprefix[stplyr->skin][FACE_WANTED], cm);
 
 				x += 16;
@@ -6980,7 +7558,14 @@ void K_drawKartHUD(void)
 
 	K_DrawWaypointDebugger();
 	K_DrawClusterDebugger();
+	K_DrawProgressDebugger();
 	K_DrawDirectorDebugger();
+	K_DrawMessageFeed();
+
+	if (!r_splitscreen && !demo.title)
+	{
+		RR_DrawHudFeed();
+	}
 
 	if (stplyrnum == 0)
 		K_DrawBotDebugger(stplyr);
@@ -6990,7 +7575,7 @@ void K_drawKartHUD(void)
 
 // DRIFT GAUGE //
 
-static INT32 driftskins[] =
+static int32_t driftskins[] =
 {
 	SKINCOLOR_BLACK,
 	SKINCOLOR_SILVER,
@@ -7015,15 +7600,15 @@ enum driftgauge_e
 
 typedef struct
 {
-	UINT8 patchnum;
-	INT16 barx, bary;
-	INT16 textx, texty;
-	INT16 barwidth;
-	INT32 meterfont;
-	boolean legacy;
+	uint8_t patchnum;
+	int16_t barx, bary;
+	int16_t textx, texty;
+	int16_t barwidth;
+	int32_t meterfont;
+	dboolean legacy;
 } driftgauge_t;
 
-static UINT8 legacydriftcolors[5][4] = {
+static uint8_t legacydriftcolors[5][4] = {
 	{  23,  23,  23,  23}, // back
 	{   1,   1,  10,  16}, // white
 	{ 133, 133, 172, 197}, // blue
@@ -7031,7 +7616,7 @@ static UINT8 legacydriftcolors[5][4] = {
 	{ 161, 161, 196, 198}, // purple
 };
 
-static UINT8 driftcolors[5][4] = {
+static uint8_t driftcolors[5][4] = {
 	{  24,  20,  24}, // back (extracted directly from generated TC_RAINBOW + SKINCOLOR_BLACK colormap)
 	{   9,   2,   9}, // white
 	{ 135, 130, 135}, // blue
@@ -7103,11 +7688,11 @@ static driftgauge_t driftgauges[] =
 	},
 };
 
-static UINT8 driftrainbow[] = {
+static uint8_t driftrainbow[] = {
 	0, 32, 48, 64, 72, 80, 88, 96, 112, 120, 128, 144, 160, 176, 192, 200, 208, 216, 224, 240
 };
 
-static UINT8 wifibars[] = { 6, 11, 16, 21 };
+static uint8_t wifibars[] = { 6, 11, 16, 21 };
 
 // Based off https://github.com/GenericHeroGuy/ringracers-scripts/blob/master/src/sglua/Lua/HUD/driftgauge.lua
 // Original script by GenericHeroGuy, graphics by Spee
@@ -7138,8 +7723,8 @@ void K_DrawDriftGauge(void)
 		R_InterpolateFixed(mo->old_z, mo->z) + mo->sprzoff + (mo->eflags & MFE_VERTICALFLIP ? mo->height - gaugeofs : gaugeofs),
 	};
 	trackingResult_t res;
-	INT32 basex, basey, i = 0;
-	INT32 flags = V_SPLITSCREEN; // V_HUDTRANS does not like other transparent effects...
+	int32_t basex, basey, i = 0;
+	int32_t flags = V_SPLITSCREEN; // V_HUDTRANS does not like other transparent effects...
 
 	K_ObjectTracking(&res, &pos, false);
 	basex = res.x;
@@ -7147,7 +7732,7 @@ void K_DrawDriftGauge(void)
 
 	driftgauge_t *gauge = &driftgauges[cv_driftgauge.value];
 	// Deal with Wifi-Style when no purps
-	SINT8 holdupoffset = ((cv_driftgauge.value == DGAUGE_WIFI) && K_PurpleDriftActive()) + (K_UseColorHud() ? 1 : 0);
+	int8_t holdupoffset = ((cv_driftgauge.value == DGAUGE_WIFI) && K_PurpleDriftActive()) + (K_UseColorHud() ? 1 : 0);
 	patch_t *basepatch = gauge->barwidth ? kp_driftgauge[gauge->patchnum + (!!K_UseColorHud() * 6) + holdupoffset] : NULL;
 	fixed_t textx = basex + gauge->textx*FRACUNIT;
 	fixed_t texty = basey + gauge->texty*FRACUNIT;
@@ -7160,14 +7745,14 @@ void K_DrawDriftGauge(void)
 	if (cv_driftgauge.value == DGAUGE_WIFI)
 		basex -= 10*FRACUNIT;
 
-	INT32 driftval = K_GetKartDriftSparkValue(stplyr);
-	INT32 driftcharge = min(driftval*4, stplyr->driftcharge);
-	boolean rainbow = driftcharge >= driftval*4;
-	const UINT8 level = K_GetKartDriftSparkStageForValue(stplyr, driftcharge) + 1;
-	const UINT8 backlevel = rainbow ? 4 : max(0, level - 1);
-	UINT8 *cmap = R_GetTranslationColormap(TC_RAINBOW, rainbow ? (INT32)(1 + (leveltime % FIRSTSUPERCOLOR)) : driftskins[level], GTC_CACHE);
+	int32_t driftval = K_GetKartDriftSparkValue(stplyr);
+	int32_t driftcharge = min(driftval*4, stplyr->driftcharge);
+	dboolean rainbow = driftcharge >= driftval*4;
+	const uint8_t level = K_GetKartDriftSparkStageForValue(stplyr, driftcharge) + 1;
+	const uint8_t backlevel = rainbow ? 4 : max(0, level - 1);
+	uint8_t *cmap = R_GetTranslationColormap(TC_RAINBOW, rainbow ? (int32_t)(1 + (leveltime % FIRSTSUPERCOLOR)) : driftskins[level], GTC_CACHE);
 
-	INT32 afterimage = stplyr->karthud[khud_afterimagetime];
+	int32_t afterimage = stplyr->karthud[khud_afterimagetime];
 	if (!stplyr->drift && !stplyr->airthrustdir)
 	{
 		if (afterimage)
@@ -7178,26 +7763,26 @@ void K_DrawDriftGauge(void)
 
 	if (basepatch)
 	{
-		UINT8 *backcmap, *basecmap = K_UseColorHud() ? R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE) : NULL;
-		UINT8 frontcolors[4], backcolors[4];
+		uint8_t *backcmap, *basecmap = K_UseColorHud() ? R_GetTranslationColormap(TC_DEFAULT, K_GetHudColor(), GTC_CACHE) : NULL;
+		uint8_t frontcolors[4], backcolors[4];
 
 		// the base graphic
 		V_DrawFixedPatch(basex, basey, FRACUNIT, flags|V_HUDTRANS, basepatch, basecmap);
 
 		if (rainbow)
 		{
-			INT32 backsize = sizeof(backcolors);
+			int32_t backsize = sizeof(backcolors);
 			backcmap = cmap;
 			for (i = 0; i < backsize; i++)
 				backcolors[i] = driftrainbow[leveltime % sizeof(driftrainbow)] + i;
 
 			// HOT HOT HOT HOT HOOOOOOOT AAAAIIIIIIIIEEEEEEEEEEEEEEEEE
-			UINT8 trans = abs(FINESINE((leveltime*ANGLE_22h)>>ANGLETOFINESHIFT)/(4*FRACUNIT/10));
+			uint8_t trans = abs(FINESINE((leveltime*ANGLE_22h)>>ANGLETOFINESHIFT)/(4*FRACUNIT/10));
 			V_DrawFixedPatch(basex, basey, FRACUNIT, flags|(V_90TRANS - V_10TRANS*trans), basepatch, R_GetTranslationColormap(TC_BLINK, SKINCOLOR_RED, GTC_CACHE));
 		}
 		else
 		{
-			UINT8 (*barcolors)[4] = gauge->legacy ? legacydriftcolors : driftcolors;
+			uint8_t (*barcolors)[4] = gauge->legacy ? legacydriftcolors : driftcolors;
 			memcpy(frontcolors, barcolors[level], sizeof(frontcolors));
 
 			if (backlevel == 0 && K_UseColorHud())
@@ -7218,14 +7803,14 @@ void K_DrawDriftGauge(void)
 		const fixed_t barx = basex + gauge->barx*FRACUNIT;
 		const fixed_t bary = basey + gauge->bary*FRACUNIT;
 		const fixed_t barwidth = (cv_driftgauge.value == DGAUGE_WIFI ? wifibars[backlevel] : gauge->barwidth)*FRACUNIT;
-		const INT32 chargewidth = FixedMul(barwidth, FixedDiv(
+		const int32_t chargewidth = FixedMul(barwidth, FixedDiv(
 			driftcharge - K_GetKartDriftSparkValueForStage(stplyr, backlevel), // charge remaining
 			K_GetKartDriftSparkValueForStage(stplyr, level) - K_GetKartDriftSparkValueForStage(stplyr, backlevel) // stage total
 		));
 
 		if (cv_driftgauge.value == DGAUGE_WIFI)
 		{
-			SINT8 levels = K_PurpleDriftActive() ? 4 : 3;
+			int8_t levels = K_PurpleDriftActive() ? 4 : 3;
 			for (i = 0; i < levels; i++)
 			{
 				fixed_t h = backlevel < i ? 0 : backlevel > i ? wifibars[i]*FRACUNIT : chargewidth;
@@ -7266,7 +7851,7 @@ void K_DrawDriftGauge(void)
 
 doafterimage:;
 	// right, also draw a cool number
-	INT32 charge = (afterimage ? stplyr->karthud[khud_afterimagevalue] : driftcharge)*100 / driftval;
+	int32_t charge = (afterimage ? stplyr->karthud[khud_afterimagevalue] : driftcharge)*100 / driftval;
 	if (afterimage)
 	{
 		flags |= V_TRANSLUCENT*2 - (V_10TRANS * afterimage);
@@ -7275,7 +7860,7 @@ doafterimage:;
 
 	if (gauge->meterfont == OPPRNK_FONT)
 	{
-		UINT8 numbers[3];
+		uint8_t numbers[3];
 		numbers[0] = ((charge / 100) % 10);
 		numbers[1] = ((charge / 10) % 10);
 		numbers[2] = (charge % 10);
@@ -7328,11 +7913,11 @@ void K_DrawFlamometer(void)
 		R_InterpolateFixed(mo->old_z, mo->z) + mo->sprzoff + (mo->eflags & MFE_VERTICALFLIP ? mo->height : 0),
 	};
 	trackingResult_t res;
-	INT32 basex, basey, barextraflags = 0;
-	INT32 flags = V_SPLITSCREEN|V_HUDTRANS;
-	INT32 fuelbarheight = 41;
-	INT32 tempbarheight = 49;
-	UINT8 *colormap = NULL;
+	int32_t basex, basey, barextraflags = 0;
+	int32_t flags = V_SPLITSCREEN|V_HUDTRANS;
+	int32_t fuelbarheight = 41;
+	int32_t tempbarheight = 49;
+	uint8_t *colormap = NULL;
 
 	K_ObjectTracking(&res, &pos, false);
 	basex = res.x + (16<<FRACBITS);
@@ -7346,7 +7931,7 @@ void K_DrawFlamometer(void)
 	// fire animation
 	if (stplyr->flamestore >= FLAMESTOREMAX-1)
 	{
-		UINT8 flamofiretic = ((leveltime / 3) % MAXFLAMOFIRETICS) + 1;
+		uint8_t flamofiretic = ((leveltime / 3) % MAXFLAMOFIRETICS) + 1;
 
 		if (stplyr->flameoverheat < 3)
 		{
@@ -7387,4 +7972,25 @@ void K_DrawFlamometer(void)
 
 	// front
 	V_DrawFixedPatch(basex, basey, FRACUNIT, flags, kp_flamometer[K_UseColorHud() ? 5 : 3], colormap);
+}
+
+void K_DrawSticker(int32_t x, int32_t y, int32_t width, int32_t flags, dboolean isSmall)
+{
+	patch_t *stickerEnd;
+	int32_t height;
+
+	if (isSmall == true)
+	{
+		stickerEnd = W_CachePatchName("K_STIKE2", PU_CACHE);
+		height = 6;
+	}
+	else
+	{
+		stickerEnd = W_CachePatchName("K_STIKEN", PU_CACHE);
+		height = 11;
+	}
+
+	V_DrawFixedPatch(x*FRACUNIT, y*FRACUNIT, FRACUNIT, flags, stickerEnd, NULL);
+	V_DrawFill(x, y, width, height, 24|flags);
+	V_DrawFixedPatch((x + width)*FRACUNIT, y*FRACUNIT, FRACUNIT, flags|V_FLIP, stickerEnd, NULL);
 }

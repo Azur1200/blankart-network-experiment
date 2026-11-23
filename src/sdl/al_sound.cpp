@@ -17,10 +17,8 @@
 
 #ifdef HAVE_GME
 #ifdef HAVE_ZLIB
-#ifndef _MSC_VER
 #ifndef _LARGEFILE64_SOURCE
 #define _LARGEFILE64_SOURCE
-#endif
 #endif
 
 #ifndef _LFS64_LARGEFILE
@@ -83,6 +81,8 @@ typedef enum
 #include "../i_system.h" // I_Sleep
 #include "../fastcmp.h"
 #include "../r_defs.h"
+#include "../p_local.h"
+#include "../g_game.h"
 
 #include <tcb/span.hpp>
 
@@ -95,7 +95,7 @@ typedef struct
 	char *end;
 } viofile_t;
 
-UINT8 sound_started = false;
+uint8_t sound_started = false;
 
 static float music_volume, sfx_volume, internal_volume = 1.0f;
 
@@ -143,15 +143,22 @@ static LPALCLOOPBACKOPENDEVICESOFT alcLoopbackOpenDeviceSOFT;
 static LPALCRENDERSAMPLESSOFT alcRenderSamplesSOFT;
 
 // fading
-static boolean is_fading;
+static dboolean is_fading;
 static float fading_source;
 static float fading_target;
-static UINT32 fading_timer;
-static UINT32 fading_duration;
-static INT32 fading_id;
+static uint32_t fading_timer;
+static uint32_t fading_duration;
+static int32_t fading_id;
 static void (*fading_callback)(void);
-static boolean fading_do_callback;
-static boolean fading_nocleanup;
+static dboolean fading_do_callback;
+static dboolean fading_nocleanup;
+
+static dboolean ALError(const char *srcfunc, const char *alfunc);
+
+#define TRY(func, ...) (func(__VA_ARGS__), ALError(__func__, #func))
+
+static void al_doppler_OnChange(void);
+static void al_speedofsound_OnChange(void);
 
 static void SoundEFX_OnChange(void)
 {
@@ -159,6 +166,25 @@ static void SoundEFX_OnChange(void)
 }
 
 consvar_t cv_soundefx = CVAR_INIT ("soundefx", "On", CV_SAVE|CV_CALL|CV_NOINIT, CV_OnOff, SoundEFX_OnChange);
+consvar_t cv_3dsound = CVAR_INIT ("3dsound", "On", CV_SAVE, CV_OnOff, NULL);
+consvar_t cv_al_doppler = CVAR_INIT ("al_doppler", "0", CV_SAVE|CV_FLOAT|CV_CALL|CV_NOINIT, CV_Unsigned, al_doppler_OnChange);
+consvar_t cv_al_speedofsound = CVAR_INIT ("al_speedofsound", "548.8", CV_SAVE|CV_FLOAT|CV_CALL|CV_NOINIT, CV_Natural, al_speedofsound_OnChange);
+consvar_t cv_al_mindistance = CVAR_INIT ("al_mindistance", "160", 0, CV_Unsigned, NULL);
+consvar_t cv_al_maxdistance = CVAR_INIT ("al_maxdistance", "1536", 0, CV_Unsigned, NULL);
+
+
+static void al_doppler_OnChange(void)
+{
+	TRY(alDopplerFactor, FIXED_TO_FLOAT(cv_al_doppler.value));
+}
+
+static void al_speedofsound_OnChange(void)
+{
+	if (gamestate == GS_LEVEL)
+		I_UpdateSpeedofSoundScale(mapobjectscale);
+	else
+		I_UpdateSpeedofSoundScale(FRACUNIT);
+}
 
 // any access (read/write) to this struct MUST lock the mutex
 typedef struct audiostate_s
@@ -176,20 +202,20 @@ typedef struct audiostate_s
 	ALuint musicbuffers[BUFFERCOUNT];
 	ALuint music;
 	float loop_point;
-	boolean looping;
+	dboolean looping;
 	std::shared_ptr<srb2::media::AVRecorder> av_recorder;
 
 	struct
 	{
-		boolean enabled;
+		dboolean enabled;
 		ALuint effect;
 		ALuint slot;
 	} globalefx;
 
-	boolean startplay;
-	boolean shutdown;
+	dboolean startplay;
+	dboolean shutdown;
 } audiostate_t;
-static audiostate_t audio;
+static audiostate_t audio = {0};
 
 // use this helper to avoid boilerplate!
 #define LOCKAUDIO \
@@ -204,20 +230,18 @@ static void UnlockMutex(char *dummy)
 
 #ifdef HAVE_GME
 static Music_Emu *gme;
-static UINT16 current_track;
+static uint16_t current_track;
 #endif
 
 #ifdef HAVE_OPENMPT
 static int mod_err = OPENMPT_ERROR_OK;
 static const char *mod_err_str;
-static INT16 current_subsong = -1;
+static int16_t current_subsong = -1;
 static size_t probesize;
 static int result;
 #endif
 
-#define TRY(func, ...) (func(__VA_ARGS__), ALError(__func__, #func))
-
-static boolean ALError(const char *srcfunc, const char *alfunc)
+static dboolean ALError(const char *srcfunc, const char *alfunc)
 {
 	const char *str;
 	switch (alGetError())
@@ -288,7 +312,7 @@ static sample_format_t I_GetSampleFormat(SF_INFO info)
 #endif
 			// check if we actually even support shit
 			// otherwise everything will explode kek
-			if (alIsExtensionPresent("AL_EXT_FLOAT32"))
+			if (TRY(alIsExtensionPresent,"AL_EXT_FLOAT32"))
 			{
 				return Float;
 			}
@@ -459,6 +483,10 @@ void I_StartupSound(void)
 	var_cleanup();
 	music_volume = sfx_volume = 0.f;
 
+	TRY(alDopplerFactor, FIXED_TO_FLOAT(cv_al_doppler.value));
+	I_UpdateSpeedofSoundScale(FRACUNIT);
+	TRY(alDistanceModel, AL_INVERSE_DISTANCE_CLAMPED);
+
 #ifdef HAVE_OPENMPT
 	const char *openmptstr;
 	openmptstr = openmpt_get_string("library_version");
@@ -524,7 +552,7 @@ void I_ShutdownSound(void)
 	}
 }
 
-static boolean I_UpdateMusicVolume(void)
+static dboolean I_UpdateMusicVolume(void)
 {
 	LOCKAUDIO;
 	return TRY(alSourcef, audio.music, AL_GAIN, music_volume*internal_volume*(musicdef_volume/(float)MAX_VOLUME));
@@ -541,24 +569,24 @@ static sf_count_t SecondsToSamples(float seconds, int sampleRate) {
 	return (sf_count_t)lround(seconds * sampleRate);
 }
 
-static boolean I_QueueNextSample(boolean unqueue)
+static dboolean I_QueueNextSample(dboolean unqueue)
 {
 	TracyCZone(__zone, true);
-	static INT16 *stream = NULL;
+	static int16_t *stream = NULL;
 	ALenum format = AL_FORMAT_MONO16;
 
 	LOCKAUDIO;
 
 	// keeping it at PU_CACHE_UNLOCKED is fine since we won't do any Z allocations while we use it
 	if (stream == NULL)
-		Z_Malloc(sizeof(INT16) * 2 * BUFFERSIZE, PU_CACHE_UNLOCKED, &stream);
+		Z_Malloc(sizeof(int16_t) * 2 * BUFFERSIZE, PU_CACHE_UNLOCKED, &stream);
 
 	size_t samplerate = SAMPLERATE;
 	size_t count;
 #ifdef HAVE_OPENMPT
 	if (openmpt_mhandle != NULL)
 	{
-		count = openmpt_module_read_interleaved_stereo(openmpt_mhandle, SAMPLERATE, BUFFERSIZE, stream) * 2 * sizeof(INT16);
+		count = openmpt_module_read_interleaved_stereo(openmpt_mhandle, SAMPLERATE, BUFFERSIZE, stream) * 2 * sizeof(int16_t);
 		format = AL_FORMAT_STEREO16;
 
 		// this is kinda dumb but works lol
@@ -573,7 +601,7 @@ static boolean I_QueueNextSample(boolean unqueue)
 #ifdef HAVE_GME
 	if (gme != NULL)
 	{
-		count = BUFFERSIZE * 2 * sizeof(INT16);
+		count = BUFFERSIZE * 2 * sizeof(int16_t);
 		gme_play(gme, BUFFERSIZE * 2, stream);
 		format = AL_FORMAT_STEREO16;
 		samplerate = SAMPLERATE;
@@ -584,14 +612,15 @@ static boolean I_QueueNextSample(boolean unqueue)
 	{
 		format = I_GetALFormat(audio.musicinfo);
 		sample_format_t sample_format = I_GetSampleFormat(audio.musicinfo);
+		size_t samplesize = (sample_format == Float) ? sizeof(float) : sizeof(short); // float is 4 bytes not 2, so just double this shit for now kek
 
 		if (sample_format == Float)
 		{
-			count = sf_read_float(audio.musicstream, (float *)stream, BUFFERSIZE) * sizeof(float); // float is 4 bytes not 2, so just double this shit for now kek
+			count = sf_read_float(audio.musicstream, (float *)stream, BUFFERSIZE) * samplesize;
 		}
 		else
 		{
-			count = sf_read_short(audio.musicstream, (short *)stream, BUFFERSIZE) * sizeof(short);
+			count = sf_read_short(audio.musicstream, (short *)stream, BUFFERSIZE) * samplesize;
 		}
 
 		if (count == 0)
@@ -609,6 +638,15 @@ static boolean I_QueueNextSample(boolean unqueue)
 
 				sf_count_t finalposition = SecondsToSamples(looppoint, audio.musicinfo.samplerate);
 				sf_seek(audio.musicstream, finalposition, SF_SEEK_SET);
+
+				if (sample_format == Float)
+				{
+					count = sf_read_float(audio.musicstream, (float *)stream, BUFFERSIZE) * samplesize;
+				}
+				else
+				{
+					count = sf_read_short(audio.musicstream, (short *)stream, BUFFERSIZE) * samplesize;
+				}
 			}
 		}
 
@@ -627,20 +665,23 @@ static boolean I_QueueNextSample(boolean unqueue)
 		return false;
 	}
 
-	if (!TRY(alBufferData, audio.musicbuffers[audio.bufferindex], format, stream, count, samplerate))
+	if (count != 0)
 	{
-		TracyCZoneEnd(__zone);
-		return false;
+
+		if (!TRY(alBufferData, audio.musicbuffers[audio.bufferindex], format, stream, count, samplerate))
+		{
+			TracyCZoneEnd(__zone);
+			return false;
+		}
+
+		if (!TRY(alSourceQueueBuffers, audio.music, 1, &audio.musicbuffers[audio.bufferindex]))
+		{
+			TracyCZoneEnd(__zone);
+			return false;
+		}
+
+		audio.bufferindex = (audio.bufferindex + 1) % BUFFERCOUNT;
 	}
-
-	if (!TRY(alSourceQueueBuffers, audio.music, 1, &audio.musicbuffers[audio.bufferindex]))
-	{
-		TracyCZoneEnd(__zone);
-		return false;
-	}
-
-	audio.bufferindex = (audio.bufferindex + 1) % BUFFERCOUNT;
-
 
 	if (count == 0 && !audio.looping)
 	{
@@ -694,7 +735,7 @@ static void UpdateSound(audiostate_t *aud)
 		}
 
 		// semi-hack because this is sometimes not called for a longer period of time
-		boolean need_restart = processed == BUFFERCOUNT;
+		dboolean need_restart = processed == BUFFERCOUNT;
 		while (processed > 0)
 		{
 			if (!I_QueueNextSample(true))
@@ -704,6 +745,7 @@ static void UpdateSound(audiostate_t *aud)
 		if (need_restart)
 			TRY(alSourcePlay, aud->music);
 	}
+
 	TracyCZoneEnd(__zone);
 }
 
@@ -720,6 +762,43 @@ void I_UpdateSound(void)
 		fading_callback = NULL;
 		fading_do_callback = false;
 	}
+}
+
+#define ANGLE2DEG(x) (((double)(x)) / ((double)ANGLE_45/45))
+
+void I_UpdateListener(listener_t *listener)
+{
+	if (!I_3DSound())
+		return;
+
+	const dboolean reverse = (stereoreverse.value ^ encoremode);
+
+	ALfloat facing[6];
+	facing[0] = FixedToFloat(FINECOSINE(listener->angle>>ANGLETOFINESHIFT));
+	facing[1] = 0.0f;
+	facing[2] = -FixedToFloat(FINESINE(listener->angle>>ANGLETOFINESHIFT));
+	facing[3] = 0.0f;
+	facing[4] = 1.0f;
+	facing[5] = 0.0f;
+
+	if (reverse)
+		facing[0] = -facing[0];
+
+	TRY(alListener3f,
+		AL_POSITION,
+		reverse ? -FIXED_TO_FLOAT(listener->x) : FIXED_TO_FLOAT(listener->x),
+		FIXED_TO_FLOAT(listener->z),
+		-FIXED_TO_FLOAT(listener->y)
+	);
+
+	TRY(alListener3f,
+		AL_VELOCITY,
+		reverse ? -FIXED_TO_FLOAT(listener->momx) : FIXED_TO_FLOAT(listener->momx),
+		FIXED_TO_FLOAT(listener->momz),
+		-FIXED_TO_FLOAT(listener->momy)
+	);
+
+	TRY(alListenerfv, AL_ORIENTATION, facing);
 }
 
 static void AudioThread(void *userdata)
@@ -749,11 +828,11 @@ static void AudioThread(void *userdata)
 
 static char *ds2chunk(const void *stream, size_t *len, size_t *samplerate)
 {
-	UINT16 ver, freq;
-	UINT32 samples, i;
-	UINT8 *sound;
+	uint16_t ver, freq;
+	uint32_t samples, i;
+	uint8_t *sound;
 
-	INT16 o;
+	int16_t o;
 
 	// lump header
 	ver = READUINT16(stream); // sound version format?
@@ -770,17 +849,17 @@ static char *ds2chunk(const void *stream, size_t *len, size_t *samplerate)
 
 	samples = READUINT32(stream);
 
-	sound = (UINT8 *)Z_Malloc(samples<<2, PU_SOUND, NULL); // samples * frequency shift * bytes per sample * channels
+	sound = (uint8_t *)Z_Malloc(samples<<2, PU_SOUND, NULL); // samples * frequency shift * bytes per sample * channels
 
-	const SINT8 *s = (SINT8 *)stream;
-	UINT8 *d = sound;
+	const int8_t *s = (int8_t *)stream;
+	uint8_t *d = sound;
 
 	i = 0;
 
 	// dont resample shit, let openal handle everything
 	while (i++ < samples)
 	{
-		o = ((INT16)(*s++)+0x80)<<8; // changed signedness and shift up to 16 bits
+		o = ((int16_t)(*s++)+0x80)<<8; // changed signedness and shift up to 16 bits
 		WRITEINT16(d, o); // left channel
 		WRITEINT16(d, o); // right channel
 	}
@@ -845,7 +924,17 @@ static SF_VIRTUAL_IO virtual_io =
 	.tell = TellVIOFile,
 };
 
+#ifdef DUALSNDBUFFER
+typedef enum
+{
+	SFXCHANNEL_LEFT = 0,
+	SFXCHANNEL_RIGHT,
+} sfxchannel_e;
+
+static ALuint LoadDataIntoBuffer(void *input, size_t size, sfxchannel_e sfxchannel, dboolean *stereo)
+#else
 static ALuint LoadDataIntoBuffer(void *input, size_t size)
+#endif
 {
 	size_t samplerate = SAMPLERATE;
 	CLEANUP(Z_Pfree) char *data = ds2chunk(input, &size, &samplerate);
@@ -858,21 +947,21 @@ static ALuint LoadDataIntoBuffer(void *input, size_t size)
 		gme_info_t *gme_info;
 
 		// VGZ format
-		if (((UINT8 *)input)[0] == 0x1F
-			&& ((UINT8 *)input)[1] == 0x8B)
+		if (((uint8_t *)input)[0] == 0x1F
+			&& ((uint8_t *)input)[1] == 0x8B)
 		{
 #ifdef HAVE_ZLIB
-			UINT8 *inflatedData;
+			uint8_t *inflatedData;
 			size_t inflatedLen;
 			z_stream stream;
 			int zErr; // Somewhere to handle any error messages zlib tosses out
 			memset(&stream, 0x00, sizeof (z_stream)); // Init zlib stream
 			// Begin the inflation process
-			inflatedLen = *(UINT32 *)input + (size-4); // Last 4 bytes are the decompressed size, typically
-			inflatedData = (UINT8 *)Z_Malloc(inflatedLen, PU_SOUND, NULL); // Make room for the decompressed data
+			inflatedLen = *(uint32_t *)input + (size-4); // Last 4 bytes are the decompressed size, typically
+			inflatedData = (uint8_t *)Z_Malloc(inflatedLen, PU_SOUND, NULL); // Make room for the decompressed data
 			stream.total_in = stream.avail_in = size;
 			stream.total_out = stream.avail_out = inflatedLen;
-			stream.next_in = (UINT8 *)input;
+			stream.next_in = (uint8_t *)input;
 			stream.next_out = inflatedData;
 			zErr = inflateInit2(&stream, 32 + MAX_WBITS);
 			if (zErr == Z_OK) // We're good to go
@@ -883,7 +972,7 @@ static ALuint LoadDataIntoBuffer(void *input, size_t size)
 					if (!gme_open_data(inflatedData, inflatedLen, &emu, SAMPLERATE))
 					{
 						short *mem;
-						UINT32 len;
+						uint32_t len;
 						gme_equalizer_t eq = {GME_TREBLE, GME_BASS, 0,0,0,0,0,0,0,0};
 
 						Z_Free(inflatedData); // GME supposedly makes a copy for itself, so we don't need this lying around
@@ -897,6 +986,9 @@ static ALuint LoadDataIntoBuffer(void *input, size_t size)
 						gme_play(emu, len >> 1, mem);
 						gme_free_info(gme_info);
 						gme_delete(emu);
+#ifdef DUALSNDBUFFER
+						*stereo = true;
+#endif
 
 						data = (char *)mem;
 						size = len;
@@ -928,6 +1020,9 @@ static ALuint LoadDataIntoBuffer(void *input, size_t size)
 			gme_play(emu, size >> 1, mem);
 			gme_free_info(gme_info);
 			gme_delete(emu);
+#ifdef DUALSNDBUFFER
+			*stereo = true;
+#endif
 
 			data = (char *)mem;
 		}
@@ -953,33 +1048,90 @@ static ALuint LoadDataIntoBuffer(void *input, size_t size)
 			if (snd == NULL)
 				return INVALID_HANDLE;
 
+#ifdef DUALSNDBUFFER
+			if (info.channels == 2)
+			{
+				*stereo = true;
+			}
+#endif
+
 			size = 4096;
 			size_t pos = 0;
 			data = (char *)Z_Malloc(size, PU_SOUND, NULL);
 
 			format = I_GetALFormat(info);
 			sample_format_t sample_format = I_GetSampleFormat(info);
+			size_t samplesize = (sample_format == Float) ? sizeof(float) : sizeof(short);
+
+#ifdef DUALSNDBUFFER
+			char *temp = (char *)Z_Calloc(size*info.channels, PU_SOUND, NULL);
+#endif
 
 			for (;;)
 			{
 				sf_count_t count;
 
-				if (sample_format == Float)
-					count = sf_read_float(snd, (float *)&data[pos], (size - pos) / sizeof(float));
+#ifdef DUALSNDBUFFER
+				if (info.channels == 2)
+				{
+					if (sample_format == Float)
+						count = sf_readf_float(snd, (float *)temp, (size - pos) / samplesize);
+					else
+						count = sf_readf_short(snd, (short *)temp, (size - pos) / samplesize);
+
+					sf_count_t frame;
+					sf_count_t samplepos = pos / samplesize;
+
+					// Based on:
+					// https://github.com/libsndfile/libsndfile/blob/7ff854d1e0bd9a751a9ff52ed980c62afced91fe/programs/sndfile-deinterleave.c#L207
+					if (sample_format == Float)
+					{
+						float *tempd = (float *)temp;
+						float *datad = (float *)data;
+
+						for (frame = 0; frame < count; frame++)
+						{
+							datad[samplepos + frame] = tempd[frame * info.channels + sfxchannel];
+						}
+					}
+					else
+					{
+						short *tempd = (short *)temp;
+						short *datad = (short *)data;
+
+						for (frame = 0; frame < count; frame++)
+						{
+							datad[samplepos + frame] = tempd[frame * info.channels + sfxchannel];
+						}
+					}
+
+					format = (sample_format == Float) ? AL_FORMAT_MONO_FLOAT32 : AL_FORMAT_MONO16;
+				}
 				else
-					count = sf_read_short(snd, (short *)&data[pos], (size - pos) / sizeof(short));
+#endif
+				{
+					if (sample_format == Float)
+						count = sf_read_float(snd, (float *)&data[pos], (size - pos) / samplesize);
+					else
+						count = sf_read_short(snd, (short *)&data[pos], (size - pos) / samplesize);
+				}
 
 				if (count == 0)
 					break;
 
-				pos += count * ((sample_format == Float) ? sizeof(float) : sizeof(short));
+				pos += count * samplesize;
 				if (pos >= size)
 				{
 					size <<= 1;
 					data = (char *)Z_Realloc(data, size, PU_SOUND, NULL);
+#ifdef DUALSNDBUFFER
+					temp = (char *)Z_Realloc(temp, size*info.channels, PU_SOUND, NULL);
+#endif
 				}
 			}
-
+#ifdef DUALSNDBUFFER
+			Z_Free(temp);
+#endif
 			size = pos;
 			samplerate = info.samplerate;
 			sf_close(snd);
@@ -1000,12 +1152,21 @@ static ALuint LoadDataIntoBuffer(void *input, size_t size)
 
 	if (!TRY(alBufferData, buffer, format, data, size, samplerate))
 	{
-		alDeleteBuffers(1, &buffer);
+		TRY(alDeleteBuffers, 1, &buffer);
 		return INVALID_HANDLE;
 	}
 
 	return buffer;
 }
+
+#ifdef DUALSNDBUFFER
+typedef struct
+{
+	ALuint L;
+	ALuint R;
+	dboolean stereo;
+} sfxdatapair_t;
+#endif
 
 void *I_GetSfx(sfxinfo_t *sfx)
 {
@@ -1018,11 +1179,42 @@ void *I_GetSfx(sfxinfo_t *sfx)
 
 	void *lump = W_CacheLumpNum(sfx->lumpnum, PU_SOUND);
 
+#ifdef DUALSNDBUFFER
+	sfx->stereo = false;
+
+	dboolean stereo = false;
+	sfxdatapair_t *datapair = NULL;
+
+	ALuint bufferL = LoadDataIntoBuffer(lump, sfx->length, SFXCHANNEL_LEFT, &stereo);
+	ALuint bufferR = LoadDataIntoBuffer(lump, sfx->length, SFXCHANNEL_RIGHT, &stereo);
+
+	if (bufferL == INVALID_HANDLE || (stereo && bufferR == INVALID_HANDLE))
+		return NULL;
+
+	datapair = (sfxdatapair_t *)Z_Calloc(sizeof(sfxdatapair_t), PU_SOUND, NULL);
+
+	if (datapair == NULL)
+	{
+		I_Error("Failed to allocate datapair for sfx_%s", sfx->name);
+		return NULL;
+	}
+
+	datapair->L = bufferL;
+
+	if (stereo)
+		datapair->R = bufferR;
+
+	datapair->stereo = stereo;
+
+	sfx->data = (void *)datapair;
+	sfx->stereo = stereo;
+#else
 	ALuint buffer = LoadDataIntoBuffer(lump, sfx->length);
 	if (buffer == INVALID_HANDLE)
 		return NULL;
 
 	sfx->data = (void *)(uintptr_t)buffer;
+#endif
 	return sfx->data;
 }
 
@@ -1030,14 +1222,28 @@ void I_FreeSfx(sfxinfo_t *sfx)
 {
 	if (sfx->data)
 	{
+#ifdef DUALSNDBUFFER
+		sfxdatapair_t *datapair = (sfxdatapair_t *)sfx->data;
+
+		TRY(alDeleteBuffers, 1, &datapair->L);
+		TRY(alDeleteBuffers, 1, &datapair->R);
+#else
 		ALuint buffer = (uintptr_t)sfx->data;
 		alDeleteBuffers(1, &buffer);
+#endif
 	}
+#ifdef DUALSNDBUFFER
+	Z_Free(sfx->data);
+#endif
 	sfx->data = NULL;
 	sfx->lumpnum = LUMPERROR;
 }
 
-void I_UpdateSoundParams(INT32 handle, UINT8 vol, UINT8 sep, UINT8 pitch, efx_t *efx, const void *origin)
+#ifdef DUALSNDBUFFER
+void I_UpdateSoundParams(int32_t handle, uint8_t vol, uint8_t sep, uint8_t pitch, efx_t *efx, const void *origin, int8_t direction)
+#else
+void I_UpdateSoundParams(int32_t handle, uint8_t vol, uint8_t sep, uint8_t pitch, efx_t *efx, const void *origin)
+#endif
 {
 	LOCKAUDIO;
 
@@ -1049,16 +1255,65 @@ void I_UpdateSoundParams(INT32 handle, UINT8 vol, UINT8 sep, UINT8 pitch, efx_t 
 	TRY(alSourcef, source, AL_GAIN, sfx_volume * (vol / 255.0f));
 	TRY(alSourcef, source, AL_PITCH, pitch / 128.0f);
 
-	// TODO: Real 3D Audio.
-	// create a panning effect by moving the source in an arc around the listener
-	// Based on https://github.com/kcat/openal-soft/issues/194
-	float leftpan = std::min((0xff-sep)<<1, 0xff) / 255.0f;
-	float rightpan = std::min(sep<<1, 0xff) / 255.0f;
-	float pan = (acosf(leftpan) + asinf(rightpan)) / ((float)M_PI); // average angle in [0,1]
-	pan = 2 * pan - 1; // convert to [-1, 1]
-	pan = pan * 0.5f; // 0.5 = sin(30') for a +/- 30 degree arc
-	TRY(alSourcei, source, AL_SOURCE_RELATIVE, AL_TRUE);
-	TRY(alSource3f, source, AL_POSITION, pan, 0, -sqrtf(1.0f - pan*pan));
+	const player_t *player = &players[displayplayers[0]];
+	mobj_t *listenermobj = NULL;
+
+	if (player->awayviewtics)
+	{
+		listenermobj =  player->awayviewmobj;
+	}
+	else
+	{
+		listenermobj =  player->mo;
+	}
+
+	if (I_3DSound() && originmobj && gamestate == GS_LEVEL && listenermobj != originmobj)
+	{
+#define MIN_DISTANCE (cv_al_mindistance.value*mapobjectscale)
+#define MAX_DISTANCE (cv_al_maxdistance.value*mapobjectscale)
+
+		TRY(alSourcei, source, AL_SOURCE_RELATIVE, AL_FALSE);
+		TRY(alSourcef, source, AL_REFERENCE_DISTANCE, MIN_DISTANCE);
+		TRY(alSourcef, source, AL_MAX_DISTANCE, MAX_DISTANCE);
+
+		{
+			const dboolean reverse = (stereoreverse.value ^ encoremode);
+
+			TRY(alSource3f,
+				source,
+				AL_POSITION,
+				reverse ? -FIXED_TO_FLOAT(originmobj->x) : FIXED_TO_FLOAT(originmobj->x),
+				FIXED_TO_FLOAT(originmobj->z),
+				-FIXED_TO_FLOAT(originmobj->y)
+			);
+
+			TRY(alSource3f,
+				source,
+				AL_VELOCITY,
+				reverse ? -FIXED_TO_FLOAT(originmobj->momx) : FIXED_TO_FLOAT(originmobj->momx),
+				FIXED_TO_FLOAT(originmobj->momz),
+				-FIXED_TO_FLOAT(originmobj->momy)
+			);
+		}
+	}
+	else
+	{
+		// create a panning effect by moving the source in an arc around the listener
+		// Based on https://github.com/kcat/openal-soft/issues/194
+		TRY(alSourcei, source, AL_SOURCE_RELATIVE, AL_TRUE);
+#ifdef DUALSNDBUFFER
+		float channelpan = CLAMP(sep + direction * (255.0f - sep), 0, 255);
+		float leftpan = std::min<float>((0xff-channelpan)*2.0, 0xff) / 255.0f;
+		float rightpan = std::min<float>(channelpan*2.0, 0xff) / 255.0f;
+#else
+		float leftpan = min((0xff-sep)<<1, 0xff) / 255.0f;
+		float rightpan = min(sep<<1, 0xff) / 255.0f;
+#endif
+		float pan = (acosf(leftpan) + asinf(rightpan)) / ((float)M_PI); // average angle in [0,1]
+		pan = 2 * pan - 1; // convert to [-1, 1]
+		pan = pan * 0.5f; // 0.5 = sin(30') for a +/- 30 degree arc
+		TRY(alSource3f, source, AL_POSITION, pan, 0, -sqrtf(1.0f - pan*pan));
+	}
 
 	if (cv_soundefx.value && !dedicated)
 	{
@@ -1079,7 +1334,84 @@ void I_UpdateSoundParams(INT32 handle, UINT8 vol, UINT8 sep, UINT8 pitch, efx_t 
 	}
 }
 
-INT32 I_StartSound(sfxenum_t id, UINT8 vol, UINT8 sep, UINT8 pitch, UINT8 priority, INT32 channel, efx_t *efx, const void * origin)
+#ifdef DUALSNDBUFFER
+void I_StartSound(sfxenum_t id, uint8_t vol, uint8_t sep, uint8_t pitch, uint8_t priority, int32_t channel, efx_t *efx, const void *origin, int32_t *handleL, int32_t *handleR)
+{
+	ALuint sourceL;
+	ALuint sourceR;
+	sfxdatapair_t *datapair = (sfxdatapair_t *)S_sfx[id].data;
+
+	//(void)sep; // panning is now handled by real object positioning instead
+	(void)priority; // priority and channel management is handled by SRB2...
+	(void)channel; // no longer used
+
+	if (!TRY(alGenSources, 1, &sourceL))
+	{
+		*handleL = INVALID_HANDLE;
+		*handleR = INVALID_HANDLE;
+		return;
+	}
+
+	if (!TRY(alSourcei, sourceL, AL_BUFFER, (uintptr_t)datapair->L))
+	{
+		TRY(alDeleteSources, 1, &sourceL);
+		*handleL = INVALID_HANDLE;
+		*handleR = INVALID_HANDLE;
+		return;
+	}
+
+	I_UpdateSoundParams(sourceL, vol, sep, pitch, efx, origin, datapair->stereo ? -1 : 0);
+
+	if (datapair->stereo)
+	{
+		if (!TRY(alGenSources, 1, &sourceR))
+		{
+			*handleL = INVALID_HANDLE;
+			*handleR = INVALID_HANDLE;
+			return;
+		}
+
+		if (!TRY(alSourcei, sourceR, AL_BUFFER, (uintptr_t)datapair->R))
+		{
+			TRY(alDeleteSources, 1, &sourceL);
+			TRY(alDeleteSources, 1, &sourceR);
+			*handleL = INVALID_HANDLE;
+			*handleR = INVALID_HANDLE;
+			return;
+		}
+
+		I_UpdateSoundParams(sourceR, vol, sep, pitch, efx, origin, 1);
+
+		ALuint sources[] = { sourceL, sourceR };
+
+		if (!TRY(alSourcePlayv,2,  sources))
+		{
+			TRY(alDeleteSources, 1, &sourceL);
+			TRY(alDeleteSources, 1, &sourceR);
+			*handleL = INVALID_HANDLE;
+			*handleR = INVALID_HANDLE;
+			return;
+		}
+
+		*handleL = sourceL;
+		*handleR = sourceR;
+	}
+	else
+	{
+		if (!TRY(alSourcePlay, sourceL))
+		{
+			TRY(alDeleteSources, 1, &sourceL);
+			*handleL = INVALID_HANDLE;
+			*handleR = INVALID_HANDLE;
+			return;
+		}
+
+		*handleL = sourceL;
+		*handleR = INVALID_HANDLE;
+	}
+}
+#else
+int32_t I_StartSound(sfxenum_t id, uint8_t vol, uint8_t sep, uint8_t pitch, uint8_t priority, int32_t channel, efx_t *efx, const void * origin)
 {
 	ALuint source;
 	if (!TRY(alGenSources, 1, &source))
@@ -1087,13 +1419,13 @@ INT32 I_StartSound(sfxenum_t id, UINT8 vol, UINT8 sep, UINT8 pitch, UINT8 priori
 
 	if (!TRY(alSourcei, source, AL_BUFFER, (uintptr_t)S_sfx[id].data))
 	{
-		alDeleteSources(1, &source);
+		TRY(alDeleteSources, 1, &source);
 		return INVALID_HANDLE;
 	}
 
 	if (!TRY(alSourcei, source, AL_SOURCE_RELATIVE, AL_TRUE))
 	{
-		alDeleteSources(1, &source);
+		TRY(alDeleteSources, 1, &source);
 		return INVALID_HANDLE;
 	}
 
@@ -1101,7 +1433,7 @@ INT32 I_StartSound(sfxenum_t id, UINT8 vol, UINT8 sep, UINT8 pitch, UINT8 priori
 
 	if (!TRY(alSourcePlay, source))
 	{
-		alDeleteSources(1, &source);
+		TRY(alDeleteSources, 1, &source);
 		return INVALID_HANDLE;
 	}
 
@@ -1110,8 +1442,9 @@ INT32 I_StartSound(sfxenum_t id, UINT8 vol, UINT8 sep, UINT8 pitch, UINT8 priori
 	(void)channel; // no longer used
 	return source;
 }
+#endif
 
-void I_StopSound(INT32 handle)
+void I_StopSound(int32_t handle)
 {
 	if (handle == INVALID_HANDLE)
 		return;
@@ -1121,9 +1454,9 @@ void I_StopSound(INT32 handle)
 	TRY(alDeleteSources, 1, &source);
 }
 
-boolean I_SoundIsPlaying(INT32 handle)
+dboolean I_SoundIsPlaying(int32_t handle)
 {
-	if (handle == INVALID_HANDLE || !alIsSource((ALuint)handle))
+	if (handle == INVALID_HANDLE || !TRY(alIsSource, ((ALuint)handle)))
 		return false;
 
 	ALint value;
@@ -1133,7 +1466,7 @@ boolean I_SoundIsPlaying(INT32 handle)
 	return value == AL_PLAYING;
 }
 
-void I_SetSfxVolume(UINT8 volume)
+void I_SetSfxVolume(uint8_t volume)
 {
 	sfx_volume = volume / VOLUME_DIV;
 }
@@ -1144,7 +1477,7 @@ static void do_fading_callback(void)
 	fading_do_callback = true;
 }
 
-static UINT32 music_fade(void *userdata, SDL_TimerID timerID, Uint32 interval)
+static uint32_t music_fade(void *userdata, SDL_TimerID timerID, Uint32 interval)
 {
 	(void)userdata;
 	(void)timerID;
@@ -1241,7 +1574,7 @@ musictype_t I_SongType(void)
 	return MU_NONE;
 }
 
-/*boolean I_SongAcutallyPlaying(void)
+/*dboolean I_SongAcutallyPlaying(void)
 {
 	LOCKAUDIO;
 
@@ -1255,7 +1588,7 @@ musictype_t I_SongType(void)
 	return value == AL_PLAYING;
 }*/
 
-boolean I_SongPlaying(void)
+dboolean I_SongPlaying(void)
 {
 	LOCKAUDIO;
 
@@ -1265,7 +1598,7 @@ boolean I_SongPlaying(void)
 	return true;
 }
 
-boolean I_SongPaused(void)
+dboolean I_SongPaused(void)
 {
 	LOCKAUDIO;
 
@@ -1279,7 +1612,21 @@ boolean I_SongPaused(void)
 	return value == AL_PAUSED;
 }
 
-boolean I_SetSongSpeed(float speed)
+dboolean I_SongStopped(void)
+{
+	LOCKAUDIO;
+
+	if (audio.music == INVALID_HANDLE)
+		return false;
+
+	ALint value;
+	if (!TRY(alGetSourcei, audio.music, AL_SOURCE_STATE, &value))
+		return false;
+
+	return value == AL_STOPPED;
+}
+
+dboolean I_SetSongSpeed(float speed)
 {
 	LOCKAUDIO;
 
@@ -1292,21 +1639,21 @@ boolean I_SetSongSpeed(float speed)
 	return false;
 }
 
-static UINT32 get_adjusted_position(UINT32 position)
+static uint32_t get_adjusted_position(uint32_t position)
 {
 	// all in milliseconds
-	UINT32 length = I_GetSongLength();
+	uint32_t length = I_GetSongLength();
 
 	if (length)
 	{
-		UINT32 looppoint = I_GetSongLoopPoint();
+		uint32_t looppoint = I_GetSongLoopPoint();
 		return position >= length ? (position % (length-looppoint)) : position;
 	}
 	else
 		return position;
 }
 
-UINT32 I_GetSongLength(void)
+uint32_t I_GetSongLength(void)
 {
 	LOCKAUDIO;
 
@@ -1347,7 +1694,7 @@ UINT32 I_GetSongLength(void)
 #endif
 #ifdef HAVE_OPENMPT
 	if (openmpt_mhandle)
-		return (UINT32)(openmpt_module_get_duration_seconds(openmpt_mhandle) * 1000.);
+		return (uint32_t)(openmpt_module_get_duration_seconds(openmpt_mhandle) * 1000.);
 #endif
 
 	float position = SamplesToSeconds(audio.musicinfo.frames, audio.musicinfo.samplerate);
@@ -1355,10 +1702,8 @@ UINT32 I_GetSongLength(void)
 	return position * 1000.0f;
 }
 
-boolean I_SetSongLoopPoint(UINT32 looppoint)
+dboolean I_SetSongLoopPoint(uint32_t looppoint)
 {
-	(void)looppoint;
-
 	LOCKAUDIO;
 
 	const musictype_t mustype = I_SongType();
@@ -1366,7 +1711,7 @@ boolean I_SetSongLoopPoint(UINT32 looppoint)
 	if (mustype == MU_GME || mustype == MU_MOD)
 		return false;
 
-	UINT32 length = I_GetSongLength();
+	uint32_t length = I_GetSongLength();
 
 	if (length > 0)
 		looppoint %= length;
@@ -1376,7 +1721,7 @@ boolean I_SetSongLoopPoint(UINT32 looppoint)
 	return true;
 }
 
-UINT32 I_GetSongLoopPoint(void)
+uint32_t I_GetSongLoopPoint(void)
 {
 	LOCKAUDIO;
 
@@ -1386,7 +1731,7 @@ UINT32 I_GetSongLoopPoint(void)
 #ifdef HAVE_GME
 	if (gme)
 	{
-		INT32 looppoint;
+		int32_t looppoint;
 		gme_info_t *info;
 		gme_err_t gme_e = gme_track_info(gme, &info, current_track);
 
@@ -1406,10 +1751,10 @@ UINT32 I_GetSongLoopPoint(void)
 	else
 #endif
 
-	return (UINT32)(audio.loop_point * 1000);
+	return (uint32_t)(audio.loop_point * 1000);
 }
 
-boolean I_SetSongPosition(UINT32 position)
+dboolean I_SetSongPosition(uint32_t position)
 {
 	LOCKAUDIO;
 
@@ -1452,7 +1797,7 @@ boolean I_SetSongPosition(UINT32 position)
 	else
 #endif
 	{
-		UINT32 length = I_GetSongLength(); // get it in MS
+		uint32_t length = I_GetSongLength(); // get it in MS
 
 		if (length)
 			position = get_adjusted_position(position);
@@ -1466,7 +1811,7 @@ boolean I_SetSongPosition(UINT32 position)
 	}
 }
 
-UINT32 I_GetSongPosition(void)
+uint32_t I_GetSongPosition(void)
 {
 	LOCKAUDIO;
 
@@ -1476,7 +1821,7 @@ UINT32 I_GetSongPosition(void)
 #ifdef HAVE_GME
 	if (gme)
 	{
-		INT32 position = gme_tell(gme);
+		int32_t position = gme_tell(gme);
 
 		gme_info_t *info;
 		gme_err_t gme_e = gme_track_info(gme, &info, current_track);
@@ -1499,7 +1844,7 @@ UINT32 I_GetSongPosition(void)
 
 		gme_free_info(info);
 
-		return (UINT32)(std::max(position, 0));
+		return (uint32_t)(std::max(position, 0));
 	}
 	else
 #endif
@@ -1507,7 +1852,7 @@ UINT32 I_GetSongPosition(void)
 	if (openmpt_mhandle)
 		// This will be incorrect if we adjust for length because we can't get loop points.
 		// So return unadjusted. See note in SetMusicPosition: we adjust for that.
-		return (UINT32)(openmpt_module_get_position_seconds(openmpt_mhandle)*1000.);
+		return (uint32_t)(openmpt_module_get_position_seconds(openmpt_mhandle)*1000.);
 	else
 #endif
 	{
@@ -1515,12 +1860,12 @@ UINT32 I_GetSongPosition(void)
 
 		float position = SamplesToSeconds(samples, audio.musicinfo.samplerate);
 
-		return (UINT32)(position * 1000.0f);
+		return (uint32_t)(position * 1000.0f);
 	}
 }
 
 
-static boolean InitializeMusicStreaming(void *input, size_t size)
+static dboolean InitializeMusicStreaming(void *input, size_t size)
 {
 	LOCKAUDIO;
 
@@ -1528,22 +1873,22 @@ static boolean InitializeMusicStreaming(void *input, size_t size)
 
 #ifdef HAVE_GME
 	// VGZ format
-	if (((UINT8 *)input)[0] == 0x1F
-		&& ((UINT8 *)input)[1] == 0x8B)
+	if (((uint8_t *)input)[0] == 0x1F
+		&& ((uint8_t *)input)[1] == 0x8B)
 	{
 #ifdef HAVE_ZLIB
-		UINT8 *inflatedData;
+		uint8_t *inflatedData;
 		size_t inflatedLen;
 		z_stream stream;
 		int zErr; // Somewhere to handle any error messages zlib tosses out
 
 		memset(&stream, 0x00, sizeof (z_stream)); // Init zlib stream
 		// Begin the inflation process
-		inflatedLen = *(UINT32 *)input + (size-4); // Last 4 bytes are the decompressed size, typically
-		inflatedData = (UINT8 *)Z_Malloc(inflatedLen, PU_SOUND, NULL); // Make room for the decompressed data
+		inflatedLen = *(uint32_t *)input + (size-4); // Last 4 bytes are the decompressed size, typically
+		inflatedData = (uint8_t *)Z_Malloc(inflatedLen, PU_SOUND, NULL); // Make room for the decompressed data
 		stream.total_in = stream.avail_in = size;
 		stream.total_out = stream.avail_out = inflatedLen;
-		stream.next_in = (UINT8 *)input;
+		stream.next_in = (uint8_t *)input;
 		stream.next_out = inflatedData;
 
 		zErr = inflateInit2(&stream, 32 + MAX_WBITS);
@@ -1634,7 +1979,7 @@ static boolean InitializeMusicStreaming(void *input, size_t size)
 #endif
 }
 
-boolean I_LoadSong(char *data, size_t len)
+dboolean I_LoadSong(char *data, size_t len)
 {
 	const char *key1 = "LOOP";
 	const char *key2 = "POINT=";
@@ -1669,7 +2014,7 @@ boolean I_LoadSong(char *data, size_t len)
 	// Find the OGG loop point.
 	audio.loop_point = 0.0f;
 
-	while ((UINT32)(p - data) < len)
+	while ((uint32_t)(p - data) < len)
 	{
 		if (fpclassify(audio.loop_point) == FP_ZERO && !strncmp(p, key1, key1len))
 		{
@@ -1727,8 +2072,8 @@ void I_UnloadSong(void)
 	}
 	if (audio.music != INVALID_HANDLE)
 	{
-		alDeleteSources(1, &audio.music);
-		alDeleteBuffers(BUFFERCOUNT, audio.musicbuffers);
+		TRY(alDeleteSources, 1, &audio.music);
+		TRY(alDeleteBuffers, BUFFERCOUNT, audio.musicbuffers);
 		for (size_t i = 0; i < BUFFERCOUNT; i++)
 			audio.musicbuffers[i] = INVALID_HANDLE;
 		audio.music = INVALID_HANDLE;
@@ -1737,7 +2082,7 @@ void I_UnloadSong(void)
 	}
 }
 
-boolean I_PlaySong(boolean looping)
+dboolean I_PlaySong(dboolean looping)
 {
 	LOCKAUDIO;
 
@@ -1773,6 +2118,8 @@ boolean I_PlaySong(boolean looping)
 	//if (!TRY(alSourcePlay, audio.music))
 		//return false;
 
+	TRY(alSourcei, audio.music, AL_SOURCE_RELATIVE, AL_TRUE);
+
 	audio.startplay = true;
 
 	return true;
@@ -1796,7 +2143,7 @@ void I_StopSong(void)
 		current_subsong = -1;
 #endif
 	if (audio.music != INVALID_HANDLE)
-		alSourceStop(audio.music);
+		TRY(alSourceStop, audio.music);
 
 	var_cleanup();
 }
@@ -1806,17 +2153,17 @@ void I_PauseSong(void)
 	LOCKAUDIO;
 
 	if (audio.music != INVALID_HANDLE)
-		alSourcePause(audio.music);
+		TRY(alSourcePause, audio.music);
 }
 
 void I_ResumeSong(void)
 {
 	LOCKAUDIO;
 
-	alSourcePlay(audio.music);
+	TRY(alSourcePlay, audio.music);
 }
 
-void I_SetMusicVolume(UINT8 volume)
+void I_SetMusicVolume(uint8_t volume)
 {
 	LOCKAUDIO;
 
@@ -1825,7 +2172,7 @@ void I_SetMusicVolume(UINT8 volume)
 		I_UpdateMusicVolume();
 }
 
-boolean I_SetSongTrack(INT32 track)
+dboolean I_SetSongTrack(int32_t track)
 {
 	LOCKAUDIO;
 
@@ -1885,7 +2232,7 @@ boolean I_SetSongTrack(INT32 track)
 void I_UpdateSongLagThreshold(void){}
 void I_UpdateSongLagConditions(void){}
 
-void I_SetInternalMusicVolume(UINT8 volume)
+void I_SetInternalMusicVolume(uint8_t volume)
 {
 	LOCKAUDIO;
 
@@ -1905,12 +2252,12 @@ void I_StopFadingSong(void)
 	// in var_cleanup()
 }
 
-boolean I_FadeSongFromVolume(UINT8 target_volume, UINT8 source_volume, UINT32 ms, void (*callback)(void))
+dboolean I_FadeSongFromVolume(uint8_t target_volume, uint8_t source_volume, uint32_t ms, void (*callback)(void))
 {
-	INT16 volume_delta;
+	int16_t volume_delta;
 
-	source_volume = std::min(source_volume, (UINT8)MAX_VOLUME);
-	volume_delta = (INT16)(target_volume - source_volume);
+	source_volume = std::min(source_volume, (uint8_t)MAX_VOLUME);
+	volume_delta = (int16_t)(target_volume - source_volume);
 
 	I_StopFadingSong();
 
@@ -1957,16 +2304,16 @@ boolean I_FadeSongFromVolume(UINT8 target_volume, UINT8 source_volume, UINT32 ms
 	return is_fading;
 }
 
-boolean I_FadeSong(UINT8 target_volume, UINT32 ms, void (*callback)(void))
+dboolean I_FadeSong(uint8_t target_volume, uint32_t ms, void (*callback)(void))
 {
 	return I_FadeSongFromVolume(target_volume, (internal_volume * 100.f), ms, callback);
 }
-boolean I_FadeOutStopSong(UINT32 ms)
+dboolean I_FadeOutStopSong(uint32_t ms)
 {
 	return I_FadeSongFromVolume(0, (internal_volume * 100.f), ms, &I_StopSong);
 }
 
-boolean I_FadeInPlaySong(UINT32 ms, boolean looping)
+dboolean I_FadeInPlaySong(uint32_t ms, dboolean looping)
 {
 	if (I_PlaySong(looping))
 		return I_FadeSongFromVolume(100, 0, ms, NULL);
@@ -2421,15 +2768,42 @@ void I_InitEFXArray(efx_t *efx)
 	RESET_EFFECT(eq.high_cutoff, EQUALIZER, HIGH_CUTOFF);
 }
 
+void I_RegisterSoundStuff(void)
+{
+	// al_sound.c
+	CV_RegisterVar(&cv_soundefx);
+	CV_RegisterVar(&cv_3dsound);
+	CV_RegisterVar(&cv_al_doppler);
+	CV_RegisterVar(&cv_al_speedofsound);
+	CV_RegisterVar(&cv_al_mindistance);
+	CV_RegisterVar(&cv_al_maxdistance);
+}
+
+dboolean I_3DSound(void)
+{
+	if (dedicated)
+		return false;
+
+	return cv_3dsound.value && splitscreen == 0;
+}
+
+void I_UpdateSpeedofSoundScale(fixed_t scale)
+{
+	if (dedicated)
+		return;
+
+	TRY(alSpeedOfSound,  FIXED_TO_FLOAT(FixedMul(cv_al_speedofsound.value, scale)));
+}
+
 #undef RESET_EFFECT
-#undef RESET_EFFECT_FVEC3
+#undef RESET_EFFECT_FVEC3d
 #undef VAL
 
 void I_UpdateAudioRecorder(void)
 {
-	LOCKAUDIO;
+	// LOCKAUDIO;
 
-	audio.av_recorder = g_av_recorder;
+	// audio.av_recorder = g_av_recorder;
 }
 
 #endif // defined(HAVE_OPENAL)

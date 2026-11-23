@@ -39,6 +39,7 @@
 #include "i_video.h" // rendermode
 #include "z_zone.h"
 #include "lua_script.h"
+#include "i_threads.h"
 
 #include <tracy/tracy/TracyC.h>
 
@@ -48,7 +49,7 @@
 
 #ifdef HAVE_VALGRIND
 #include "valgrind.h"
-static boolean Z_calloc = false;
+static dboolean Z_calloc = false;
 #endif
 
 #define ZONEID 0xa441d13d
@@ -56,14 +57,14 @@ static boolean Z_calloc = false;
 typedef struct memblock_s
 {
 	void **user;
-	INT32 tag; // purgelevel
-	UINT32 id; // Should be ZONEID
+	int32_t tag; // purgelevel
+	uint32_t id; // Should be ZONEID
 
 	size_t size; // including the header and blocks
 	size_t realsize; // size of real data only
 
 	const char *ownerfile;
-	INT32 ownerline;
+	int32_t ownerline;
 
 	struct memblock_s *next, *prev;
 } memblock_t;
@@ -72,8 +73,10 @@ typedef struct memblock_s
 #define MEMORY(x) (void *)((uintptr_t)(x) + sizeof(memblock_t) + ALIGNPAD)
 #define MEMBLOCK(x) (memblock_t *)((uintptr_t)(x) - ALIGNPAD - sizeof(memblock_t))
 
+static I_mutex alloc_mutex;
+
 // both the head and tail of the zone memory block list
-static memblock_t head;
+static memblock_t headlist[NUM_PURGETAGS];
 
 static constexpr size_t kLevelLargePoolBlockSize = sizeof(mobj_t);
 static constexpr size_t kLevelMedPoolBlockSize = sizeof(precipmobj_t);
@@ -102,11 +105,16 @@ static void Command_Memdump_f(void);
   */
 void Z_Init(void)
 {
-	UINT32 total, memfree;
+	uint32_t total, memfree;
+	size_t i;
 
-	memset(&head, 0x00, sizeof(head));
+	memset(&headlist, 0x00, sizeof(headlist));
 
-	head.next = head.prev = &head;
+
+	for (i = 0; i < NUM_PURGETAGS; i++)
+	{
+		headlist[i].next = headlist[i].prev = &headlist[i];
+	}
 
 	memfree = I_GetFreeMem(&total)>>20;
 	CONS_Printf("System memory: %uMB - Free: %uMB\n", total>>20, memfree);
@@ -128,12 +136,14 @@ void Z_Init(void)
   * 			These free functions also automatically check for NULL!
   * \sa Z_FreeTags
   */
-void Z_Free2(void *ptr, const char *file, INT32 line)
+void Z_Free2(void *ptr, const char *file, int32_t line)
 {
 	memblock_t *block;
 
 	if (ptr == NULL)
 		return;
+
+	I_lock_mutex(&alloc_mutex);
 
 /*
 // Sal: There's a print exactly like this just below?
@@ -168,6 +178,8 @@ void Z_Free2(void *ptr, const char *file, INT32 line)
 	block->prev->next = block->next;
 	block->next->prev = block->prev;
 	TracyCFree(block);
+	I_unlock_mutex(alloc_mutex);
+
 	free(block);
 }
 
@@ -188,7 +200,7 @@ static void *xm(size_t size)
 	if (p == NULL)
 	{
 		// Oh crumbs: we're out of heap. Try purging the cache and reallocating.
-		Z_FreeTags(PU_PURGELEVEL, INT32_MAX);
+		Z_FreeTags(PU_PURGELEVEL, NUM_PURGETAGS-1);
 		p = malloc(padedsize);
 
 		if (p == NULL)
@@ -212,8 +224,8 @@ static void *xm(size_t size)
   * \note You can pass Z_Malloc() a NULL user if the tag is less than PU_PURGELEVEL.
   * \sa Z_CallocAlign, Z_ReallocAlign
   */
-void *Z_Malloc2(size_t size, INT32 tag, void *user, INT32 alignbits,
-	const char *file, INT32 line)
+void *Z_Malloc2(size_t size, int32_t tag, void *user, int32_t alignbits,
+	const char *file, int32_t line)
 {
 	memblock_t *block;
 	void *ptr;
@@ -229,9 +241,11 @@ void *Z_Malloc2(size_t size, INT32 tag, void *user, INT32 alignbits,
 	ptr = MEMORY(block);
 	I_Assert((intptr_t)ptr % alignof (max_align_t) == 0);
 
-	block->next = head.next;
-	block->prev = &head;
-	head.next = block;
+	I_lock_mutex(&alloc_mutex);
+
+	block->next = headlist[tag].next;
+	block->prev = &headlist[tag];
+	headlist[tag].next = block;
 	block->next->prev = block;
 
 	block->tag = tag;
@@ -247,6 +261,8 @@ void *Z_Malloc2(size_t size, INT32 tag, void *user, INT32 alignbits,
 #endif
 
 	block->id = ZONEID;
+
+	I_unlock_mutex(alloc_mutex);
 
 	if (user != NULL)
 	{
@@ -273,7 +289,7 @@ void *Z_Malloc2(size_t size, INT32 tag, void *user, INT32 alignbits,
   * \note You can pass Z_Calloc() a NULL user if the tag is less than PU_PURGELEVEL.
   * \sa Z_MallocAlign, Z_ReallocAlign
   */
-void *Z_Calloc2(size_t size, INT32 tag, void *user, INT32 alignbits, const char *file, INT32 line)
+void *Z_Calloc2(size_t size, int32_t tag, void *user, int32_t alignbits, const char *file, int32_t line)
 {
 #ifdef HAVE_VALGRIND
 	Z_calloc = true;
@@ -297,7 +313,7 @@ void *Z_Calloc2(size_t size, INT32 tag, void *user, INT32 alignbits, const char 
   * \note You can pass Z_Realloc() a NULL user if the tag is less than PU_PURGELEVEL.
   * \sa Z_MallocAlign, Z_CallocAlign
   */
-void *Z_Realloc2(void *ptr, size_t size, INT32 tag, void *user, INT32 alignbits, const char *file, INT32 line)
+void *Z_Realloc2(void *ptr, size_t size, int32_t tag, void *user, int32_t alignbits, const char *file, int32_t line)
 {
 	void *rez;
 	memblock_t *block;
@@ -356,9 +372,10 @@ void *Z_Realloc2(void *ptr, size_t size, INT32 tag, void *user, INT32 alignbits,
   * \param lowtag The lowest tag to consider.
   * \param hightag The highest tag to consider.
   */
-void Z_FreeTags(INT32 lowtag, INT32 hightag)
+void Z_FreeTags(int32_t lowtag, int32_t hightag)
 {
 	memblock_t *block, *next;
+	int32_t i;
 	TracyCZone(__zone, true);
 
 	Z_CheckHeap(420);
@@ -374,11 +391,14 @@ void Z_FreeTags(INT32 lowtag, INT32 hightag)
 
 	{
 		TracyCZoneN(__zone, "Z_Free Blocks", true);
-		for (block = head.next; block != &head; block = next)
+		for (i = lowtag; i <= hightag; i++)
 		{
-			next = block->next; // get link before freeing
-			if (block->tag >= lowtag && block->tag <= hightag)
-			Z_Free(MEMORY(block));
+			for (block = headlist[i].next; block != &headlist[i]; block = next)
+			{
+				next = block->next; // get link before freeing
+
+				Z_Free(MEMORY(block));
+			}
 		}
 		TracyCZoneEnd(__zone);
 	}
@@ -391,22 +411,24 @@ void Z_FreeTags(INT32 lowtag, INT32 hightag)
   * \param hightag The highest tag to consider.
   * \param iterfunc The iterator function.
   */
-void Z_IterateTags(INT32 lowtag, INT32 hightag, boolean (*iterfunc)(void *))
+void Z_IterateTags(int32_t lowtag, int32_t hightag, dboolean (*iterfunc)(void *))
 {
 	memblock_t *block, *next;
 	TracyCZone(__zone, true);
+	int32_t i;
 
 	if (!iterfunc)
 		I_Error("Z_IterateTags: no iterator function was given");
 
-	for (block = head.next; block != &head; block = next)
+	for (i = lowtag; i <= hightag; i++)
 	{
-		next = block->next; // get link before possibly freeing
-
-		if (block->tag >= lowtag && block->tag <= hightag)
+		for (block = headlist[i].next; block != &headlist[i]; block = next)
 		{
+			next = block->next; // get link before possibly freeing
+
 			void *mem = MEMORY(block);
-			boolean free = iterfunc(mem);
+			dboolean free = iterfunc(mem);
+
 			if (free)
 				Z_Free(mem);
 		}
@@ -422,7 +444,7 @@ void Z_IterateTags(INT32 lowtag, INT32 hightag, boolean (*iterfunc)(void *))
 #define CLEANUPCOUNT 2000
 
 // number of function calls left before next cleanup
-static INT32 nextcleanup = CLEANUPCOUNT;
+static int32_t nextcleanup = CLEANUPCOUNT;
 
 /** This was in Z_Malloc, but was freeing data at
   * unsafe times. Now it is only called when it is safe
@@ -438,7 +460,7 @@ void Z_CheckMemCleanup(void)
 	if (nextcleanup-- == 0)
 	{
 		nextcleanup = CLEANUPCOUNT;
-		Z_FreeTags(PU_PURGELEVEL, INT32_MAX);
+		Z_FreeTags(PU_PURGELEVEL, NUM_PURGETAGS-1);
 	}
 }
 
@@ -448,62 +470,75 @@ void Z_CheckMemCleanup(void)
   * \param i Identifies from where in the code Z_CheckHeap was called.
   * \author Graue <graue@oceanbase.org>
   */
-void Z_CheckHeap(INT32 i)
+void Z_CheckHeap(int32_t i)
 {
 	memblock_t *block;
-	UINT32 blocknumon = 0;
+	uint32_t blocknumon = 0;
+	int32_t j;
 	void *given;
 	TracyCZone(__zone, true);
 
-	for (block = head.next; block != &head; block = block->next)
+	for (j = 0; j < NUM_PURGETAGS; j++)
 	{
-		blocknumon++;
-		given = MEMORY(block);
+		for (block = headlist[j].next; block != &headlist[j]; block = block->next)
+		{
+			blocknumon++;
+			given = MEMORY(block);
 #ifdef ZDEBUG
-		CONS_Debug(DBG_MEMORY, "block %u owned by %s:%d\n",
-			blocknumon, block->ownerfile, block->ownerline);
+			CONS_Debug(DBG_MEMORY, "block %u owned by %s:%d\n",
+				blocknumon, block->ownerfile, block->ownerline);
 #endif
 #ifdef HAVE_VALGRIND
-		if (RUNNING_ON_VALGRIND && !VALGRIND_MEMPOOL_EXISTS(block))
-		{
-			I_Error("Z_CheckHeap %d: block %u"
-				"(owned by %s:%d)"
-				" should not exist", i, blocknumon,
-				block->ownerfile, block->ownerline
-			);
-		}
+			if (RUNNING_ON_VALGRIND && !VALGRIND_MEMPOOL_EXISTS(block))
+			{
+				I_Error("Z_CheckHeap %d: block %u"
+					"(owned by %s:%d)"
+					" should not exist", i, blocknumon,
+					block->ownerfile, block->ownerline
+				);
+			}
 #endif
-		if (block->user != NULL && *(block->user) != given)
-		{
-			I_Error("Z_CheckHeap %d: block %u"
-				"(owned by %s:%d)"
-				" doesn't have a proper user", i, blocknumon,
-				block->ownerfile, block->ownerline
-			);
-		}
-		if (block->next->prev != block)
-		{
-			I_Error("Z_CheckHeap %d: block %u"
-				"(owned by %s:%d)"
-				" lacks proper backlink", i, blocknumon,
-				block->ownerfile, block->ownerline
-			);
-		}
-		if (block->prev->next != block)
-		{
-			I_Error("Z_CheckHeap %d: block %u"
-				"(owned by %s:%d)"
-				" lacks proper forward link", i, blocknumon,
-				block->ownerfile, block->ownerline
-			);
-		}
-		if (block->id != ZONEID)
-		{
-			I_Error("Z_CheckHeap %d: block %u"
-				"(owned by %s:%d)"
-				" have the wrong ID", i, blocknumon,
-				block->ownerfile, block->ownerline
-			);
+			if (block->user != NULL && *(block->user) != given)
+			{
+				I_Error("Z_CheckHeap %d: block %u"
+					"(owned by %s:%d)"
+					" doesn't have a proper user", i, blocknumon,
+					block->ownerfile, block->ownerline
+				);
+			}
+			if (block->next->prev != block)
+			{
+				I_Error("Z_CheckHeap %d: block %u"
+					"(owned by %s:%d)"
+					" lacks proper backlink", i, blocknumon,
+					block->ownerfile, block->ownerline
+				);
+			}
+			if (block->prev->next != block)
+			{
+				I_Error("Z_CheckHeap %d: block %u"
+					"(owned by %s:%d)"
+					" lacks proper forward link", i, blocknumon,
+					block->ownerfile, block->ownerline
+				);
+			}
+			if (block->id != ZONEID)
+			{
+				I_Error("Z_CheckHeap %d: block %u"
+					"(owned by %s:%d)"
+					" have the wrong ID", i, blocknumon,
+					block->ownerfile, block->ownerline
+				);
+			}
+
+			if (block->tag != j)
+			{
+				I_Error("Z_CheckHeap %d: block %u"
+					"(owned by %s:%d)"
+					" block is contained in the wrong headlist (got: %d expected: %d)", i, blocknumon,
+					block->ownerfile, block->ownerline , block->tag, j
+				);
+			}
 		}
 	}
 
@@ -522,9 +557,9 @@ void Z_CheckHeap(INT32 i)
   * \sa Z_SetUser
   */
 #ifdef PARANOIA
-void Z_ChangeTag2(void *ptr, INT32 tag, const char *file, INT32 line)
+void Z_ChangeTag2(void *ptr, int32_t tag, const char *file, int32_t line)
 #else
-void Z_ChangeTag(void *ptr, INT32 tag)
+void Z_ChangeTag(void *ptr, int32_t tag)
 #endif
 {
 	memblock_t *block;
@@ -542,6 +577,14 @@ void Z_ChangeTag(void *ptr, INT32 tag)
 		I_Error("Internal memory management error: "
 			"tried to make block purgable but it has no owner");
 
+	block->prev->next = block->next;
+	block->next->prev = block->prev;
+
+	block->next = headlist[tag].next;
+	block->prev = &headlist[tag];
+	headlist[tag].next = block;
+	block->next->prev = block;
+
 	block->tag = tag;
 }
 
@@ -553,7 +596,7 @@ void Z_ChangeTag(void *ptr, INT32 tag)
   * \sa Z_ChangeTag
   */
 #ifdef PARANOIA
-void Z_SetUser2(void *ptr, void **newuser, const char *file, INT32 line)
+void Z_SetUser2(void *ptr, void **newuser, const char *file, int32_t line)
 #else
 void Z_SetUser(void *ptr, void **newuser)
 #endif
@@ -588,16 +631,18 @@ void Z_SetUser(void *ptr, void **newuser)
   * \return Number of bytes currently allocated in the heap for the
   *         given tags.
   */
-size_t Z_TagsUsage(INT32 lowtag, INT32 hightag)
+size_t Z_TagsUsage(int32_t lowtag, int32_t hightag)
 {
 	size_t cnt = 0;
-	memblock_t *rover;
+	memblock_t *head; // why was this called rover before?????
+	int32_t i;
 
-	for (rover = head.next; rover != &head; rover = rover->next)
+	for (i = lowtag; i <= hightag; i++)
 	{
-		if (rover->tag < lowtag || rover->tag > hightag)
-			continue;
-		cnt += rover->size + sizeof *rover;
+		for (head = headlist[i].next; head != &headlist[i]; head = head->next)
+		{
+			cnt += head->size + sizeof *head;
+		}
 	}
 
 	return cnt;
@@ -612,11 +657,12 @@ size_t Z_TagsUsage(INT32 lowtag, INT32 hightag)
   */
 static void Command_Memfree_f(void)
 {
-	UINT32 freebytes, totalbytes;
+	uint32_t freebytes, totalbytes;
 
 	Z_CheckHeap(-1);
 	CONS_Printf("\x82%s", M_GetText("Memory Info\n"));
-	CONS_Printf(M_GetText("Total heap used        : %7s KB\n"), sizeu1(Z_TotalUsage()>>10));
+	CONS_Printf(M_GetText("Total heap used        : %7s KB\n"), sizeu1((Z_TotalUsage()>>10) + LUA_MemoryUsage()));
+	CONS_Printf(M_GetText("Lua                    : %7s KB\n"), sizeu1(LUA_MemoryUsage())); // No longer uses z_zone memory but for consistency keep it here
 	CONS_Printf(M_GetText("Static                 : %7s KB\n"), sizeu1(Z_TagUsage(PU_STATIC)>>10));
 	CONS_Printf(M_GetText("Static (sound)         : %7s KB\n"), sizeu1(Z_TagUsage(PU_SOUND)>>10));
 	CONS_Printf(M_GetText("Static (music)         : %7s KB\n"), sizeu1(Z_TagUsage(PU_MUSIC)>>10));
@@ -630,7 +676,7 @@ static void Command_Memfree_f(void)
 	CONS_Printf(M_GetText("Level (pooled)         : %7s KB\n"), sizeu1(Z_LevelPoolUsage()>>10));
 	CONS_Printf(M_GetText("Special thinker        : %7s KB\n"), sizeu1(Z_TagUsage(PU_LEVSPEC)>>10));
 	CONS_Printf(M_GetText("All purgable           : %7s KB\n"),
-		sizeu1(Z_TagsUsage(PU_PURGELEVEL, INT32_MAX)>>10));
+		sizeu1(Z_TagsUsage(PU_PURGELEVEL, NUM_PURGETAGS-1)>>10));
 
 #ifdef HWRENDER
 	if (rendermode == render_opengl)
@@ -657,21 +703,24 @@ static void Command_Memfree_f(void)
 static void Command_Memdump_f(void)
 {
 	memblock_t *block;
-	INT32 mintag = 0, maxtag = INT32_MAX;
-	INT32 i;
+	int32_t mintag = 0, maxtag = NUM_PURGETAGS-1;
+	int32_t check;
+	int32_t i;
 
-	if ((i = COM_CheckParm("-min")))
-		mintag = atoi(COM_Argv(i + 1));
+	if ((check = COM_CheckParm("-min")))
+		mintag = atoi(COM_Argv(check + 1));
 
-	if ((i = COM_CheckParm("-max")))
-		maxtag = atoi(COM_Argv(i + 1));
+	if ((check = COM_CheckParm("-max")))
+		maxtag = atoi(COM_Argv(check + 1));
 
-	for (block = head.next; block != &head; block = block->next)
-		if (block->tag >= mintag && block->tag <= maxtag)
+	for (i = mintag; i <= maxtag; i++)
+	{
+		for (block = headlist[i].next; block != &headlist[i]; block = block->next)
 		{
 			const char *filename = strrchr(block->ownerfile, PATHSEP[0]);
-			CONS_Printf("[%3d] %s (%s) bytes @ %s:%d\n", block->tag, sizeu1(block->size), sizeu2(block->realsize), filename ? filename + 1 : block->ownerfile, block->ownerline);
+			CONS_Printf("[%3d] %s (%s) bytes @ %s:%d tag: %d (%d)\n", block->tag, sizeu1(block->size), sizeu2(block->realsize), filename ? filename + 1 : block->ownerfile, block->ownerline, block->tag, i);
 		}
+	}
 }
 
 /** Creates a copy of a string.

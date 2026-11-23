@@ -99,7 +99,7 @@ t_splash_t *K_GetSplashByIndex(size_t checkIndex)
 --------------------------------------------------*/
 t_splash_t *K_GetSplashByName(const char *checkName)
 {
-	UINT32 checkHash = FNV1a_QuickCaseHash(checkName, TERRAIN_NAME_LEN);
+	uint32_t checkHash = FNV1a_QuickCaseHash(checkName, TERRAIN_NAME_LEN);
 	size_t i;
 
 	if (numSplashDefs == 0)
@@ -168,7 +168,7 @@ t_footstep_t *K_GetFootstepByIndex(size_t checkIndex)
 --------------------------------------------------*/
 t_footstep_t *K_GetFootstepByName(const char *checkName)
 {
-	UINT32 checkHash = FNV1a_QuickCaseHash(checkName, TERRAIN_NAME_LEN);
+	uint32_t checkHash = FNV1a_QuickCaseHash(checkName, TERRAIN_NAME_LEN);
 	size_t i;
 
 	if (numFootstepDefs == 0)
@@ -237,7 +237,7 @@ t_overlay_t *K_GetOverlayByIndex(size_t checkIndex)
 --------------------------------------------------*/
 t_overlay_t *K_GetOverlayByName(const char *checkName)
 {
-	UINT32 checkHash = FNV1a_QuickCaseHash(checkName, TERRAIN_NAME_LEN);
+	uint32_t checkHash = FNV1a_QuickCaseHash(checkName, TERRAIN_NAME_LEN);
 	size_t i;
 
 	if (numOverlayDefs == 0)
@@ -306,7 +306,7 @@ terrain_t *K_GetTerrainByIndex(size_t checkIndex)
 --------------------------------------------------*/
 terrain_t *K_GetTerrainByName(const char *checkName)
 {
-	UINT32 checkHash = FNV1a_QuickCaseHash(checkName, TERRAIN_NAME_LEN);
+	uint32_t checkHash = FNV1a_QuickCaseHash(checkName, TERRAIN_NAME_LEN);
 	size_t i;
 
 	if (numTerrainDefs > 0)
@@ -353,7 +353,7 @@ size_t K_GetDefaultTerrainID(void)
 --------------------------------------------------*/
 terrain_t *K_GetTerrainForTextureName(const char *checkName)
 {
-	UINT32 checkHash = FNV1a_QuickCaseHash(checkName, 8);
+	uint32_t checkHash = FNV1a_QuickCaseHash(checkName, 8);
 	size_t i;
 
 	if (numTerrainFloorDefs > 0)
@@ -381,7 +381,7 @@ terrain_t *K_GetTerrainForTextureName(const char *checkName)
 --------------------------------------------------*/
 size_t K_GetTerrainIDForTextureName(const char *checkName)
 {
-	UINT32 checkHash = FNV1a_QuickCaseHash(checkName, 8);
+	uint32_t checkHash = FNV1a_QuickCaseHash(checkName, 8);
 	size_t i;
 
 	if (numTerrainFloorDefs > 0)
@@ -403,11 +403,11 @@ size_t K_GetTerrainIDForTextureName(const char *checkName)
 }
 
 /*--------------------------------------------------
-	terrain_t *K_GetTerrainForTextureNum(INT32 textureNum)
+	terrain_t *K_GetTerrainForTextureNum(int32_t textureNum)
 
 		See header file for description.
 --------------------------------------------------*/
-terrain_t *K_GetTerrainForTextureNum(INT32 textureNum)
+terrain_t *K_GetTerrainForTextureNum(int32_t textureNum)
 {
 	if (textureNum >= 0 && textureNum < numtextures)
 	{
@@ -421,11 +421,11 @@ terrain_t *K_GetTerrainForTextureNum(INT32 textureNum)
 }
 
 /*--------------------------------------------------
-	terrain_t *K_GetTerrainForFlatNum(INT32 flatID)
+	terrain_t *K_GetTerrainForFlatNum(int32_t flatID)
 
 		See header file for description.
 --------------------------------------------------*/
-terrain_t *K_GetTerrainForFlatNum(INT32 flatID)
+terrain_t *K_GetTerrainForFlatNum(int32_t flatID)
 {
 	if (flatID < 0 || flatID >= (signed)numlevelflats)
 	{
@@ -437,11 +437,11 @@ terrain_t *K_GetTerrainForFlatNum(INT32 flatID)
 }
 
 /*--------------------------------------------------
-	void K_UpdateMobjTerrain(mobj_t *mo, INT32 flatID)
+	void K_UpdateMobjTerrain(mobj_t *mo, int32_t flatID)
 
 		See header file for description.
 --------------------------------------------------*/
-void K_UpdateMobjTerrain(mobj_t *mo, INT32 flatID)
+void K_UpdateMobjTerrain(mobj_t *mo, int32_t flatID)
 {
 	if (mo == NULL || P_MobjWasRemoved(mo) == true)
 	{
@@ -478,7 +478,7 @@ void K_UpdateMobjTerrain(mobj_t *mo, INT32 flatID)
 --------------------------------------------------*/
 static void K_SetTerrainFriction(mobj_t *mo)
 {
-	boolean isPlayer = false;
+	dboolean isPlayer = false;
 	fixed_t strength = mo->terrain->friction;
 	terrain_t *terrain = NULL;
 	fixed_t newFriction = INT32_MAX;
@@ -547,6 +547,112 @@ static void K_SetTerrainFriction(mobj_t *mo)
 	}
 }
 
+void K_ProcessSpringTerrainEffect(player_t *player, terrain_t *terrain)
+{
+	if (player == NULL || player->mo == NULL || terrain == NULL)
+	{
+		return;
+	}
+
+	mobj_t *mo = player->mo;
+
+	// Spring
+	if (terrain->springStrength)
+	{
+		sector_t *sector = player->mo->subsector->sector;
+
+		const pslope_t *slope;
+		angle_t angle = 0;
+
+		fixed_t co = FRACUNIT;
+		fixed_t si = 0;
+
+		// FIXME: come up with a better way to get the touched
+		// texture's slope to this function. At least this
+		// will work for 90% of scenarios...
+
+		if (player->mo->eflags & MFE_VERTICALFLIP)
+		{
+			if (player->mo->ceilingrover != NULL)
+			{
+				slope = *player->mo->ceilingrover->b_slope;
+			}
+			else
+			{
+				slope = sector->c_slope;
+			}
+		}
+		else
+		{
+			if (player->mo->floorrover != NULL)
+			{
+				slope = *player->mo->floorrover->t_slope;
+			}
+			else
+			{
+				slope = sector->f_slope;
+			}
+		}
+
+		if (slope && (terrain->pogoSpring == 0))
+		{
+			const angle_t fa = (slope->zangle >> ANGLETOFINESHIFT);
+
+			co = FINECOSINE(fa) * P_MobjFlip(player->mo);
+			si = -(FINESINE(fa));
+
+			angle = slope->xydirection;
+		}
+
+		// Kill heavy airdrop too so you don't get softlocked.
+		K_KillAirDrop(player, PAF_AIRDROP_HEAVY);
+
+		P_DoSpringRR(player->mo, mapobjectscale,
+					 FixedMul(terrain->springStrength, co),
+					 FixedMul(terrain->springStrength, si),
+					 angle);
+
+		sector->soundorg.z = player->mo->z;
+
+		if (terrain->pogoSpring == 0)
+			S_StartSound(&sector->soundorg, sfx_s3kb1); // Don't play two spring sounds at once thx!
+	}
+
+	if ((terrain->pogoSpring > 0) && terrain->springStrength) // Hack to allow spring strength to work with pogospring
+		mo->eflags &= ~MFE_SPRUNG;
+
+	// Pogospring panel
+	if (terrain->pogoSpring > 0 && !(mo->eflags & MFE_SPRUNG))
+	{
+		// I'm not including the "minimum scale" rant here again. Look at P_DoSpring for that.
+		// Just know this fixes things with Alt. Shrink.
+		fixed_t objscale = player->mo->scale;
+
+		if (K_IsAltShrunk(player))
+			objscale = max(player->mo->scale, mapobjectscale);
+
+		const fixed_t hscale = mapobjectscale + (mapobjectscale - objscale);
+		fixed_t minspeed = terrain->pogoSpringMin*hscale;
+		fixed_t maxspeed = terrain->pogoSpringMax*hscale;
+		angle_t pushangle = FixedHypot(player->mo->momx, player->mo->momy) ? R_PointToAngle2(0, 0, player->mo->momx, player->mo->momy) : player->mo->angle;
+
+		if (terrain->pogoSpring == 2)
+			player->pogospring = 2;
+		else
+			player->pogospring = 1;
+
+		if ((player->speed > maxspeed) && terrain->pogoSpring == 2) // Prevent overshooting jumps
+			P_InstaThrust(player->mo, pushangle, maxspeed);
+		else if (player->speed < minspeed) // Push forward to prevent getting stuck
+			P_InstaThrust(player->mo, pushangle, minspeed);
+
+		if (!terrain->springStrength)
+			K_DoPogoSpring(player->mo, 0, 1);
+		else
+			S_StartSound(player->mo, sfx_kc2f);
+	}
+}
+
 /*--------------------------------------------------
 	void K_ProcessTerrainEffect(mobj_t *mo)
 
@@ -605,7 +711,7 @@ void K_ProcessTerrainEffect(mobj_t *mo)
 	// Damage effects
 	if (terrain->damageType > 0)
 	{
-		UINT8 dmg = (terrain->damageType & 0xFF);
+		uint8_t dmg = (terrain->damageType & 0xFF);
 
 		if (dmg & DMG_FLIPOVER)
 		{
@@ -616,28 +722,23 @@ void K_ProcessTerrainEffect(mobj_t *mo)
 		P_DamageMobj(mo, NULL, NULL, 1, dmg);
 	}
 
-	// Sneaker panel
-	if (terrain->flags & TRF_SNEAKERPANEL)
-	{
-		if (player->floorboost == 0)
-			player->floorboost = 3;
-		else
-			player->floorboost = 2;
+	const panelcollide_t panelcoltype = K_GetPanelGrazeType();
 
-		K_DoSneaker(player, SNEAKERTYPE_PANEL);
-	}
-	
-	// WaterRun Panel
-	if (terrain->flags & TRF_WATERRUNPANEL)
+	if ((panelcoltype == PANELCOL_CENTER) || (panelcoltype == PANELCOL_GRAZE))
 	{
-		if (player->floorboost == 0)
-			player->floorboost = 3;
-		else
-			player->floorboost = 2;
+		// Sneaker panel
+		if (terrain->flags & TRF_SNEAKERPANEL)
+		{
+			K_DoSneakerPanel(player, false);
+		}
 
-		K_DoSneaker(player, SNEAKERTYPE_WATERPANEL);
+		// WaterRun Panel
+		if (terrain->flags & TRF_WATERRUNPANEL)
+		{
+			K_DoSneakerPanel(player, true);
+		}
 	}
-	
+
 	// Speed pad
 	if (terrain->speedPad > 0)
 	{
@@ -704,94 +805,9 @@ void K_ProcessTerrainEffect(mobj_t *mo)
 		}
 	}
 
-	// Spring
-	if (terrain->springStrength)
+	if ((panelcoltype == PANELCOL_CENTER) || (panelcoltype == PANELCOL_GRAZE))
 	{
-		sector_t *sector = player->mo->subsector->sector;
-
-		const pslope_t *slope;
-		angle_t angle = 0;
-
-		fixed_t co = FRACUNIT;
-		fixed_t si = 0;
-
-		// FIXME: come up with a better way to get the touched
-		// texture's slope to this function. At least this
-		// will work for 90% of scenarios...
-
-		if (player->mo->eflags & MFE_VERTICALFLIP)
-		{
-			if (player->mo->ceilingrover != NULL)
-			{
-				slope = *player->mo->ceilingrover->b_slope;
-			}
-			else
-			{
-				slope = sector->c_slope;
-			}
-		}
-		else
-		{
-			if (player->mo->floorrover != NULL)
-			{
-				slope = *player->mo->floorrover->t_slope;
-			}
-			else
-			{
-				slope = sector->f_slope;
-			}
-		}
-
-		if (slope && (terrain->pogoSpring == 0))
-		{
-			const angle_t fa = (slope->zangle >> ANGLETOFINESHIFT);
-
-			co = FINECOSINE(fa) * P_MobjFlip(player->mo);
-			si = -(FINESINE(fa));
-
-			angle = slope->xydirection;
-		}
-
-		P_DoSpringRR(player->mo, mapobjectscale,
-				FixedMul(terrain->springStrength, co),
-				FixedMul(terrain->springStrength, si),
-				angle);
-
-		sector->soundorg.z = player->mo->z;
-		
-		if (terrain->pogoSpring == 0)
-			S_StartSound(&sector->soundorg, sfx_s3kb1); // Don't play two spring sounds at once thx!
-	}
-	
-	if ((terrain->pogoSpring > 0) && terrain->springStrength) // Hack to allow spring strength to work with pogospring
-		mo->eflags &= ~MFE_SPRUNG;
-	
-	// Pogospring panel
-	if (terrain->pogoSpring > 0 && !(mo->eflags & MFE_SPRUNG))
-	{
-		// I'm not including the "minimum scale" rant here again. Look at P_DoSpring for that.
-		// Just know this fixes things with Alt. Shrink.
-		const fixed_t objscale = max(player->mo->scale, mapobjectscale);
-
-		const fixed_t hscale = mapobjectscale + (mapobjectscale - objscale);
-		fixed_t minspeed = terrain->pogoSpringMin*hscale;
-		fixed_t maxspeed = terrain->pogoSpringMax*hscale;
-		angle_t pushangle = FixedHypot(player->mo->momx, player->mo->momy) ? R_PointToAngle2(0, 0, player->mo->momx, player->mo->momy) : player->mo->angle;
-
-		if (terrain->pogoSpring == 2)
-			player->pogospring = 2;
-		else
-			player->pogospring = 1;
-		
-		if ((player->speed > maxspeed) && terrain->pogoSpring == 2) // Prevent overshooting jumps
-			P_InstaThrust(player->mo, pushangle, maxspeed);
-		else if (player->speed < minspeed) // Push forward to prevent getting stuck
-			P_InstaThrust(player->mo, pushangle, minspeed);
-		
-		if (!terrain->springStrength)
-			K_DoPogoSpring(player->mo, 0, 1);
-		else
-			S_StartSound(player->mo, sfx_kc2f);
+		K_ProcessSpringTerrainEffect(player, terrain);
 	}
 
 	// (Offroad is handled elsewhere!)
@@ -813,7 +829,7 @@ void K_ProcessTerrainEffect(mobj_t *mo)
 --------------------------------------------------*/
 static void K_SpawnSplashParticles(mobj_t *mo, t_splash_t *s, fixed_t impact)
 {
-	const UINT8 numParticles = s->numParticles;
+	const uint8_t numParticles = s->numParticles;
 	const angle_t particleSpread = ANGLE_MAX / numParticles;
 
 	fixed_t momH = INT32_MAX;
@@ -835,18 +851,18 @@ static void K_SpawnSplashParticles(mobj_t *mo, t_splash_t *s, fixed_t impact)
 		if (numParticles == 1)
 		{
 			// Random angle.
-			pushAngle = P_RandomRange(0, ANGLE_MAX);
+			pushAngle = P_RandomRange(PR_TERRAIN, 0, ANGLE_MAX);
 		}
 
 		if (s->spread > 0)
 		{
-			xOff = P_RandomRange(-s->spread / FRACUNIT, s->spread / FRACUNIT) * FRACUNIT;
-			yOff = P_RandomRange(-s->spread / FRACUNIT, s->spread / FRACUNIT) * FRACUNIT;
+			xOff = P_RandomRange(PR_TERRAIN, -s->spread / FRACUNIT, s->spread / FRACUNIT) * FRACUNIT;
+			yOff = P_RandomRange(PR_TERRAIN, -s->spread / FRACUNIT, s->spread / FRACUNIT) * FRACUNIT;
 		}
 
 		if (s->cone > 0)
 		{
-			pushAngle += P_RandomRange(-s->cone / ANG1, s->cone / ANG1) * ANG1;
+			pushAngle += P_RandomRange(PR_TERRAIN, -s->cone / ANG1, s->cone / ANG1) * ANG1;
 		}
 
 		dust = P_SpawnMobjFromMobj(
@@ -884,6 +900,12 @@ static void K_SpawnSplashParticles(mobj_t *mo, t_splash_t *s, fixed_t impact)
 		if (s->sfx != sfx_None)
 		{
 			S_StartSound(mo, s->sfx);
+
+			if (mo->player)
+			{
+				// We already have a landing sound for this surface, don't do gravstrech landing sound
+				mo->slamsoundtimer = TICRATE;
+			}
 		}
 	}
 }
@@ -973,7 +995,7 @@ static void K_SpawnFootstepParticle(mobj_t *mo, t_footstep_t *fs, tic_t timer)
 
 	if (mo->player != NULL)
 	{
-		boolean karmabomb = ((gametypes[gametype]->rules & GTR_BUMPERS) && mo->player->bumper <= 0);
+		dboolean karmabomb = ((gametypes[gametype]->rules & GTR_BUMPERS) && mo->player->bumper <= 0);
 		tireAngle = (mo->player->drawangle + ANGLE_180);
 		speedValue = K_GetKartSpeedFromStat(mo->player->kartspeed, karmabomb, mo->player->kartmagnet.factor);
 	}
@@ -996,20 +1018,20 @@ static void K_SpawnFootstepParticle(mobj_t *mo, t_footstep_t *fs, tic_t timer)
 	if (((timer / fs->frequency) / 2) & 1)
 	{
 		tireAngle -= ANGLE_45;
-		tireAngle -= P_RandomRange(0, fs->cone / ANG1) * ANG1;
-		pushAngle -= P_RandomRange(0, fs->cone / ANG1) * ANG1;
+		tireAngle -= P_RandomRange(PR_TERRAIN, 0, fs->cone / ANG1) * ANG1;
+		pushAngle -= P_RandomRange(PR_TERRAIN, 0, fs->cone / ANG1) * ANG1;
 	}
 	else
 	{
 		tireAngle += ANGLE_45;
-		tireAngle += P_RandomRange(0, fs->cone / ANG1) * ANG1;
-		pushAngle += P_RandomRange(0, fs->cone / ANG1) * ANG1;
+		tireAngle += P_RandomRange(PR_TERRAIN, 0, fs->cone / ANG1) * ANG1;
+		pushAngle += P_RandomRange(PR_TERRAIN, 0, fs->cone / ANG1) * ANG1;
 	}
 
 	if (fs->spread > 0)
 	{
-		xOff = P_RandomRange(-fs->spread / FRACUNIT, fs->spread / FRACUNIT) * FRACUNIT;
-		yOff = P_RandomRange(-fs->spread / FRACUNIT, fs->spread / FRACUNIT) * FRACUNIT;
+		xOff = P_RandomRange(PR_TERRAIN, -fs->spread / FRACUNIT, fs->spread / FRACUNIT) * FRACUNIT;
+		yOff = P_RandomRange(PR_TERRAIN, -fs->spread / FRACUNIT, fs->spread / FRACUNIT) * FRACUNIT;
 	}
 
 	dust = P_SpawnMobjFromMobj(
@@ -1147,7 +1169,7 @@ static void K_CleanupTerrainOverlay(mobj_t *mo)
 }
 
 /*--------------------------------------------------
-	static boolean K_InitTerrainOverlay(mobj_t *mo)
+	static dboolean K_InitTerrainOverlay(mobj_t *mo)
 
 		Creates a new terrain overlay for an object.
 
@@ -1157,7 +1179,7 @@ static void K_CleanupTerrainOverlay(mobj_t *mo)
 	Return:-
 		true if successful, otherwise false.
 --------------------------------------------------*/
-static boolean K_InitTerrainOverlay(mobj_t *mo)
+static dboolean K_InitTerrainOverlay(mobj_t *mo)
 {
 	mobj_t *new = P_SpawnMobjFromMobj(mo, 0, 0, 0, MT_OVERLAY);
 
@@ -1185,7 +1207,7 @@ static boolean K_InitTerrainOverlay(mobj_t *mo)
 --------------------------------------------------*/
 static t_overlay_action_t K_DesiredTerrainOverlayAction(mobj_t *mo)
 {
-	const boolean moving = (P_AproxDistance(mo->momx, mo->momy) >= (mo->scale >> 1));
+	const dboolean moving = (P_AproxDistance(mo->momx, mo->momy) >= (mo->scale >> 1));
 
 	if (moving == true)
 	{
@@ -1321,12 +1343,12 @@ void K_UpdateTerrainOverlay(mobj_t *mo)
 		fixed_t speedDiv = FRACUNIT + FixedMul(FixedDiv(speed, maxSpeed), o->speed);
 		tic_t animSpeed = max(FixedDiv(mo->state->tics, speedDiv), 1);
 
-		mo->tics = min(mo->tics, (INT32)animSpeed);
+		mo->tics = min(mo->tics, (int32_t)animSpeed);
 	}
 }
 
 /*--------------------------------------------------
-	static void K_FlagBoolean(UINT32 *inputFlags, UINT32 newFlag, char *val)
+	static void K_FlagBoolean(uint32_t *inputFlags, uint32_t newFlag, char *val)
 
 		Sets a flag to true or false depending on
 		the string input.
@@ -1339,7 +1361,7 @@ void K_UpdateTerrainOverlay(mobj_t *mo)
 	Return:-
 		None
 --------------------------------------------------*/
-static void K_FlagBoolean(UINT32 *inputFlags, UINT32 newFlag, char *val)
+static void K_FlagBoolean(uint32_t *inputFlags, uint32_t newFlag, char *val)
 {
 	if (fasticmp(val, "true"))
 	{
@@ -1447,7 +1469,7 @@ static void K_ParseSplashParameter(size_t i, char *param, char *val)
 	}
 	else if (fasticmp(param, "numParticles"))
 	{
-		splash->numParticles = (UINT8)atoi(val);
+		splash->numParticles = (uint8_t)atoi(val);
 	}
 }
 
@@ -1674,12 +1696,12 @@ static void K_TerrainDefaults(terrain_t *terrain)
 }
 
 /*--------------------------------------------------
-	boolean K_TerrainHasAffect(terrain_t *terrain, boolean badonly, boolean followmaprules)
+	dboolean K_TerrainHasAffect(terrain_t *terrain, dboolean badonly, dboolean followmaprules)
 
 		See header file for description.
 --------------------------------------------------*/
 
-boolean K_TerrainHasAffect(terrain_t *terrain, boolean badonly, boolean followmaprules)
+dboolean K_TerrainHasAffect(terrain_t *terrain, dboolean badonly, dboolean followmaprules)
 {
 	if (followmaprules && !K_AffectingTerrainActive())
 		return false;
@@ -1756,23 +1778,23 @@ static void K_ParseTerrainParameter(size_t i, char *param, char *val)
 	}
 	else if (fasticmp(param, "offroad"))
 	{
-		terrain->offroad = (UINT8)get_number(val); // offroad strength enum?
+		terrain->offroad = (uint8_t)get_number(val); // offroad strength enum?
 	}
 	else if (fasticmp(param, "damageType"))
 	{
-		terrain->damageType = (INT16)get_number(val);
+		terrain->damageType = (int16_t)get_number(val);
 	}
 	else if (fasticmp(param, "pogoSpring"))
 	{
-		terrain->pogoSpring = (UINT8)get_number(val);
+		terrain->pogoSpring = (uint8_t)get_number(val);
 	}
 	else if (fasticmp(param, "pogoMinSpeed") || fasticmp(param, "pogoSpringMinSpeed"))
 	{
-		terrain->pogoSpringMin = (UINT8)get_number(val);
+		terrain->pogoSpringMin = (uint8_t)get_number(val);
 	}
 	else if (fasticmp(param, "pogoMaxSpeed") || fasticmp(param, "pogoSpringMaxSpeed"))
 	{
-		terrain->pogoSpringMax = (UINT8)get_number(val);
+		terrain->pogoSpringMax = (uint8_t)get_number(val);
 	}
 	else if (fasticmp(param, "speedPad"))
 	{
@@ -1859,7 +1881,7 @@ static void K_NewTerrainFloorDefs(void)
 }
 
 /*--------------------------------------------------
-	static boolean K_DoTERRAINLumpParse(size_t num, void (*parser)(UINT32, char *, char *))
+	static dboolean K_DoTERRAINLumpParse(size_t num, void (*parser)(uint32_t, char *, char *))
 
 		Runs another parser function for the TERRAIN
 		lump, handling the nitty-gritty parts of the
@@ -1872,7 +1894,7 @@ static void K_NewTerrainFloorDefs(void)
 	Return:-
 		false if any errors occured, otherwise true.
 --------------------------------------------------*/
-static boolean K_DoTERRAINLumpParse(size_t num, void (*parser)(size_t, char *, char *))
+static dboolean K_DoTERRAINLumpParse(size_t num, void (*parser)(size_t, char *, char *))
 {
 	char *param, *val;
 
@@ -1908,7 +1930,7 @@ static boolean K_DoTERRAINLumpParse(size_t num, void (*parser)(size_t, char *, c
 }
 
 /*--------------------------------------------------
-	static boolean K_TERRAINLumpParser(char *data, size_t size)
+	static dboolean K_TERRAINLumpParser(char *data, size_t size)
 
 		Parses inputted lump data as a TERRAIN lump.
 
@@ -1919,16 +1941,16 @@ static boolean K_DoTERRAINLumpParse(size_t num, void (*parser)(size_t, char *, c
 	Return:-
 		false if any errors occured, otherwise true.
 --------------------------------------------------*/
-static boolean K_TERRAINLumpParser(char *data, size_t size)
+static dboolean K_TERRAINLumpParser(char *data, size_t size)
 {
 	char *tkn = M_GetToken(data);
-	UINT32 tknHash = 0;
+	uint32_t tknHash = 0;
 	size_t pos = 0;
 	size_t i;
 
 	while (tkn && (pos = M_GetTokenPos()) < size)
 	{
-		boolean valid = true;
+		dboolean valid = true;
 
 		// Avoid anything inside bracketed stuff, only look for external keywords.
 		if (fastcmp(tkn, "{") || fastcmp(tkn, "}"))
@@ -2161,7 +2183,7 @@ static boolean K_TERRAINLumpParser(char *data, size_t size)
 							f->terrainID = K_GetTerrainHeapIndex(t);
 							CONS_Printf("Texture '%s' set to Terrain '%s'\n", f->textureName, tkn);
 
-							INT32 tex = R_CheckTextureNumForName(f->textureName, TEXTURETYPE_TEXTURE);
+							int32_t tex = R_CheckTextureNumForName(f->textureName, TEXTURETYPE_TEXTURE);
 
 							if (tex == -1)
 							{
@@ -2291,29 +2313,29 @@ static boolean K_TERRAINLumpParser(char *data, size_t size)
 }
 
 /*--------------------------------------------------
-	void K_InitTerrainPwad(UINT16 wadNum)
+	void K_InitTerrainPwad(uint16_t wadNum)
 
 		See header file for description.
 --------------------------------------------------*/
-boolean K_InitTerrainPwad(UINT16 wadNum)
+dboolean K_InitTerrainPwad(uint16_t wadNum)
 {
-	UINT16 lumpNum;
+	uint16_t lumpNum;
 	lumpinfo_t *lump_p = wadfiles[wadNum]->lumpinfo;
-	boolean terrainLoaded = false;
+	dboolean terrainLoaded = false;
 
 	// Iterate through all lumps and compare the name individually.
 	// In PK3 files, you can potentially have multiple TERRAIN differentiated by
 	// their file extension.
 	for (lumpNum = 0; lumpNum < wadfiles[wadNum]->numlumps; lumpNum++, lump_p++)
 	{
-		UINT8 *data;
+		uint8_t *data;
 
 		if (memcmp(lump_p->name, "TERRAIN", 8) != 0)
 		{
 			continue;
 		}
 
-		data = (UINT8 *)W_CacheLumpNumPwad(wadNum, lumpNum, PU_STATIC);
+		data = (uint8_t *)W_CacheLumpNumPwad(wadNum, lumpNum, PU_STATIC);
 
 		// If that didn't exist, we have nothing to do here.
 		if (data == NULL)
@@ -2328,8 +2350,7 @@ boolean K_InitTerrainPwad(UINT16 wadNum)
 			size_t nameLength = strlen(wadfiles[wadNum]->filename) + 1 + strlen(lump_p->fullname); // length of file name, '|', and lump name
 			char *name = malloc(nameLength + 1);
 
-			sprintf(name, "%s|%s", wadfiles[wadNum]->filename, lump_p->fullname);
-			name[nameLength] = '\0';
+			snprintf(name, nameLength + 1, "%s|%s", wadfiles[wadNum]->filename, lump_p->fullname);
 
 			size = W_LumpLengthPwad(wadNum, lumpNum);
 
@@ -2364,7 +2385,7 @@ boolean K_InitTerrainPwad(UINT16 wadNum)
 --------------------------------------------------*/
 void K_InitTerrain(void)
 {
-	INT32 wadNum;
+	int32_t wadNum;
 
 	for (wadNum = 0; wadNum < numwadfiles; wadNum++)
 	{
@@ -2373,10 +2394,10 @@ void K_InitTerrain(void)
 }
 
 // Map header toggle for Affecting Terrain Defs.
-boolean K_AffectingTerrainActive(void)
+dboolean K_AffectingTerrainActive(void)
 {
 	const mapheader_t *mapheader = mapheaderinfo[gamemap - 1];
-	boolean value = false;
+	dboolean value = false;
 
 	if (mapnamespace == MNS_RINGRACERS)
 		return true;

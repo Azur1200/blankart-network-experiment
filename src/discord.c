@@ -50,7 +50,7 @@ discordRequest_t *discordRequestList = NULL;
 
 size_t g_discord_skins = 0;
 
-static char self_ip[IP_SIZE];
+static char self_ip[IP_SIZE+1];
 
 /*--------------------------------------------------
  *	const char *DRPC_HideUsername(const char *input)
@@ -73,7 +73,7 @@ const char *DRPC_HideUsername(const char *input)
 	return buffer;
 }
 
-boolean drpc_init = false;
+dboolean drpc_init = false;
 
 /*--------------------------------------------------
 	static char *DRPC_XORIPString(const char *input)
@@ -84,9 +84,9 @@ boolean drpc_init = false;
 --------------------------------------------------*/
 static char *DRPC_XORIPString(const char *input)
 {
-	const UINT8 xor[IP_SIZE] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21};
+	const uint8_t xor[IP_SIZE] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21};
 	char *output = malloc(sizeof(char) * (IP_SIZE+1));
-	UINT8 i;
+	uint8_t i;
 
 	for (i = 0; i < IP_SIZE; i++)
 	{
@@ -192,7 +192,7 @@ static void DRPC_HandleJoin(const char *secret)
 }
 
 /*--------------------------------------------------
-	static boolean DRPC_InvitesAreAllowed(void)
+	static dboolean DRPC_InvitesAreAllowed(void)
 
 		Determines whenever or not invites or
 		ask to join requests are allowed.
@@ -203,7 +203,7 @@ static void DRPC_HandleJoin(const char *secret)
 	Return:-
 		true if invites are allowed, false otherwise.
 --------------------------------------------------*/
-static boolean DRPC_InvitesAreAllowed(void)
+static dboolean DRPC_InvitesAreAllowed(void)
 {
 	if (!Playing())
 	{
@@ -342,7 +342,7 @@ void DRPC_RemoveRequest(discordRequest_t *removeRequest)
 }
 
 #ifdef _DEBUG
-static boolean comregistered = false;
+static dboolean comregistered = false;
 static void COM_DiscordTest_f(void)
 {
 	DiscordUser test = {
@@ -414,7 +414,7 @@ static void Discordrp_OnChange(void)
 }
 
 /*--------------------------------------------------
-	static void DRPC_GotServerIP(UINT32 address)
+	static void DRPC_GotServerIP(uint32_t address)
 
 		Callback triggered by successful STUN response.
 
@@ -424,10 +424,10 @@ static void Discordrp_OnChange(void)
 	Return:-
 		None
 --------------------------------------------------*/
-static void DRPC_GotServerIP(UINT32 address)
+static void DRPC_GotServerIP(uint32_t address)
 {
 	const unsigned char * p = (const unsigned char *)&address;
-	sprintf(self_ip, "%u.%u.%u.%u:%u", p[0], p[1], p[2], p[3], current_port);
+	snprintf(self_ip, IP_SIZE+1, "%u.%u.%u.%u:%u", p[0], p[1], p[2], p[3], current_port);
 	DRPC_UpdatePresence();
 }
 
@@ -499,7 +499,8 @@ void DRPC_UpdatePresence(void)
 	char charimg[4+SKINNAMESIZE+2];
 	char charname[11+SKINNAMESIZE+1];
 
-	boolean joinSecretSet = false;
+	dboolean joinSecretSet = false;
+	char *clientJoinSecret = NULL;
 
 	DiscordRichPresence discordPresence;
 	memset(&discordPresence, 0, sizeof(discordPresence));
@@ -539,7 +540,8 @@ void DRPC_UpdatePresence(void)
 			// Grab the host's IP for joining.
 			if ((join = DRPC_GetServerIP()) != NULL)
 			{
-				discordPresence.joinSecret = DRPC_XORIPString(join);
+				clientJoinSecret = DRPC_XORIPString(join);
+				discordPresence.joinSecret = clientJoinSecret;
 				joinSecretSet = true;
 			}
 			else
@@ -722,8 +724,8 @@ void DRPC_UpdatePresence(void)
 				NULL
 			};
 
-			boolean customMap = true;
-			UINT16 checkMap = 0;
+			dboolean customMap = true;
+			uint16_t checkMap = 0;
 
 			// Map image
 			while (supportedMaps[checkMap] != NULL)
@@ -792,7 +794,7 @@ void DRPC_UpdatePresence(void)
 		// Character image
 		if ((unsigned)players[consoleplayer].skin < g_discord_skins) // Supported skins
 		{
-			snprintf(charimg, 22, "char_%s", skins[ players[consoleplayer].skin ].name);
+			snprintf(charimg, 22, "char_%s", skins[ players[consoleplayer].skin ]->name);
 			discordPresence.smallImageKey = charimg;
 		}
 		else
@@ -801,7 +803,7 @@ void DRPC_UpdatePresence(void)
 			discordPresence.smallImageKey = "charcustom";
 		}
 
-		snprintf(charname, 28, "Character: %s", skins[players[consoleplayer].skin].realname);
+		snprintf(charname, 28, "Character: %s", skins[players[consoleplayer].skin]->realname);
 		discordPresence.smallImageText = charname; // Character name
 	}
 
@@ -812,6 +814,7 @@ void DRPC_UpdatePresence(void)
 	}
 
 	Discord_UpdatePresence(&discordPresence);
+	free(clientJoinSecret);
 }
 
 #endif // HAVE_DISCORDRPC

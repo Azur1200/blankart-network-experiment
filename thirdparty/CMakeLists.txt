@@ -10,19 +10,17 @@ endmacro()
 #endif()
 
 if(NOT "${SRB2_CONFIG_SYSTEM_LIBRARIES}")
+	include("cpm-zlib-ng.cmake")
 	if (NOT SRB2_CONFIG_DEDICATED)
 		include("cpm-sdl3.cmake")
 		include("cpm-openmpt.cmake")
 		include("cpm-libgme.cmake")
 		include("cpm-openal-soft.cmake")
-		include("cpm-libsndfile.cmake")
-
 		include("cpm-libvpx.cmake")
 		include("cpm-ogg.cmake") # libvorbis depends
 		include("cpm-libvorbis.cmake")
-		include("cpm-libsndfile.cmake")
+		#include("cpm-libsndfile.cmake")
 	endif()
-	include("cpm-zlib-ng.cmake")
 	include("cpm-png.cmake")
 	include("cpm-curl.cmake")
 endif()
@@ -32,6 +30,11 @@ include("cpm-libyuv.cmake")
 
 if(SRB2_CONFIG_ENABLE_DISCORDRPC)
 	add_subdirectory(discord-rpc)
+endif()
+
+if (NOT SRB2_CONFIG_DEDICATED)
+	include("cpm-imgui.cmake")
+	add_subdirectory(stb_rect_pack)
 endif()
 
 add_subdirectory(tracy)

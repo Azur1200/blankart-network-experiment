@@ -1,13 +1,14 @@
 # Declare SDL3 interface sources
 
 target_sources(BLANKART PRIVATE
-	ogl_sdl.c
+	ogl_sdl.cpp
 	i_threads.c
 	i_net.c
 	i_gamepad.c
 	i_system.cpp
 	i_main.c
 	i_video.cpp
+	i_imgui.cpp
 	dosstr.c
 	endtxt.c
 	hwsym_sdl.c
@@ -59,9 +60,9 @@ if("${CMAKE_SYSTEM_NAME}" MATCHES Windows)
 	target_link_libraries(BLANKART PRIVATE
 		ws2_32
 	)
-	target_compile_options(BLANKART PRIVATE
-		-U_WINDOWS
-	)
+	#target_compile_options(BLANKART PRIVATE
+	#	-U_WINDOWS
+	#)
 endif()
 
 find_package(SDL3 CONFIG REQUIRED)
@@ -124,6 +125,10 @@ else()
 			)
 		endif()
 	endif()
+endif()
+
+if(${SRB2_HAVE_LIBBACKTRACE})
+		target_link_libraries(BLANKART PRIVATE ${LIBBACKTRACE_LIBRARIES})
 endif()
 
 # Mac bundle fixup

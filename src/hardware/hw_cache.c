@@ -36,8 +36,8 @@
 #include "../r_sky.h"
 #include "../p_local.h"
 
-INT32 patchformat = GL_TEXFMT_AP_88; // use alpha for holes
-INT32 textureformat = GL_TEXFMT_P_8; // use chromakey for hole
+int32_t patchformat = GL_TEXFMT_AP_88; // use alpha for holes
+int32_t textureformat = GL_TEXFMT_P_8; // use chromakey for hole
 
 RGBA_t mapPalette[256] = {0}; // the palette for the currently loaded level or menu etc.
 
@@ -47,7 +47,7 @@ RGBA_t *HWR_GetTexturePalette(void)
 	return HWR_ShouldUsePaletteRendering() ? mapPalette : pLocalPalette;
 }
 
-static INT32 format2bpp(GLTextureFormat_t format)
+static int32_t format2bpp(GLTextureFormat_t format)
 {
 	if (format == GL_TEXFMT_RGBA)
 		return 4;
@@ -60,23 +60,23 @@ static INT32 format2bpp(GLTextureFormat_t format)
 // This code was originally placed directly in HWR_DrawPatchInCache.
 // It is now split from it for my sanity! (and the sanity of others)
 // -- Monster Iestyn (13/02/19)
-static void HWR_DrawColumnInCache(const column_t *patchcol, UINT8 *block, GLMipmap_t *mipmap,
-								INT32 pblockheight, INT32 blockmodulo,
+static void HWR_DrawColumnInCache(const column_t *patchcol, uint8_t *block, GLMipmap_t *mipmap,
+								int32_t pblockheight, int32_t blockmodulo,
 								fixed_t yfracstep, fixed_t scale_y,
-								texpatch_t *originPatch, INT32 patchheight,
-								INT32 bpp, RGBA_t *palette)
+								texpatch_t *originPatch, int32_t patchheight,
+								int32_t bpp, RGBA_t *palette)
 {
 	fixed_t yfrac, position, count;
-	UINT8 *dest;
-	const UINT8 *source;
-	INT32 topdelta, prevdelta = -1;
-	INT32 originy = 0;
+	uint8_t *dest;
+	const uint8_t *source;
+	int32_t topdelta, prevdelta = -1;
+	int32_t originy = 0;
 
 	// for writing a pixel to dest
 	RGBA_t colortemp;
-	UINT8 alpha;
-	UINT8 texel;
-	UINT16 texelu16;
+	uint8_t alpha;
+	uint8_t texel;
+	uint16_t texelu16;
 
 	(void)patchheight; // This parameter is unused
 
@@ -89,7 +89,7 @@ static void HWR_DrawColumnInCache(const column_t *patchcol, UINT8 *block, GLMipm
 		if (topdelta <= prevdelta)
 			topdelta += prevdelta;
 		prevdelta = topdelta;
-		source = (const UINT8 *)patchcol + 3;
+		source = (const uint8_t *)patchcol + 3;
 		count  = ((patchcol->length * scale_y) + (FRACUNIT/2)) >> FRACBITS;
 		position = originy + topdelta;
 
@@ -133,24 +133,24 @@ static void HWR_DrawColumnInCache(const column_t *patchcol, UINT8 *block, GLMipm
 				case 2 : // uhhhhhhhh..........
 						 if ((originPatch != NULL) && (originPatch->style != AST_COPY))
 							 texel = ASTBlendPaletteIndexes(*(dest+1), texel, originPatch->style, originPatch->alpha);
-						 texelu16 = (UINT16)((alpha<<8) | texel);
-						 memcpy(dest, &texelu16, sizeof(UINT16));
+						 texelu16 = (uint16_t)((alpha<<8) | texel);
+						 memcpy(dest, &texelu16, sizeof(uint16_t));
 						 break;
 				case 3 : colortemp = palette[texel];
 						 if ((originPatch != NULL) && (originPatch->style != AST_COPY))
 						 {
 							 RGBA_t rgbatexel;
-							 rgbatexel.rgba = *(UINT32 *)dest;
+							 rgbatexel.rgba = *(uint32_t *)dest;
 							 colortemp.rgba = ASTBlendTexturePixel(rgbatexel, colortemp, originPatch->style, originPatch->alpha);
 						 }
-						 memcpy(dest, &colortemp, sizeof(RGBA_t)-sizeof(UINT8));
+						 memcpy(dest, &colortemp, sizeof(RGBA_t)-sizeof(uint8_t));
 						 break;
 				case 4 : colortemp = palette[texel];
 						 colortemp.s.alpha = alpha;
 						 if ((originPatch != NULL) && (originPatch->style != AST_COPY))
 						 {
 							 RGBA_t rgbatexel;
-							 rgbatexel.rgba = *(UINT32 *)dest;
+							 rgbatexel.rgba = *(uint32_t *)dest;
 							 colortemp.rgba = ASTBlendTexturePixel(rgbatexel, colortemp, originPatch->style, originPatch->alpha);
 						 }
 						 memcpy(dest, &colortemp, sizeof(RGBA_t));
@@ -167,27 +167,27 @@ static void HWR_DrawColumnInCache(const column_t *patchcol, UINT8 *block, GLMipm
 			dest += blockmodulo;
 			yfrac += yfracstep;
 		}
-		patchcol = (const column_t *)((const UINT8 *)patchcol + patchcol->length + 4);
+		patchcol = (const column_t *)((const uint8_t *)patchcol + patchcol->length + 4);
 	}
 }
 
-static void HWR_DrawFlippedColumnInCache(const column_t *patchcol, UINT8 *block, GLMipmap_t *mipmap,
-								INT32 pblockheight, INT32 blockmodulo,
+static void HWR_DrawFlippedColumnInCache(const column_t *patchcol, uint8_t *block, GLMipmap_t *mipmap,
+								int32_t pblockheight, int32_t blockmodulo,
 								fixed_t yfracstep, fixed_t scale_y,
-								texpatch_t *originPatch, INT32 patchheight,
-								INT32 bpp, RGBA_t *palette)
+								texpatch_t *originPatch, int32_t patchheight,
+								int32_t bpp, RGBA_t *palette)
 {
 	fixed_t yfrac, position, count;
-	UINT8 *dest;
-	const UINT8 *source;
-	INT32 topdelta, prevdelta = -1;
-	INT32 originy = 0;
+	uint8_t *dest;
+	const uint8_t *source;
+	int32_t topdelta, prevdelta = -1;
+	int32_t originy = 0;
 
 	// for writing a pixel to dest
 	RGBA_t colortemp;
-	UINT8 alpha;
-	UINT8 texel;
-	UINT16 texelu16;
+	uint8_t alpha;
+	uint8_t texel;
+	uint16_t texelu16;
 
 	if (originPatch) // originPatch can be NULL here, unlike in the software version
 		originy = originPatch->originy;
@@ -199,7 +199,7 @@ static void HWR_DrawFlippedColumnInCache(const column_t *patchcol, UINT8 *block,
 			topdelta += prevdelta;
 		prevdelta = topdelta;
 		topdelta = patchheight-patchcol->length-topdelta;
-		source = (const UINT8 *)patchcol + 3;
+		source = (const uint8_t *)patchcol + 3;
 		count  = ((patchcol->length * scale_y) + (FRACUNIT/2)) >> FRACBITS;
 		position = originy + topdelta;
 
@@ -243,24 +243,24 @@ static void HWR_DrawFlippedColumnInCache(const column_t *patchcol, UINT8 *block,
 				case 2 : // uhhhhhhhh..........
 						 if ((originPatch != NULL) && (originPatch->style != AST_COPY))
 							 texel = ASTBlendPaletteIndexes(*(dest+1), texel, originPatch->style, originPatch->alpha);
-						 texelu16 = (UINT16)((alpha<<8) | texel);
-						 memcpy(dest, &texelu16, sizeof(UINT16));
+						 texelu16 = (uint16_t)((alpha<<8) | texel);
+						 memcpy(dest, &texelu16, sizeof(uint16_t));
 						 break;
 				case 3 : colortemp = palette[texel];
 						 if ((originPatch != NULL) && (originPatch->style != AST_COPY))
 						 {
 							 RGBA_t rgbatexel;
-							 rgbatexel.rgba = *(UINT32 *)dest;
+							 rgbatexel.rgba = *(uint32_t *)dest;
 							 colortemp.rgba = ASTBlendTexturePixel(rgbatexel, colortemp, originPatch->style, originPatch->alpha);
 						 }
-						 memcpy(dest, &colortemp, sizeof(RGBA_t)-sizeof(UINT8));
+						 memcpy(dest, &colortemp, sizeof(RGBA_t)-sizeof(uint8_t));
 						 break;
 				case 4 : colortemp = palette[texel];
 						 colortemp.s.alpha = alpha;
 						 if ((originPatch != NULL) && (originPatch->style != AST_COPY))
 						 {
 							 RGBA_t rgbatexel;
-							 rgbatexel.rgba = *(UINT32 *)dest;
+							 rgbatexel.rgba = *(uint32_t *)dest;
 							 colortemp.rgba = ASTBlendTexturePixel(rgbatexel, colortemp, originPatch->style, originPatch->alpha);
 						 }
 						 memcpy(dest, &colortemp, sizeof(RGBA_t));
@@ -277,7 +277,7 @@ static void HWR_DrawFlippedColumnInCache(const column_t *patchcol, UINT8 *block,
 			dest += blockmodulo;
 			yfrac -= yfracstep;
 		}
-		patchcol = (const column_t *)((const UINT8 *)patchcol + patchcol->length + 4);
+		patchcol = (const column_t *)((const uint8_t *)patchcol + patchcol->length + 4);
 	}
 }
 
@@ -288,17 +288,17 @@ static void HWR_DrawFlippedColumnInCache(const column_t *patchcol, UINT8 *block,
 // no offsets are used either
 // -- Monster Iestyn (13/02/19)
 static void HWR_DrawPatchInCache(GLMipmap_t *mipmap,
-	INT32 pblockwidth, INT32 pblockheight,
-	INT32 pwidth, INT32 pheight,
+	int32_t pblockwidth, int32_t pblockheight,
+	int32_t pwidth, int32_t pheight,
 	const patch_t *realpatch)
 {
-	INT32 ncols;
+	int32_t ncols;
 	fixed_t xfrac, xfracstep;
 	fixed_t yfracstep, scale_y;
 	const column_t *patchcol;
-	UINT8 *block = mipmap->data;
-	INT32 bpp;
-	INT32 blockmodulo;
+	uint8_t *block = mipmap->data;
+	int32_t bpp;
+	int32_t blockmodulo;
 	RGBA_t *palette;
 
 	if (pwidth <= 0 || pheight <= 0)
@@ -325,7 +325,7 @@ static void HWR_DrawPatchInCache(GLMipmap_t *mipmap,
 	// Draw each column to the block cache
 	for (; ncols--; block += bpp, xfrac += xfracstep)
 	{
-		patchcol = (const column_t *)((const UINT8 *)realpatch->columns + (realpatch->columnofs[xfrac>>FRACBITS]));
+		patchcol = (const column_t *)((const uint8_t *)realpatch->columns + (realpatch->columnofs[xfrac>>FRACBITS]));
 
 		HWR_DrawColumnInCache(patchcol, block, mipmap,
 								pblockheight, blockmodulo,
@@ -337,27 +337,27 @@ static void HWR_DrawPatchInCache(GLMipmap_t *mipmap,
 
 // This function we use for caching patches that belong to textures
 static void HWR_DrawTexturePatchInCache(GLMipmap_t *mipmap,
-	INT32 pblockwidth, INT32 pblockheight,
+	int32_t pblockwidth, int32_t pblockheight,
 	texture_t *texture, texpatch_t *patch,
 	const softwarepatch_t *realpatch)
 {
-	INT32 x, x1, x2;
-	INT32 col, ncols;
+	int32_t x, x1, x2;
+	int32_t col, ncols;
 	fixed_t xfrac, xfracstep;
 	fixed_t yfracstep, scale_y;
 	const column_t *patchcol;
-	UINT8 *block = mipmap->data;
-	INT32 bpp;
-	INT32 blockmodulo;
-	INT32 width, height;
+	uint8_t *block = mipmap->data;
+	int32_t bpp;
+	int32_t blockmodulo;
+	int32_t width, height;
 	RGBA_t *palette;
 
 	// Column drawing function pointer.
-	static void (*ColumnDrawerPointer)(const column_t *patchcol, UINT8 *block, GLMipmap_t *mipmap,
-								INT32 pblockheight, INT32 blockmodulo,
+	static void (*ColumnDrawerPointer)(const column_t *patchcol, uint8_t *block, GLMipmap_t *mipmap,
+								int32_t pblockheight, int32_t blockmodulo,
 								fixed_t yfracstep, fixed_t scale_y,
-								texpatch_t *originPatch, INT32 patchheight,
-								INT32 bpp, RGBA_t *palette);
+								texpatch_t *originPatch, int32_t patchheight,
+								int32_t bpp, RGBA_t *palette);
 
 	if (texture->width <= 0 || texture->height <= 0)
 		return;
@@ -365,8 +365,8 @@ static void HWR_DrawTexturePatchInCache(GLMipmap_t *mipmap,
 	ColumnDrawerPointer = (patch->flip & 2) ? HWR_DrawFlippedColumnInCache : HWR_DrawColumnInCache;
 
 	x1 = patch->originx;
-	width = SHORT(realpatch->width);
-	height = SHORT(realpatch->height);
+	width = LSBF_SHORT(realpatch->width);
+	height = LSBF_SHORT(realpatch->height);
 	x2 = x1 + width;
 
 	if (x1 > texture->width || x2 < 0)
@@ -423,9 +423,9 @@ static void HWR_DrawTexturePatchInCache(GLMipmap_t *mipmap,
 	for (block += col*bpp; ncols--; block += bpp, xfrac += xfracstep)
 	{
 		if (patch->flip & 1)
-			patchcol = (const column_t *)((const UINT8 *)realpatch + LONG(realpatch->columnofs[(width-1)-(xfrac>>FRACBITS)]));
+			patchcol = (const column_t *)((const uint8_t *)realpatch + LSBF_LONG(realpatch->columnofs[(width-1)-(xfrac>>FRACBITS)]));
 		else
-			patchcol = (const column_t *)((const UINT8 *)realpatch + LONG(realpatch->columnofs[xfrac>>FRACBITS]));
+			patchcol = (const column_t *)((const uint8_t *)realpatch + LSBF_LONG(realpatch->columnofs[xfrac>>FRACBITS]));
 
 		ColumnDrawerPointer(patchcol, block, mipmap,
 								pblockheight, blockmodulo,
@@ -435,12 +435,12 @@ static void HWR_DrawTexturePatchInCache(GLMipmap_t *mipmap,
 	}
 }
 
-static UINT8 *MakeBlock(GLMipmap_t *grMipmap)
+static uint8_t *MakeBlock(GLMipmap_t *grMipmap)
 {
-	UINT8 *block;
-	INT32 bpp, i;
-	UINT16 bu16 = ((0x00 <<8) | HWR_PATCHES_CHROMAKEY_COLORINDEX);
-	INT32 blocksize = (grMipmap->width * grMipmap->height);
+	uint8_t *block;
+	int32_t bpp, i;
+	uint16_t bu16 = ((0x00 <<8) | HWR_PATCHES_CHROMAKEY_COLORINDEX);
+	int32_t blocksize = (grMipmap->width * grMipmap->height);
 
 	bpp =  format2bpp(grMipmap->format);
 	block = Z_Malloc(blocksize*bpp, PU_HWRCACHE, &(grMipmap->data));
@@ -451,10 +451,10 @@ static UINT8 *MakeBlock(GLMipmap_t *grMipmap)
 		case 2:
 				// fill background with chromakey, alpha = 0
 				for (i = 0; i < blocksize; i++)
-					memcpy(block+i*sizeof(UINT16), &bu16, sizeof(UINT16));
+					memcpy(block+i*sizeof(uint16_t), &bu16, sizeof(uint16_t));
 
 				break;
-		case 4: memset(block, 0x00, blocksize*sizeof(UINT32)); break;
+		case 4: memset(block, 0x00, blocksize*sizeof(uint32_t)); break;
 	}
 
 	return block;
@@ -464,19 +464,19 @@ static UINT8 *MakeBlock(GLMipmap_t *grMipmap)
 // Create a composite texture from patches, adapt the texture size to a power of 2
 // height and width for the hardware texture cache.
 //
-static void HWR_GenerateTexture(GLMapTexture_t *grtex, INT32 texnum, boolean noencoremap)
+static void HWR_GenerateTexture(GLMapTexture_t *grtex, int32_t texnum, dboolean noencoremap)
 {
-	UINT8 *block;
+	uint8_t *block;
 	texture_t *texture;
 	texpatch_t *patch;
 	softwarepatch_t *realpatch;
-	UINT8 *pdata;
-	INT32 blockwidth, blockheight, blocksize;
+	uint8_t *pdata;
+	int32_t blockwidth, blockheight, blocksize;
 
-	UINT8 *colormap = colormaps;
+	uint8_t *colormap = colormaps;
 
-	INT32 i, idx;
-	boolean skyspecial = false; //poor hack for Legacy large skies..
+	int32_t i, idx;
+	dboolean skyspecial = false; //poor hack for Legacy large skies..
 
 	RGBA_t *palette;
 	palette = HWR_GetTexturePalette();
@@ -495,8 +495,8 @@ static void HWR_GenerateTexture(GLMapTexture_t *grtex, INT32 texnum, boolean noe
 		grtex->mipmap.format = GL_TEXFMT_RGBA; // that skyspecial code below assumes this format ...
 	}
 
-	grtex->mipmap.width = (UINT16)texture->width;
-	grtex->mipmap.height = (UINT16)texture->height;
+	grtex->mipmap.width = (uint16_t)texture->width;
+	grtex->mipmap.height = (uint16_t)texture->height;
 	if (skyspecial)
 		grtex->mipmap.format = GL_TEXFMT_RGBA; // that skyspecial code below assumes this format ...
 	else
@@ -507,7 +507,7 @@ static void HWR_GenerateTexture(GLMapTexture_t *grtex, INT32 texnum, boolean noe
 
 	grtex->mipmap.colormap = Z_Calloc(sizeof(*grtex->mipmap.colormap), PU_HWRPATCHCOLMIPMAP, NULL);
 	grtex->mipmap.colormap->source = colormap;
-	memcpy(grtex->mipmap.colormap->data, colormap, 256 * sizeof(UINT8));
+	memcpy(grtex->mipmap.colormap->data, colormap, 256 * sizeof(uint8_t));
 
 	blockwidth = texture->width;
 	blockheight = texture->height;
@@ -516,7 +516,7 @@ static void HWR_GenerateTexture(GLMapTexture_t *grtex, INT32 texnum, boolean noe
 
 	if (skyspecial) //Hurdler: not efficient, but better than holes in the sky (and it's done only at level loading)
 	{
-		INT32 j;
+		int32_t j;
 		RGBA_t col;
 
 		col = palette[HWR_PATCHES_CHROMAKEY_COLORINDEX];
@@ -535,14 +535,14 @@ static void HWR_GenerateTexture(GLMapTexture_t *grtex, INT32 texnum, boolean noe
 	// Composite the columns together.
 	for (i = 0, patch = texture->patches; i < texture->patchcount; i++, patch++)
 	{
-		boolean dealloc = true;
-		boolean doremap = W_NeedPaletteRemapPwad(patch->wad, patch->lump, false);
+		dboolean dealloc = true;
+		dboolean doremap = W_NeedPaletteRemapPwad(patch->wad, patch->lump, false);
 		size_t lumplength = W_LumpLengthPwad(patch->wad, patch->lump);
 		pdata = W_CacheLumpNumPwad(patch->wad, patch->lump, PU_CACHE);
 		realpatch = (softwarepatch_t *)pdata;
 
 #ifndef NO_PNG_LUMPS
-		if (Picture_IsLumpPNG((UINT8 *)realpatch, lumplength))
+		if (Picture_IsLumpPNG((uint8_t *)realpatch, lumplength))
 			realpatch = (softwarepatch_t *)Picture_PNGConvert(pdata, PICFMT_DOOMPATCH, NULL, NULL, NULL, NULL, lumplength, NULL, 0);
 		else
 #endif
@@ -582,7 +582,7 @@ static void HWR_GenerateTexture(GLMapTexture_t *grtex, INT32 texnum, boolean noe
 }
 
 // patch may be NULL if grMipmap has been initialised already and makebitmap is false
-void HWR_MakePatch (const patch_t *patch, GLPatch_t *grPatch, GLMipmap_t *grMipmap, boolean makebitmap)
+void HWR_MakePatch (const patch_t *patch, GLPatch_t *grPatch, GLMipmap_t *grMipmap, dboolean makebitmap)
 {
 	if (grMipmap->width == 0)
 	{
@@ -617,9 +617,15 @@ void HWR_MakePatch (const patch_t *patch, GLPatch_t *grPatch, GLMipmap_t *grMipm
 //             CACHING HANDLING
 // =================================================
 
+typedef struct
+{
+	GLMapTexture_t normal;
+	GLMapTexture_t encore;
+} GLMapTextureSet_t; // idk i suck at naming things
+
 static size_t gl_numtextures = 0; // Texture count
-static GLMapTexture_t *gl_textures; // For all textures
-static GLMapTexture_t *gl_flats; // For all (texture) flats, as normal flats don't need to be cached
+static GLMapTextureSet_t *gl_textures; // For all textures
+static GLMapTextureSet_t *gl_flats; // For all (texture) flats, as normal flats don't need to be cached
 
 void HWR_FreeTextureData(patch_t *patch)
 {
@@ -706,23 +712,23 @@ void HWR_FreeTextureColormaps(patch_t *patch)
 	}
 }
 
-static boolean FreeTextureCallback(void *mem)
+static dboolean FreeTextureCallback(void *mem)
 {
 	patch_t *patch = (patch_t *)mem;
 	HWR_FreeTexture(patch);
 	return false;
 }
 
-static boolean FreeColormapsCallback(void *mem)
+static dboolean FreeColormapsCallback(void *mem)
 {
 	patch_t *patch = (patch_t *)mem;
 	HWR_FreeTextureColormaps(patch);
 	return false;
 }
 
-static void HWR_FreePatchCache(boolean freeall)
+static void HWR_FreePatchCache(dboolean freeall)
 {
-	boolean (*callback)(void *mem) = FreeTextureCallback;
+	dboolean (*callback)(void *mem) = FreeTextureCallback;
 
 	if (!freeall)
 		callback = FreeColormapsCallback;
@@ -751,9 +757,11 @@ void HWR_InitMapTextures(void)
 
 static void FreeMapTexture(GLMapTexture_t *tex)
 {
+	if (!tex)
+		return;
+
 	GL_DeleteTexture(&tex->mipmap);
-	if (tex->mipmap.data)
-		Z_Free(tex->mipmap.data);
+	Z_Free(tex->mipmap.data);
 	tex->mipmap.data = NULL;
 }
 
@@ -761,10 +769,13 @@ void HWR_FreeMapTextures(void)
 {
 	size_t i;
 
-	for (i = 0; i < gl_numtextures*2; i++)
+	for (i = 0; i < gl_numtextures; i++)
 	{
-		FreeMapTexture(&gl_textures[i]);
-		FreeMapTexture(&gl_flats[i]);
+		FreeMapTexture(&gl_textures[i].normal);
+		FreeMapTexture(&gl_textures[i].encore);
+
+		FreeMapTexture(&gl_flats[i].normal);
+		FreeMapTexture(&gl_flats[i].encore);
 	}
 
 	// now the heap don't have any 'user' pointing to our
@@ -781,7 +792,7 @@ void HWR_FreeMapTextures(void)
 static void HWR_PrecacheLevelFlats(void)
 {
 	levelflat_t levelflat;
-	size_t i, j;
+	size_t i;
 
 	// special case for encore
 	if (encoremap)
@@ -789,19 +800,14 @@ static void HWR_PrecacheLevelFlats(void)
 		// go through all sectors to determine if it should be remapped for encore
 		for (i = 0; i < numsectors; i++)
 		{
+			size_t j;
 			sector_t *sec = &sectors[i];
-
-			// sector checked already?
-			if (sec->validcount == validcount)
-				continue;
-
-			sec->validcount = validcount;
 
 			// gotta check sector floor and ceiling
 			for (j = 0; j < 2; j++)
 			{
-				const boolean ceiling = (j == 0);
-				INT32 pic = ceiling ? sec->ceilingpic : sec->floorpic;
+				const dboolean ceiling = (j == 0);
+				int32_t pic = ceiling ? sec->ceilingpic : sec->floorpic;
 
 				levelflat = levelflats[pic];
 
@@ -826,43 +832,54 @@ static void HWR_PrecacheLevelTextures(void)
 {
 	char *texturepresent;
 	anim_t *anim;
-	size_t i, j;
-	INT32 h;
+	size_t i, j, f;
+	int32_t h;
 
-	texturepresent = calloc(numtextures, sizeof (*texturepresent));
-	if (texturepresent == NULL) I_Error("%s: Out of memory looking up textures", "HWR_PrecacheLevel");
+	texturepresent = calloc(gl_numtextures, sizeof (*texturepresent));
+	if (texturepresent == NULL)
+		I_Error("%s: Out of memory looking up textures", "HWR_PrecacheLevel");
+
+	// Sky texture is always present.
+	// Note that F_SKY1 is the name used to indicate a sky floor/ceiling as a flat,
+	// while the sky texture is stored like a wall texture, with a skynum dependent name.
+	texturepresent[skytexture] = (noencoresky) ? 2 : 1;
+	HWR_GetTexture(skytexture, noencoresky);
 
 	for (i = 0; i < numlines; i++)
 	{
-		line_t *line = &lines[i];
-		const int noencoremap = ((line->flags & ML_TFERLINE) ? 2 : 1);
-
-		// line checked already?
-		if (line->validcount == validcount)
-			continue;
-
-		line->validcount = validcount;
+		const line_t *line = &lines[i];
+		const dboolean noencoremap = (encoremap && (line->flags & ML_TFERLINE));
 
 		// two sides
 		for (j = 0; j < 2; j++)
 		{
-			side_t *side = &sides[line->sidenum[j]];
-
 			// Single-side linedef
 			if (line->sidenum[j] == NO_INDEX)
 				continue;
 
-			if (side->toptexture >= 0 && side->toptexture < numtextures)
+			const side_t *side = &sides[line->sidenum[j]];
+			const int32_t sidetex[] = {side->toptexture, side->midtexture, side->bottomtexture};
+
+			// check from top to bottom
+			for (f = 0; f < 3; f++)
 			{
-				texturepresent[side->toptexture] = 1|noencoremap;
-			}
-			if (side->midtexture >= 0 && side->midtexture < numtextures)
-			{
-				texturepresent[side->midtexture] = 1|noencoremap;
-			}
-			if (side->bottomtexture >= 0 && side->bottomtexture < numtextures)
-			{
-				texturepresent[side->bottomtexture] = 1|noencoremap;
+				const int32_t texnum = sidetex[f];
+
+				if (texnum <= 0 || (unsigned)texnum >= gl_numtextures)
+					continue;
+
+				if (!(texturepresent[texnum] & 1))
+				{
+					texturepresent[texnum] |= 1;
+					HWR_GetTexture(texnum, false);
+				}
+
+				if (noencoremap
+					&& !(texturepresent[texnum] & 2))
+				{
+					texturepresent[texnum] |= 2;
+					HWR_GetTexture(texnum, true);
+				}
 			}
 		}
 	}
@@ -870,53 +887,27 @@ static void HWR_PrecacheLevelTextures(void)
 	// check for animated textures
 	for (anim = anims; anim < lastanim; anim++)
 	{
-		if (!texturepresent[anim->basepic])
-			continue;
-
 		const char texpresent = texturepresent[anim->basepic];
 
 		if (!texpresent)
 			continue;
 
-		if (texpresent & 1)
+		for (h = 1; h < anim->numpics; h++)
 		{
-			for (h = 1; h < anim->numpics; h++)
-			{
-				HWR_GetTexture(anim->basepic+h, false);
-			}
-		}
+			const int32_t animtexnum = anim->basepic+h;
 
-		if (texpresent & 2)
-		{
-			for (h = 1; h < anim->numpics; h++)
+			if (texpresent & 1)
 			{
-				HWR_GetTexture(anim->basepic+h, true);
+				HWR_GetTexture(animtexnum, false);
+			}
+
+			if (texpresent & 2)
+			{
+				HWR_GetTexture(animtexnum, true);
 			}
 		}
 	}
 
-	// Sky texture is always present.
-	// Note that F_SKY1 is the name used to indicate a sky floor/ceiling as a flat,
-	// while the sky texture is stored like a wall texture, with a skynum dependent name.
-	texturepresent[skytexture] = 1;
-
-	for (i = 0; i < (unsigned)numtextures; i++)
-	{
-		const char texpresent = texturepresent[i];
-
-		if (!texpresent)
-			continue;
-
-		if (texpresent & 1)
-		{
-			HWR_GetTexture(i, false);
-		}
-
-		if (texpresent & 2)
-		{
-			HWR_GetTexture(i, true);
-		}
-	}
 	free(texturepresent);
 }
 
@@ -996,19 +987,19 @@ void HWR_PrecacheLevel(void)
 	HWR_PrecacheLevelFlats();
 
 	// prevent timeouts
-	NetKeepAlive();
+	NetKeepAlive_NoTImeToWait();
 
 	// Precache textures.
 	HWR_PrecacheLevelTextures();
 
 	// prevent timeouts
-	NetKeepAlive();
+	NetKeepAlive_NoTImeToWait();
 
 	// Precache sprites.
 	//HWR_PrecacheLevelSprites();
 
 	// prevent timeouts
-	//NetKeepAlive();
+	//NetKeepAlive_NoTImeToWait();
 }
 
 void HWR_LoadMapTextures(size_t pnumtextures)
@@ -1017,8 +1008,8 @@ void HWR_LoadMapTextures(size_t pnumtextures)
 	HWR_FreeMapTextures();
 
 	gl_numtextures = pnumtextures;
-	gl_textures = calloc(gl_numtextures, sizeof (*gl_textures)*2); // *2 - 1 for encore-remapped texture and another for noencore texture (unused when not in encore)
-	gl_flats = calloc(gl_numtextures, sizeof(*gl_flats)*2);
+	gl_textures = calloc(gl_numtextures, sizeof(*gl_textures)); // *2 - 1 for encore-remapped texture and another for noencore texture (unused when not in encore), see: GLMapTextureSet_t
+	gl_flats = calloc(gl_numtextures, sizeof(*gl_flats));
 
 	if (gl_textures == NULL || gl_flats == NULL)
 		I_Error("HWR_LoadMapTextures: ran out of memory for OpenGL textures");
@@ -1027,15 +1018,20 @@ void HWR_LoadMapTextures(size_t pnumtextures)
 // --------------------------------------------------------------------------
 // Make sure texture is downloaded and set it as the source
 // --------------------------------------------------------------------------
-GLMapTexture_t *HWR_GetTexture(INT32 tex, boolean noencoremap)
+GLMapTexture_t *HWR_GetTexture(int32_t tex, dboolean noencoremap)
 {
 	GLMapTexture_t *grtex;
-#ifdef PARANOIA
-	if ((unsigned)tex >= gl_numtextures)
-		I_Error("HWR_GetTexture: tex >= numtextures\n");
-#endif
 
-	grtex = &gl_textures[tex*2 + (encoremap && !noencoremap ? 0 : 1)];
+	if (tex < 0 || (unsigned)tex >= gl_numtextures)
+	{
+#ifdef PARANOIA
+		I_Error("HWR_GetTexture: Invalid texture ID %d", tex);
+#else
+		tex = 0;
+#endif
+	}
+
+	grtex = (!noencoremap && encoremap) ? &gl_textures[tex].encore : &gl_textures[tex].normal;
 
 	// Generate texture if missing from the cache
 	if (!grtex->mipmap.data && !grtex->mipmap.downloaded)
@@ -1049,7 +1045,7 @@ GLMapTexture_t *HWR_GetTexture(INT32 tex, boolean noencoremap)
 	// The system-memory data can be purged now.
 	Z_ChangeTag(grtex->mipmap.data, PU_HWRCACHE_UNLOCKED);
 
-	INT32 brightmapnum = R_GetTextureBrightmap(tex);
+	int32_t brightmapnum = R_GetTextureBrightmap(tex);
 
 	if (brightmapnum)
 	{
@@ -1057,7 +1053,7 @@ GLMapTexture_t *HWR_GetTexture(INT32 tex, boolean noencoremap)
 
 		// Every texture in memory, stored in the
 		// hardware renderer's bit depth format. Wow!
-		grtexbright = &gl_textures[brightmapnum*2 + (encoremap && !noencoremap ? 0 : 1)];
+		grtexbright = &gl_textures[brightmapnum].normal; // brightmaps do not need extra encore textures as they never remap
 
 		// Generate texture if missing from the cache
 		if (!grtexbright->mipmap.data && !grtexbright->mipmap.downloaded)
@@ -1079,10 +1075,10 @@ GLMapTexture_t *HWR_GetTexture(INT32 tex, boolean noencoremap)
 
 static void HWR_CacheFlat(GLMipmap_t *grMipmap, lumpnum_t flatlumpnum)
 {
-	UINT8 *flat;
+	uint8_t *flat;
 	size_t steppy;
 	size_t size, pflatsize;
-	boolean doremap;
+	dboolean doremap;
 
 
 	// setup the texture info
@@ -1116,8 +1112,8 @@ static void HWR_CacheFlat(GLMipmap_t *grMipmap, lumpnum_t flatlumpnum)
 			break;
 	}
 
-	grMipmap->width  = (UINT16)pflatsize;
-	grMipmap->height = (UINT16)pflatsize;
+	grMipmap->width  = (uint16_t)pflatsize;
+	grMipmap->height = (uint16_t)pflatsize;
 
 	doremap = W_NeedPaletteRemap(flatlumpnum, true);
 
@@ -1135,12 +1131,12 @@ static void HWR_CacheFlat(GLMipmap_t *grMipmap, lumpnum_t flatlumpnum)
 }
 
 // Download a Doom 'flat' to the hardware cache and make it ready for use
-void HWR_GetRawFlat(lumpnum_t flatlumpnum, boolean noencoremap)
+void HWR_GetRawFlat(lumpnum_t flatlumpnum, dboolean noencoremap)
 {
 	GLMipmap_t *grmip;
 	patch_t *patch;
 
-	UINT8 *colormap = colormaps;
+	uint8_t *colormap = colormaps;
 
 	if (flatlumpnum == LUMPERROR)
 		return;
@@ -1155,7 +1151,7 @@ void HWR_GetRawFlat(lumpnum_t flatlumpnum, boolean noencoremap)
 
 		grmip->colormap = Z_Calloc(sizeof(*grmip->colormap), PU_HWRPATCHCOLMIPMAP, NULL);
 		grmip->colormap->source = colormap;
-		memcpy(grmip->colormap->data, colormap, 256 * sizeof(UINT8));
+		memcpy(grmip->colormap->data, colormap, 256 * sizeof(uint8_t));
 	}
 
 	if (!grmip->downloaded && !grmip->data)
@@ -1172,7 +1168,7 @@ void HWR_GetRawFlat(lumpnum_t flatlumpnum, boolean noencoremap)
 	Z_ChangeTag(grmip->data, PU_HWRCACHE_UNLOCKED);
 }
 
-void HWR_GetLevelFlat(levelflat_t *levelflat, boolean noencoremap)
+void HWR_GetLevelFlat(levelflat_t *levelflat, dboolean noencoremap)
 {
 	if (levelflat->type == LEVELFLAT_NONE)
 	{
@@ -1180,8 +1176,8 @@ void HWR_GetLevelFlat(levelflat_t *levelflat, boolean noencoremap)
 		return;
 	}
 
-	INT32 texturenum = texturetranslation[levelflat->texture_id];
-	INT32 brightmapnum = R_GetTextureBrightmap(texturenum);
+	int32_t texturenum = R_GetTextureNum(levelflat->texture_id);
+	int32_t brightmapnum = R_GetTextureBrightmap(texturenum);
 
 	if (texturenum <= 0)
 	{
@@ -1189,19 +1185,19 @@ void HWR_GetLevelFlat(levelflat_t *levelflat, boolean noencoremap)
 		return;
 	}
 
-	GLMapTexture_t *grtex = &gl_flats[texturenum*2 + (encoremap && !noencoremap ? 0 : 1)];
+	GLMapTexture_t *grtex = (!noencoremap && encoremap) ? &gl_flats[texturenum].encore : &gl_flats[texturenum].normal;
 	GLMipmap_t *grMipmap = &grtex->mipmap;
 
 	if (!grMipmap->data && !grMipmap->downloaded)
 	{
-		UINT8 *flat;
-		UINT8 *colormap = colormaps;
+		uint8_t *flat;
+		uint8_t *colormap = colormaps;
 
 		grMipmap->format = GL_TEXFMT_P_8;
 		grMipmap->flags = TF_WRAPXY|TF_CHROMAKEYED;
 
-		grMipmap->width  = (UINT16)textures[texturenum]->width;
-		grMipmap->height = (UINT16)textures[texturenum]->height;
+		grMipmap->width  = (uint16_t)textures[texturenum]->width;
+		grMipmap->height = (uint16_t)textures[texturenum]->height;
 
 		size_t size = grMipmap->width * grMipmap->height;
 		flat = Picture_TextureToFlat(texturenum);
@@ -1229,7 +1225,7 @@ void HWR_GetLevelFlat(levelflat_t *levelflat, boolean noencoremap)
 
 	if (brightmapnum)
 	{
-		grtex = &gl_flats[brightmapnum*2 + (encoremap && !noencoremap ? 0 : 1)];
+		grtex = &gl_flats[brightmapnum].normal; // brightmaps do not need extra encore textures as they never remap
 		grMipmap = &grtex->mipmap;
 
 		if (!grMipmap->data && !grMipmap->downloaded)
@@ -1237,8 +1233,8 @@ void HWR_GetLevelFlat(levelflat_t *levelflat, boolean noencoremap)
 			grMipmap->format = GL_TEXFMT_P_8;
 			grMipmap->flags = TF_WRAPXY|TF_CHROMAKEYED;
 
-			grMipmap->width  = (UINT16)textures[brightmapnum]->width;
-			grMipmap->height = (UINT16)textures[brightmapnum]->height;
+			grMipmap->width  = (uint16_t)textures[brightmapnum]->width;
+			grMipmap->height = (uint16_t)textures[brightmapnum]->height;
 
 			size_t size = grMipmap->width * grMipmap->height;
 			memcpy(Z_Malloc(size, PU_HWRCACHE, &grMipmap->data), R_GetFlatForTexture(brightmapnum), size);
@@ -1306,7 +1302,7 @@ void HWR_GetPatch(patch_t *patch)
 // -------------------+
 // HWR_GetMappedPatch : Same as HWR_GetPatch for sprite color
 // -------------------+
-void HWR_GetMappedPatch(patch_t *patch, const UINT8 *colormap)
+void HWR_GetMappedPatch(patch_t *patch, const uint8_t *colormap)
 {
 	GLPatch_t *grPatch;
 	GLMipmap_t *grMipmap, *newMipmap;
@@ -1316,7 +1312,7 @@ void HWR_GetMappedPatch(patch_t *patch, const UINT8 *colormap)
 	grPatch = patch->hardware;
 
 	// Blatant hack for encore colormapping aside...
-	if (colormap == colormaps || colormap == NULL || colormap == (const UINT8*)(COLORMAP_REMAPOFFSET))
+	if (colormap == colormaps || colormap == NULL || colormap == (const uint8_t*)(COLORMAP_REMAPOFFSET))
 	{
 		// Load the default (green) color in hardware cache
 		HWR_GetPatch(patch);
@@ -1330,9 +1326,9 @@ void HWR_GetMappedPatch(patch_t *patch, const UINT8 *colormap)
 		grMipmap = grMipmap->nextcolormap;
 		if (UNLIKELY(grMipmap->colormap && grMipmap->colormap->source == colormap))
 		{
-			if (memcmp(grMipmap->colormap->data, colormap, 256 * sizeof(UINT8)))
+			if (memcmp(grMipmap->colormap->data, colormap, 256 * sizeof(uint8_t)))
 			{
-				memcpy(grMipmap->colormap->data, colormap, 256 * sizeof(UINT8));
+				memcpy(grMipmap->colormap->data, colormap, 256 * sizeof(uint8_t));
 				HWR_UpdatePatchMipmap(patch, grMipmap);
 			}
 			else
@@ -1354,7 +1350,7 @@ void HWR_GetMappedPatch(patch_t *patch, const UINT8 *colormap)
 
 	newMipmap->colormap = Z_Calloc(sizeof(*newMipmap->colormap), PU_HWRPATCHCOLMIPMAP, NULL);
 	newMipmap->colormap->source = colormap;
-	memcpy(newMipmap->colormap->data, colormap, 256 * sizeof(UINT8));
+	memcpy(newMipmap->colormap->data, colormap, 256 * sizeof(uint8_t));
 
 	HWR_LoadPatchMipmap(patch, newMipmap);
 }
@@ -1367,7 +1363,7 @@ void HWR_UnlockCachedPatch(GLPatch_t *gpatch)
 	Z_ChangeTag(gpatch->mipmap->data, PU_HWRCACHE_UNLOCKED);
 }
 
-static const INT32 picmode2GR[] =
+static const int32_t picmode2GR[] =
 {
 	GL_TEXFMT_P_8,                // PALETTE
 	0,                            // INTENSITY          (unsupported yet)
@@ -1376,26 +1372,26 @@ static const INT32 picmode2GR[] =
 	GL_TEXFMT_RGBA,               // RGBA32             (opengl only)
 };
 
-static void HWR_DrawPicInCache(UINT8 *block, INT32 pblockwidth, INT32 pblockheight,
-	INT32 blockmodulo, pic_t *pic, INT32 bpp)
+static void HWR_DrawPicInCache(uint8_t *block, int32_t pblockwidth, int32_t pblockheight,
+	int32_t blockmodulo, pic_t *pic, int32_t bpp)
 {
-	INT32 i,j;
+	int32_t i,j;
 	fixed_t posx, posy, stepx, stepy;
-	UINT8 *dest, *src, texel;
-	UINT16 texelu16;
-	INT32 picbpp;
+	uint8_t *dest, *src, texel;
+	uint16_t texelu16;
+	int32_t picbpp;
 	RGBA_t col;
 	RGBA_t *palette = HWR_GetTexturePalette();
 
-	stepy = ((INT32)SHORT(pic->height)<<FRACBITS)/pblockheight;
-	stepx = ((INT32)SHORT(pic->width)<<FRACBITS)/pblockwidth;
+	stepy = ((int32_t)LSBF_SHORT(pic->height)<<FRACBITS)/pblockheight;
+	stepx = ((int32_t)LSBF_SHORT(pic->width)<<FRACBITS)/pblockwidth;
 	picbpp = format2bpp(picmode2GR[pic->mode]);
 	posy = 0;
 	for (j = 0; j < pblockheight; j++)
 	{
 		posx = 0;
 		dest = &block[j*blockmodulo];
-		src = &pic->data[(posy>>FRACBITS)*SHORT(pic->width)*picbpp];
+		src = &pic->data[(posy>>FRACBITS)*LSBF_SHORT(pic->width)*picbpp];
 		for (i = 0; i < pblockwidth;i++)
 		{
 			switch (pic->mode)
@@ -1407,14 +1403,14 @@ static void HWR_DrawPicInCache(UINT8 *block, INT32 pblockwidth, INT32 pblockheig
 						case 1 :
 							*dest++ = texel; break;
 						case 2 :
-							texelu16 = (UINT16)(texel | 0xff00);
-							memcpy(dest, &texelu16, sizeof(UINT16));
-							dest += sizeof(UINT16);
+							texelu16 = (uint16_t)(texel | 0xff00);
+							memcpy(dest, &texelu16, sizeof(uint16_t));
+							dest += sizeof(uint16_t);
 							break;
 						case 3 :
 							col = palette[texel];
-							memcpy(dest, &col, sizeof(RGBA_t)-sizeof(UINT8));
-							dest += sizeof(RGBA_t)-sizeof(UINT8);
+							memcpy(dest, &col, sizeof(RGBA_t)-sizeof(uint8_t));
+							dest += sizeof(RGBA_t)-sizeof(uint8_t);
 							break;
 						case 4 :
 							memcpy(dest, &palette[texel], sizeof(RGBA_t));
@@ -1426,14 +1422,14 @@ static void HWR_DrawPicInCache(UINT8 *block, INT32 pblockwidth, INT32 pblockheig
 					*dest++ = src[(posx+FRACUNIT/2)>>FRACBITS];
 					break;
 				case INTENSITY_ALPHA : // assume dest bpp = 2
-					memcpy(dest, src + ((posx+FRACUNIT/2)>>FRACBITS)*sizeof(UINT16), sizeof(UINT16));
-					dest += sizeof(UINT16);
+					memcpy(dest, src + ((posx+FRACUNIT/2)>>FRACBITS)*sizeof(uint16_t), sizeof(uint16_t));
+					dest += sizeof(uint16_t);
 					break;
 				case RGB24 :
 					break;  // not supported yet
 				case RGBA32 : // assume dest bpp = 4
-					dest += sizeof(UINT32);
-					memcpy(dest, src + ((posx+FRACUNIT/2)>>FRACBITS)*sizeof(UINT32), sizeof(UINT32));
+					dest += sizeof(uint32_t);
+					memcpy(dest, src + ((posx+FRACUNIT/2)>>FRACBITS)*sizeof(uint32_t), sizeof(uint32_t));
 					break;
 			}
 			posx += stepx;
@@ -1454,16 +1450,16 @@ patch_t *HWR_GetPic(lumpnum_t lumpnum)
 	if (!grPatch->mipmap->downloaded && !grPatch->mipmap->data)
 	{
 		pic_t *pic;
-		UINT8 *block;
+		uint8_t *block;
 		size_t len;
 
 		pic = W_CacheLumpNum(lumpnum, PU_CACHE);
-		patch->width = SHORT(pic->width);
-		patch->height = SHORT(pic->height);
+		patch->width = LSBF_SHORT(pic->width);
+		patch->height = LSBF_SHORT(pic->height);
 		len = W_LumpLength(lumpnum) - sizeof (pic_t);
 
-		grPatch->mipmap->width = (UINT16)patch->width;
-		grPatch->mipmap->height = (UINT16)patch->height;
+		grPatch->mipmap->width = (uint16_t)patch->width;
+		grPatch->mipmap->height = (uint16_t)patch->height;
 
 		if (pic->mode == PALETTE)
 			grPatch->mipmap->format = textureformat; // can be set by driver
@@ -1475,16 +1471,16 @@ patch_t *HWR_GetPic(lumpnum_t lumpnum)
 		// allocate block
 		block = MakeBlock(grPatch->mipmap);
 
-		if (patch->width  == SHORT(pic->width) &&
-			patch->height == SHORT(pic->height) &&
+		if (patch->width  == LSBF_SHORT(pic->width) &&
+			patch->height == LSBF_SHORT(pic->height) &&
 			format2bpp(grPatch->mipmap->format) == format2bpp(picmode2GR[pic->mode]))
 		{
 			// no conversion needed
 			memcpy(grPatch->mipmap->data, pic->data,len);
 		}
 		else
-			HWR_DrawPicInCache(block, SHORT(pic->width), SHORT(pic->height),
-			                   SHORT(pic->width)*format2bpp(grPatch->mipmap->format),
+			HWR_DrawPicInCache(block, LSBF_SHORT(pic->width), LSBF_SHORT(pic->height),
+			                   LSBF_SHORT(pic->width)*format2bpp(grPatch->mipmap->format),
 			                   pic,
 			                   format2bpp(grPatch->mipmap->format));
 
@@ -1500,7 +1496,7 @@ patch_t *HWR_GetPic(lumpnum_t lumpnum)
 	return patch;
 }
 
-patch_t *HWR_GetCachedGLPatchPwad(UINT16 wadnum, UINT16 lumpnum)
+patch_t *HWR_GetCachedGLPatchPwad(uint16_t wadnum, uint16_t lumpnum)
 {
 	lumpcache_t *lumpcache = wadfiles[wadnum]->patchcache;
 	if (!lumpcache[lumpnum])
@@ -1518,14 +1514,14 @@ patch_t *HWR_GetCachedGLPatch(lumpnum_t lumpnum)
 }
 
 // Need to do this because they aren't powers of 2
-static void HWR_DrawFadeMaskInCache(GLMipmap_t *mipmap, INT32 pblockwidth, INT32 pblockheight,
-	lumpnum_t fademasklumpnum, UINT16 fmwidth, UINT16 fmheight)
+static void HWR_DrawFadeMaskInCache(GLMipmap_t *mipmap, int32_t pblockwidth, int32_t pblockheight,
+	lumpnum_t fademasklumpnum, uint16_t fmwidth, uint16_t fmheight)
 {
-	INT32 i,j;
+	int32_t i,j;
 	fixed_t posx, posy, stepx, stepy;
-	UINT8 *block = mipmap->data; // places the data directly into here
-	UINT8 *flat;
-	UINT8 *dest, *src, texel;
+	uint8_t *block = mipmap->data; // places the data directly into here
+	uint8_t *flat;
+	uint8_t *dest, *src, texel;
 	RGBA_t col;
 	RGBA_t *palette = HWR_GetTexturePalette();
 
@@ -1533,14 +1529,14 @@ static void HWR_DrawFadeMaskInCache(GLMipmap_t *mipmap, INT32 pblockwidth, INT32
 	W_ReadLump(fademasklumpnum, Z_Malloc(W_LumpLength(fademasklumpnum),
 		PU_HWRCACHE, &flat));
 
-	stepy = ((INT32)fmheight<<FRACBITS)/pblockheight;
-	stepx = ((INT32)fmwidth<<FRACBITS)/pblockwidth;
+	stepy = ((int32_t)fmheight<<FRACBITS)/pblockheight;
+	stepx = ((int32_t)fmwidth<<FRACBITS)/pblockwidth;
 	posy = 0;
 	for (j = 0; j < pblockheight; j++)
 	{
 		posx = 0;
 		dest = &block[j*(mipmap->width)]; // 1bpp
-		src = &flat[(posy>>FRACBITS)*SHORT(fmwidth)];
+		src = &flat[(posy>>FRACBITS)*LSBF_SHORT(fmwidth)];
 		for (i = 0; i < pblockwidth;i++)
 		{
 			// fademask bpp is always 1, and is used just for alpha
@@ -1560,7 +1556,7 @@ static void HWR_DrawFadeMaskInCache(GLMipmap_t *mipmap, INT32 pblockwidth, INT32
 static void HWR_CacheFadeMask(GLMipmap_t *grMipmap, lumpnum_t fademasklumpnum)
 {
 	size_t size;
-	UINT16 fmheight = 0, fmwidth = 0;
+	uint16_t fmheight = 0, fmwidth = 0;
 
 	// setup the texture info
 	grMipmap->format = GL_TEXFMT_ALPHA_8; // put the correct alpha levels straight in so I don't need to convert it later
@@ -1643,11 +1639,13 @@ void HWR_SetPalette(RGBA_t *palette)
 				float fred = (float)(palette[i].s.red >> 3);
 				float fgreen = (float)(palette[i].s.green >> 2);
 				float fblue = (float)(palette[i].s.blue >> 3);
-				crushed_palette[i].s.red = (UINT8)(fred / 31.0f * 255.0f);
-				crushed_palette[i].s.green = (UINT8)(fgreen / 63.0f * 255.0f);
-				crushed_palette[i].s.blue = (UINT8)(fblue / 31.0f * 255.0f);
+				crushed_palette[i].s.red = (uint8_t)(fred / 31.0f * 255.0f);
+				crushed_palette[i].s.green = (uint8_t)(fgreen / 63.0f * 255.0f);
+				crushed_palette[i].s.blue = (uint8_t)(fblue / 31.0f * 255.0f);
 				crushed_palette[i].s.alpha = 255;
 			}
+
+			NetKeepAlive_NoTImeToWait();
 
 			GL_SetScreenPalette(crushed_palette);
 		}
@@ -1679,8 +1677,8 @@ void HWR_SetPalette(RGBA_t *palette)
 static void HWR_SetPaletteLookup(RGBA_t *palette)
 {
 	int r, g, b;
-	UINT8 *lut = Z_Malloc(
-		HWR_PALETTE_LUT_SIZE*HWR_PALETTE_LUT_SIZE*HWR_PALETTE_LUT_SIZE*sizeof(UINT8),
+	uint8_t *lut = Z_Malloc(
+		HWR_PALETTE_LUT_SIZE*HWR_PALETTE_LUT_SIZE*HWR_PALETTE_LUT_SIZE*sizeof(uint8_t),
 																	PU_STATIC, NULL);
 #define STEP_SIZE (256/HWR_PALETTE_LUT_SIZE)
 	for (b = 0; b < HWR_PALETTE_LUT_SIZE; b++)
@@ -1695,6 +1693,7 @@ static void HWR_SetPaletteLookup(RGBA_t *palette)
 		}
 	}
 #undef STEP_SIZE
+	NetKeepAlive_NoTImeToWait();
 	GL_SetPaletteLookup(lut);
 	Z_Free(lut);
 }
@@ -1719,7 +1718,7 @@ void HWR_SetMapPalette(void)
 		// want the map's original palette.
 		lumpnum_t lumpnum = W_GetNumForName(GetPalette());
 		size_t palsize = W_LumpLength(lumpnum);
-		UINT8 *RGB_data;
+		uint8_t *RGB_data;
 
 		if (palsize < 768) // 256 * 3
 			I_Error("HWR_SetMapPalette: A programmer assumed palette lumps are at least 768 bytes long, but apparently this was a wrong assumption!\n");
@@ -1733,6 +1732,8 @@ void HWR_SetMapPalette(void)
 			RGBA_converted[i].s.blue = *(RGB_data++);
 			RGBA_converted[i].s.alpha = 255;
 		}
+
+		NetKeepAlive_NoTImeToWait();
 
 		// remap the palette from 2.1 to 2.2 indices in compatmode
 		RGBA_t *palcopy = NULL;
@@ -1749,6 +1750,8 @@ void HWR_SetMapPalette(void)
 			{
 				RGBA_converted[i].rgba = palcopy[R_InvPaletteRemap(i)].rgba;
 			}
+
+			NetKeepAlive_NoTImeToWait();
 
 			free(palcopy);
 		}
@@ -1776,9 +1779,9 @@ void HWR_SetMapPalette(void)
 
 // Creates a hardware lighttable from the supplied lighttable.
 // Returns the id of the hw lighttable, usable in FSurfaceInfo.
-UINT32 HWR_CreateLightTable(UINT8 *lighttable)
+uint32_t HWR_CreateLightTable(uint8_t *lighttable)
 {
-	UINT32 i, id;
+	uint32_t i, id;
 	RGBA_t *palette = HWR_GetTexturePalette();
 	RGBA_t *hw_lighttable = Z_Malloc(256 * 32 * sizeof(RGBA_t), PU_STATIC, NULL);
 
@@ -1793,9 +1796,9 @@ UINT32 HWR_CreateLightTable(UINT8 *lighttable)
 }
 
 // get hwr lighttable id for colormap, create it if it doesn't already exist
-UINT32 HWR_GetLightTableID(extracolormap_t *colormap)
+uint32_t HWR_GetLightTableID(extracolormap_t *colormap)
 {
-	boolean default_colormap = false;
+	dboolean default_colormap = false;
 	if (!colormap)
 	{
 		colormap = R_GetDefaultColormap(); // a place to store the hw lighttable id
@@ -1806,7 +1809,7 @@ UINT32 HWR_GetLightTableID(extracolormap_t *colormap)
 	// create hw lighttable if there isn't one
 	if (!colormap->gl_lighttable_id)
 	{
-		UINT8 *colormap_pointer;
+		uint8_t *colormap_pointer;
 
 		if (default_colormap)
 			colormap_pointer = colormaps; // don't actually use the data from the "default colormap"

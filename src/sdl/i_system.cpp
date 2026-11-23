@@ -50,6 +50,7 @@ typedef LPVOID (WINAPI *p_MapViewOfFile) (HANDLE, DWORD, DWORD, DWORD, SIZE_T);
 #include <unistd.h>
 #endif
 #if defined (__unix__) || defined (UNIXCOMMON)
+#include <sys/stat.h>
 #include <fcntl.h>
 #endif
 
@@ -140,7 +141,6 @@ typedef LPVOID (WINAPI *p_MapViewOfFile) (HANDLE, DWORD, DWORD, DWORD, SIZE_T);
 #if defined (__unix__) || defined(__APPLE__) || defined (UNIXCOMMON)
 #include <execinfo.h>
 #include <time.h>
-#define UNIXBACKTRACE
 #endif
 
 const char *wadDefaultPaths[] = {
@@ -193,6 +193,7 @@ static char returnWadPath[256];
 #include "../s_sound.h"
 #include "../r_voicepreference.hpp"
 #include "../core/thread_pool.h"
+#include "../z_zone.h"
 #include "endtxt.h"
 #include "sdlmain.h"
 
@@ -224,75 +225,193 @@ static std::thread::id g_main_thread_id;
 bool consolevent = false;
 bool framebuffer = false;
 
-UINT8 keyboard_started = false;
+uint8_t keyboard_started = false;
 static volatile sig_atomic_t g_in_exiting_signal_handler = false;
 
-#ifdef UNIXBACKTRACE
-#define STDERR_WRITE(string) if (fd != -1) I_OutputMsg("%s", string)
-#define CRASHLOG_WRITE(string) if (fd != -1) write(fd, string, strlen(string))
-#define CRASHLOG_STDERR_WRITE(string) \
-	if (fd != -1)\
-		write(fd, string, strlen(string));\
-	I_OutputMsg("%s", string)
+static void I_PrintSignal(int32_t signal_num, dboolean core_dumped, char *signal_msg, char *signal_name);
 
-static void write_backtrace(INT32 signal)
-{
-	int fd = -1;
+#ifdef HAVE_LIBBACKTRACE
+#include <backtrace.h>
+// TODO - move this to some header file instead
+extern struct backtrace_state *bt_state;
+
+typedef enum {
+	BTCRASH_SIGNAL,
+	BTCRASH_ERRORMSG,
+} bt_crash_type_t;
+
+typedef struct bt_crash_reason_s {
+	bt_crash_type_t type;
+
+	union {
+		int32_t signal;
+		const char *errormsg;
+	} value;
+} bt_crash_reason_t;
+
+#define BT_CRASH_REASON_SIGNAL(num) (bt_crash_reason_t){ .type = BTCRASH_SIGNAL, .value = { .signal = num } }
+#define BT_CRASH_REASON_ERRORMSG(msg) (bt_crash_reason_t){ .type = BTCRASH_ERRORMSG, .value = { .errormsg = msg } }
+
+typedef struct bt_out_buf_s {
+	dboolean error;
+	char *pos;
 	size_t size;
+} bt_out_buf_t;
+
+static void bt_syminfo_cb(void *data, uintptr_t pc, const char *symname, uintptr_t symval, uintptr_t symsize)
+{
+	(void)symval;
+	(void)symsize;
+
+	bt_out_buf_t *buf = (bt_out_buf_t*)data;
+
+	if (!symname)
+		symname = "???";
+
+	int n = snprintf(buf->pos, buf->size, "%p %s\n", (void*)pc, symname);
+
+	if (n <= 0)
+	{
+		buf->size = 0;
+		return;
+	}
+
+	buf->pos += n;
+	buf->size -= n;
+}
+
+static int bt_simple_cb(void *data, uintptr_t pc)
+{
+	bt_out_buf_t *buf = (bt_out_buf_t*)data;
+
+	backtrace_syminfo(bt_state, pc, bt_syminfo_cb, NULL, data);
+
+	if (!buf->size) return 1;
+
+	return 0;
+}
+
+static int bt_full_cb(void *data, uintptr_t pc, const char *filename, int lineno, const char *function)
+{
+	bt_out_buf_t *buf = (bt_out_buf_t*)data;
+
+	if (!filename) filename = "???";
+	if (!function) function = "???";
+
+	int n = snprintf(buf->pos, buf->size, "%p %s\n\t%s:%d\n", (void*)pc, function, filename, lineno);
+
+	if (n <= 0) return 1;
+
+	buf->pos += n;
+	buf->size -= n;
+
+	if (!buf->size) return 1;
+
+	return 0;
+}
+
+static void bt_error_cb(void *data, const char *msg, int errnum)
+{
+	(void)msg; // We don't need this
+
+	bt_out_buf_t *buf = (bt_out_buf_t*)data;
+
+	// No debug info
+	if (errnum == -1)
+		buf->error = true;
+}
+
+static void write_backtrace(bt_crash_reason_t reason)
+{
+	char sig_msg[512];
+	char sig_name[128];
+	const char *filename = va("%s" PATHSEP CRASH_LOGFILE_NAME, srb2home);
+	FILE *out = fopen(filename, "a+");
+
 	time_t rawtime;
-	struct tm timeinfo;
+	struct tm *timeinfo;
 
-	enum { BT_SIZE = 1024, STR_SIZE = 32 };
-	void *array[BT_SIZE];
-	char timestr[STR_SIZE];
+	const size_t BUFSIZE = 8192;
+	char backtrace[BUFSIZE];
 
-	const char *error = "An error occurred within SRB2Kart! Send this stack trace to someone who can help!\n";
-	const char *error2 = "(Or find crash-log.txt in your SRB2Kart directory.)\n"; // Shown only to stderr.
+	bt_out_buf_t buf;
+	buf.error = false;
+	buf.pos = backtrace;
+	buf.size = BUFSIZE;
 
-	fd = open(va("%s" PATHSEP "%s", srb2home, "crash-log.txt"), O_CREAT|O_APPEND|O_RDWR, S_IRUSR|S_IWUSR);
-
-	if (fd == -1)
-		I_OutputMsg("\nWARNING: Couldn't open crash log for writing! Make sure your permissions are correct. Please save the below report!\n");
+	if (!out)
+	{
+		fprintf(stderr, "\nWARNING: Couldn't open crash log for writing! Make sure your permissions are correct. Please save the below report!\n");
+		out = stderr;
+	}
 
 	// Get the current time as a string.
 	time(&rawtime);
-	localtime_r(&rawtime, &timeinfo);
-	strftime(timestr, STR_SIZE, "%a, %d %b %Y %T %z", &timeinfo);
+	timeinfo = localtime(&rawtime);
 
-	CRASHLOG_WRITE("------------------------\n"); // Nice looking seperator
+	fprintf(out, "------------------------\n\n");
 
-	CRASHLOG_STDERR_WRITE("\n"); // Newline to look nice for both outputs.
-	CRASHLOG_STDERR_WRITE(error); // "Oops, SRB2 crashed" message
-	STDERR_WRITE(error2); // Tell the user where the crash log is.
+	fprintf(out, "Program name: BlanKart %s\n", /*VERSIONSTRING*/ "Indev");
 
-	// Tell the log when we crashed.
-	CRASHLOG_WRITE("Time of crash: ");
-	CRASHLOG_WRITE(timestr);
-	CRASHLOG_WRITE("\n");
+	fprintf(out, "Platform: %s\n", I_GetSysName());
 
-	// Give the crash log the cause and a nice 'Backtrace:' thing
-	// The signal is given to the user when the parent process sees we crashed.
-	CRASHLOG_WRITE("Cause: ");
-	CRASHLOG_WRITE(strsignal(signal));
-	CRASHLOG_WRITE("\n"); // Newline for the signal name
+	if (compdate && comptime && comprevision && compbranch)
+		fprintf(out, "Compiled: %s %s, commit %s, branch %s\n", compdate, comptime, comprevision, compbranch);
 
-	CRASHLOG_STDERR_WRITE("\nBacktrace:\n");
+	if (gamestate == GS_LEVEL && gamemap)
+	{
+		char *map_title = G_BuildMapTitle(gamemap);
+		const char *map_name = G_BuildMapName(gamemap);
 
-	// Flood the output and log with the backtrace
-	size = backtrace(array, BT_SIZE);
-	backtrace_symbols_fd(array, size, fd);
-	backtrace_symbols_fd(array, size, STDERR_FILENO);
+		if (map_title && map_name)
+		{
+			fprintf(out, "Game map: %s (%s)\n", map_title, map_name);
+			Z_Free(map_title);
+		}
+		else if (map_name)
+		{
+			fprintf(out, "Game map: %s\n", map_name);
+		}
+	}
 
-	CRASHLOG_WRITE("\n"); // Write another newline to the log so it looks nice :)
+	fprintf(out, "Time of crash: %s\n", asctime(timeinfo));
 
-	close(fd);
+	fprintf(out, "Caused by: ");
+
+	switch (reason.type)
+	{
+		case BTCRASH_SIGNAL:
+			I_PrintSignal(reason.value.signal, false, sig_msg, sig_name);
+			fprintf(out, "%s - %s", sig_name, sig_msg);
+			break;
+
+		case BTCRASH_ERRORMSG:
+			fprintf(out, "%s", reason.value.errormsg);
+			break;
+	}
+
+	fprintf(out, "\nBacktrace:\n");
+
+	// Try to get full backtrace, it will print files and line numbers
+	backtrace_full(bt_state, 2, bt_full_cb, bt_error_cb, (void*)&buf);
+
+	if (buf.error)
+	{
+		// Fall back to simple backtrace, only prints function names
+		backtrace_simple(bt_state, 2, bt_simple_cb, NULL, (void*)&buf);
+	}
+
+	fputs(backtrace, out);
+
+	if (out != stderr)
+	{
+		fclose(out);
+		fprintf(stderr, "Crash report created, find %s in your BlanKart directory\n", CRASH_LOGFILE_NAME);
+	}
 }
-#undef STDERR_WRITE
-#undef CRASHLOG_WRITE
-#undef CRASHLOG_STDERR_WRITE
-#endif // UNIXBACKTRACE
+#endif
 
-static void I_ShowErrorMessageBox(const char *messagefordevelopers, boolean dumpmade)
+static void I_ShowErrorMessageBox(const char *messagefordevelopers)
 {
 	static char finalmessage[2048];
 	size_t firstimpressionsline = 3; // "BlanKart" has encountered...
@@ -303,19 +422,7 @@ static void I_ShowErrorMessageBox(const char *messagefordevelopers, boolean dump
 	snprintf(
 		finalmessage,
 		sizeof(finalmessage),
-			"\"BlanKart\" has encountered an unrecoverable error and needs to close.\n"
-			"The %slog file is located at (%s).\n"
-			"\n"
-			"\n"
 			"%s",
-		dumpmade ?
-#if defined (UNIXBACKTRACE)
-			"crash-log.txt "
-#elif defined (_WIN32)
-			".rpt crash dump "
-#endif
-			: "",
-		logfilename,
 		messagefordevelopers);
 
 	// Rudementary word wrapping.
@@ -374,72 +481,101 @@ static void I_ShowErrorMessageBox(const char *messagefordevelopers, boolean dump
 	// in case the fullscreen window blocks it for some absurd reason.
 }
 
-static void I_ReportSignal(int num, int coredumped)
+static void I_PrintSignal(int32_t signal_num, dboolean core_dumped, char *signal_msg, char *signal_name)
 {
-	//static char msg[] = "oh no! back to reality!\r\n";
-	const char *      sigmsg;
-	char msg[128];
+	const char *sigmsg, *signame;
 
-	switch (num)
+	switch (signal_num)
 	{
-//	case SIGINT:
-//		sigmsg = "SIGINT - interrupted";
-//		break;
-	case SIGILL:
-		sigmsg = "SIGILL - illegal instruction - invalid function image";
-		break;
-	case SIGFPE:
-		sigmsg = "SIGFPE - mathematical exception";
-		break;
-	case SIGSEGV:
-		sigmsg = "SIGSEGV - segment violation";
-		break;
-//	case SIGTERM:
-//		sigmsg = "SIGTERM - Software termination signal from kill";
-//		break;
-//	case SIGBREAK:
-//		sigmsg = "SIGBREAK - Ctrl-Break sequence";
-//		break;
-	case SIGABRT:
-		sigmsg = "SIGABRT - abnormal termination triggered by abort call";
-		break;
-	default:
-		sprintf(msg,"signal number %d", num);
-		if (coredumped)
-			sigmsg = 0;
-		else
-			sigmsg = msg;
+#ifdef SIGINT
+		case SIGINT:
+			sigmsg = ("BlanKart was interrupted prematurely by the user.");
+			signame = "SIGINT";
+			break;
+#endif
+		case SIGILL: // illegal instruction - invalid function image
+			sigmsg = ("BlanKart has attempted to execute an illegal instruction and needs to close.");
+			signame = "SIGILL";
+			break;
+		case SIGFPE: // mathematical exception
+			sigmsg = ("BlanKart has encountered a mathematical exception and needs to close.\n\nThe most common cause of this is a division by zero in the game's code.");
+			signame = "SIGFPE";
+			break;
+		case SIGSEGV: // segment violation
+			// Note: say "SIGGY SEGGY" like "CHICKEN JOCKEY"
+			sigmsg = ("\"SIGGY SEGGY!\"\n\nBlanKart has attempted a read or write to a memory location that it isn't allowed to and needs to close.\n\nThis may be due to NULL pointers or garbage data left in memory.");
+			signame = "SIGSEGV";
+			break;
+#ifdef SIGTERM
+		case SIGTERM: // Software termination signal from terminate
+			sigmsg = ("BlanKart was terminated by a terminate signal.");
+			signame = "SIGTERM";
+			break;
+#endif
+#ifdef SIGKILL
+		case SIGKILL: // Software termination signal from kill
+			sigmsg = ("BlanKart was terminated by a kill signal.");
+			signame = "SIGKILL";
+			break;
+#endif
+#ifdef SIGBREAK
+		case SIGBREAK: // Ctrl-Break sequence
+			sigmsg =("SIGBREAK - BlanKart was terminated by a Ctrl-Break sequence.");
+			signame = "SIGBREAK";
+			break;
+#endif
+		case SIGABRT: // abnormal termination triggered by abort call
+			sigmsg = ("BlanKart was terminated by an abort signal.\n\nThis may be caused by abort() calls from external modules or memory allocation errors.");
+			signame = "SIGABRT";
+			break;
+		default:
+			sigmsg = "BlanKart was terminated by an unknown signal.";
+			signame = core_dumped ? "Unknown signal" : va("Signal number %d", signal_num);
+			break;
 	}
 
-	if (coredumped)
+	if (core_dumped)
 	{
 		if (sigmsg)
-			strcpy(msg, sigmsg);
-		strcat(msg, " (core dumped)");
-
-		sigmsg = msg;
+		{
+			snprintf(signal_msg, 512, "%s (core dumped)", sigmsg);
+		}
+		else
+		{
+			strcat(signal_msg, " (core dumped)");
+		}
+	}
+	else
+	{
+		snprintf(signal_msg, 512, "%s", sigmsg);
 	}
 
-	I_OutputMsg("\nProcess killed by signal: %s\n\n", sigmsg);
-
-	I_ShowErrorMessageBox(sigmsg,
-#if defined (UNIXBACKTRACE)
-		true
-#elif defined (_WIN32)
-		!M_CheckParm("-noexchndl")
-#else
-		false
-#endif
-	);
+	snprintf(signal_name, 128, "%s", signame);
 }
 
-boolean I_In_Exiting_Signal_Handler(void)
+static void I_ReportSignal(int num, int coredumped)
+{
+	char sigmsg[512];
+	char signame[128];
+	char sigttl[512] = "Process killed by signal: ";
+
+	I_PrintSignal(num, coredumped, sigmsg, signame);
+
+	size_t len = strlen(sigmsg);
+	snprintf(sigmsg + len, sizeof(sigmsg) - len, "\n\nCrash report has been saved into %s", CRASH_LOGFILE_NAME);
+
+	strcat(sigttl, signame);
+	I_OutputMsg("\n%s\n\n", sigttl);
+	I_ShowErrorMessageBox(sigmsg);
+}
+
+dboolean I_In_Exiting_Signal_Handler(void)
 {
 	return g_in_exiting_signal_handler;
 }
 
 #ifndef NEWSIGNALHANDLER
-static ATTRNORETURN void signal_handler(INT32 num)
+static ATTRNORETURN void signal_handler(int32_t num)
 {
 	g_in_exiting_signal_handler = true;
 
@@ -453,8 +589,8 @@ static ATTRNORETURN void signal_handler(INT32 num)
 
 	D_QuitNetGame(); // Fix server freezes
 	CL_AbortDownloadResume();
-#ifdef UNIXBACKTRACE
-	write_backtrace(num);
+#ifdef HAVE_LIBBACKTRACE
+	write_backtrace(BT_CRASH_REASON_SIGNAL(num));
 #endif
 	I_ReportSignal(num, 0);
 	signal(num, SIG_DFL);               //default signal action
@@ -464,7 +600,7 @@ static ATTRNORETURN void signal_handler(INT32 num)
 
 static volatile sig_atomic_t interrupted = false;
 
-boolean I_Interrupted(void)
+dboolean I_Interrupted(void)
 {
 	return interrupted;
 }
@@ -490,11 +626,11 @@ feild_t tty_con;
 // when printing general stuff to stdout stderr (Sys_Printf)
 //   we need to disable the tty console stuff
 // this increments so we can recursively disable
-static INT32 ttycon_hide = 0;
+static int32_t ttycon_hide = 0;
 // some key codes that the terminal may be using
 // TTimo NOTE: I'm not sure how relevant this is
-static INT32 tty_erase;
-static INT32 tty_eof;
+static int32_t tty_erase;
+static int32_t tty_eof;
 
 static struct termios tty_tc;
 
@@ -697,7 +833,7 @@ static BOOL I_ReadyConsole(HANDLE ci)
 	return (GetNumberOfConsoleInputEvents(ci, &gotinput) && gotinput);
 }
 
-static boolean entering_con_command = false;
+static dboolean entering_con_command = false;
 
 static void Impl_HandleKeyboardConsoleEvent(KEY_EVENT_RECORD evt, HANDLE co)
 {
@@ -770,7 +906,7 @@ void I_GetConsoleEvents(void)
 static void I_StartupConsole(void)
 {
 	HANDLE ci, co;
-	const INT32 ded = M_CheckParm("-dedicated");
+	const int32_t ded = M_CheckParm("-dedicated");
 	BOOL gotConsole = FALSE;
 	if (M_CheckParm("-console") || ded)
 		gotConsole = AllocConsole();
@@ -786,7 +922,7 @@ static void I_StartupConsole(void)
 
 	if (gotConsole)
 	{
-		SetConsoleTitleA("SRB2Kart Console");
+		SetConsoleTitleA("BlanKart Console");
 		consolevent = true;
 	}
 
@@ -853,10 +989,10 @@ static void I_RegisterSignals (void)
 }
 
 #ifdef NEWSIGNALHANDLER
-static void signal_handler_child(INT32 num)
+static void signal_handler_child(int32_t num)
 {
-#ifdef UNIXBACKTRACE
-	write_backtrace(num);
+#ifdef HAVE_LIBBACKTRACE
+	write_backtrace(BT_CRASH_REASON_SIGNAL(num));
 #endif
 
 	signal(num, SIG_DFL);               //default signal action
@@ -880,17 +1016,17 @@ static void I_RegisterChildSignals(void)
 void I_OutputMsg(const char *fmt, ...)
 {
 	size_t len;
-	char txt[8192];
+	char txt[8192] = {};
 	va_list  argptr;
 
 	if (!fmt)
 		return;
 
 	va_start(argptr,fmt);
-	vsprintf(txt, fmt, argptr);
+	vsnprintf(txt, 8192, fmt, argptr);
 	va_end(argptr);
 
-	len = strlen(txt);
+	len = strnlen(txt, sizeof(txt));
 
 #ifdef LOGMESSAGES
 	if (logstream)
@@ -990,11 +1126,11 @@ void I_OutputMsg(const char *fmt, ...)
 //
 // I_GetKey
 //
-INT32 I_GetKey (void)
+int32_t I_GetKey (void)
 {
 	// Warning: I_GetKey empties the event queue till next keypress
 	event_t *ev;
-	INT32 rc = 0;
+	int32_t rc = 0;
 
 	// return the first keypress from the event queue
 	for (; eventtail != eventhead; eventtail = (eventtail+1)&(MAXEVENTS-1))
@@ -1022,7 +1158,7 @@ INT32 I_GetKey (void)
 
 static struct mumble_s {
 #ifdef WINMUMBLE
-	UINT32 uiVersion;
+	uint32_t uiVersion;
 	DWORD uiTick;
 #else
 	Uint32 uiVersion;
@@ -1037,7 +1173,7 @@ static struct mumble_s {
 	float fCameraTop[3]; // defaults to Y-is-up (only used for leaning)
 	wchar_t identity[256]; // player id
 #ifdef WINMUMBLE
-	UINT32 context_len;
+	uint32_t context_len;
 #else
 	Uint32 context_len;
 #endif
@@ -1082,8 +1218,8 @@ void I_UpdateMumble(const mobj_t *mobj, const listener_t listener)
 		return;
 
 	if(mumble->uiVersion != 2) {
-		wcsncpy(mumble->name, L"SRB2Kart " VERSIONSTRINGW, 256);
-		wcsncpy(mumble->description, L"Sonic Robo Blast 2 Kart with integrated Mumble Link support.", 2048);
+		wcsncpy(mumble->name, L"BlanKart " VERSIONSTRINGW, 256);
+		wcsncpy(mumble->description, L"BlanKart with integrated Mumble Link support.", 2048);
 		mumble->uiVersion = 2;
 	}
 	mumble->uiTick++;
@@ -1099,10 +1235,10 @@ void I_UpdateMumble(const mobj_t *mobj, const listener_t listener)
 	}
 
 	{
-		UINT8 *p = mumble->context;
+		uint8_t *p = mumble->context;
 		WRITEMEM(p, server_context, 8);
 		WRITEINT16(p, gamemap);
-		mumble->context_len = (UINT32)(p - mumble->context);
+		mumble->context_len = (uint32_t)(p - mumble->context);
 	}
 
 	if (mobj) {
@@ -1190,7 +1326,7 @@ precise_t I_GetPreciseTime(void)
 #endif
 }
 
-UINT64 I_GetPrecisePrecision(void)
+uint64_t I_GetPrecisePrecision(void)
 {
 #if defined(_WIN32)
 	LARGE_INTEGER frequency;
@@ -1201,13 +1337,13 @@ UINT64 I_GetPrecisePrecision(void)
 #endif
 }
 
-static UINT32 frame_rate;
+static uint32_t frame_rate;
 
 static double frame_frequency;
-static UINT64 frame_epoch;
+static uint64_t frame_epoch;
 static double elapsed_frames;
 
-static void I_InitFrameTime(const UINT64 now, const UINT32 cap)
+static void I_InitFrameTime(const uint64_t now, const uint32_t cap)
 {
 	frame_rate = cap;
 	frame_epoch = now;
@@ -1229,11 +1365,11 @@ double I_GetFrameTime(void)
 #if defined(_WIN32)
 	LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    const UINT64 nowValue = now.QuadPart;
+    const uint64_t nowValue = now.QuadPart;
 #else
-	const UINT64 now = SDL_GetPerformanceCounter();
+	const uint64_t now = SDL_GetPerformanceCounter();
 #endif
-	const UINT32 cap = R_GetFramerateCap();
+	const uint32_t cap = R_GetFramerateCap();
 
 	if (cap != frame_rate)
 	{
@@ -1284,7 +1420,7 @@ void I_StartupTimer(void)
 	elapsed_frames  = 0.0;
 }
 
-void I_Sleep(UINT32 ms)
+void I_Sleep(uint32_t ms)
 {
 	SDL_Delay(ms);
 }
@@ -1292,7 +1428,7 @@ void I_Sleep(UINT32 ms)
 void I_SleepDuration(precise_t duration)
 {
 #if defined(__linux__) || defined(__FreeBSD__) || defined(__HAIKU__) || defined(__OpenBSD__)
-	UINT64 precision = I_GetPrecisePrecision();
+	uint64_t precision = I_GetPrecisePrecision();
 	precise_t dest = I_GetPreciseTime() + duration;
 #ifdef __OpenBSD__
 	precise_t slack = (precision / 50); // 20 ms slack
@@ -1316,17 +1452,17 @@ void I_SleepDuration(precise_t duration)
 	}
 
 	// busy-wait the rest
-	while (((INT64)dest - (INT64)I_GetPreciseTime()) > 0);
+	while (((int64_t)dest - (int64_t)I_GetPreciseTime()) > 0);
 #elif defined (MIN_SLEEP_DURATION_MS)
-	UINT64 precision = I_GetPrecisePrecision();
-	INT32 sleepvalue = cv_sleep.value;
-	UINT64 delaygranularity;
+	uint64_t precision = I_GetPrecisePrecision();
+	int32_t sleepvalue = cv_sleep.value;
+	uint64_t delaygranularity;
 	precise_t cur;
 	precise_t dest;
 
 	{
 		double gran = round(((double)(precision / 1000) * sleepvalue * MIN_SLEEP_DURATION_MS));
-		delaygranularity = (UINT64)gran;
+		delaygranularity = (uint64_t)gran;
 	}
 
 	cur = I_GetPreciseTime();
@@ -1336,7 +1472,7 @@ void I_SleepDuration(precise_t duration)
 	// two's complement arithmetic is our friend here, though!
 	// e.g. cur 0xFFFFFFFFFFFFFFFE = -2, dest 0x0000000000000001 = 1
 	// 0x0000000000000001 - 0xFFFFFFFFFFFFFFFE = 3
-	while ((INT64)(dest - cur) > 0)
+	while ((int64_t)(dest - cur) > 0)
 	{
 		// If our cv_sleep value exceeds the remaining sleep duration, use the
 		// hard sleep function.
@@ -1445,7 +1581,7 @@ static void I_Fork(void)
 }
 #endif/*NEWSIGNALHANDLER*/
 
-INT32 I_StartupSystem(void)
+int32_t I_StartupSystem(void)
 {
 	int SDLlinked = SDL_GetVersion();
 	I_StartupConsole();
@@ -1466,18 +1602,16 @@ INT32 I_StartupSystem(void)
 	 SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION);
 	I_OutputMsg("Linked with SDL version: %d.%d.%d\n",
 	  SDL_VERSIONNUM_MAJOR(SDLlinked), SDL_VERSIONNUM_MINOR(SDLlinked), SDL_VERSIONNUM_MICRO(SDLlinked));
-#if SDL_VERSION_ATLEAST(2,0,22)
 	SDL_SetHint(SDL_HINT_APP_NAME, "BlanKart");
-#endif
 	if (!SDL_Init(0))
-		I_Error("SRB2Kart: SDL System Error: %s", SDL_GetError()); //Alam: Oh no....
+		I_Error("BlanKart: SDL System Error: %s", SDL_GetError()); //Alam: Oh no....
 #ifndef NOMUMBLE
 	I_SetupMumble();
 #endif
 	return 0;
 }
 
-boolean is_quitting = false;
+dboolean is_quitting = false;
 
 //
 // I_Quit
@@ -1491,7 +1625,9 @@ void I_Quit(void)
 	is_quitting = true;
 	SDLforceUngrabMouse();
 
-	R_SaveVoicePreferences();
+	if (initedvoiceprefs)
+		R_SaveVoicePreferences();
+
 	M_SaveConfig(NULL); //save game config, cvars..
 	D_SaveBan(); // save the ban list
 
@@ -1530,7 +1666,7 @@ void I_Quit(void)
 	exit(0);
 }
 
-void I_WaitVBL(INT32 count)
+void I_WaitVBL(int32_t count)
 {
 	count = 1;
 	SDL_Delay(count);
@@ -1549,11 +1685,11 @@ void I_EndRead(void)
 //
 /**	\brief phuck recursive errors
 */
-static INT32 errorcount = 0;
+static int32_t errorcount = 0;
 
 /**	\brief recursive error detecting
 */
-static boolean shutdowning = false;
+static dboolean shutdowning = false;
 
 FUNCIERROR void ATTRNORETURN I_Error(const char *error, ...)
 {
@@ -1587,7 +1723,9 @@ FUNCIERROR void ATTRNORETURN I_Error(const char *error, ...)
 			SDL_Quit();
 		if (errorcount == 8)
 		{
-			R_SaveVoicePreferences();
+			if (initedvoiceprefs)
+				R_SaveVoicePreferences();
+
 			M_SaveConfig(NULL);
 			G_SaveGameData();
 		}
@@ -1623,7 +1761,13 @@ FUNCIERROR void ATTRNORETURN I_Error(const char *error, ...)
 	I_OutputMsg("\nI_Error(): %s\n", buffer);
 	// ---
 
-	R_SaveVoicePreferences();
+#ifdef HAVE_LIBBACKTRACE
+	write_backtrace(BT_CRASH_REASON_ERRORMSG(buffer));
+#endif
+
+	if (initedvoiceprefs)
+		R_SaveVoicePreferences();
+
 	M_SaveConfig(NULL); // save game config, cvars..
 	D_SaveBan(); // save the ban list
 	G_SaveGameData(); // Tails 12-08-2002
@@ -1643,7 +1787,7 @@ FUNCIERROR void ATTRNORETURN I_Error(const char *error, ...)
 	I_ShutdownGraphics();
 	I_ShutdownControllerSystem();
 
-	I_ShowErrorMessageBox(buffer, false);
+	I_ShowErrorMessageBox(buffer);
 
 	// We wait until now to do this so the funny sound can be heard
 	I_ShutdownSound();
@@ -1652,7 +1796,7 @@ FUNCIERROR void ATTRNORETURN I_Error(const char *error, ...)
 	SDL_Quit();
 
 #if defined (PARANOIA) || defined (DEVELOP)
-	*(volatile INT32 *)0 = 4; //Alam: Debug!
+	*(volatile int32_t *)0 = 4; //Alam: Debug!
 #endif
 
 	exit(-1);
@@ -1667,7 +1811,7 @@ static quitfuncptr quit_funcs[MAX_QUIT_FUNCS]; /* initialized to all bits 0 */
 //
 void I_AddExitFunc(void (*func)())
 {
-	INT32 c;
+	int32_t c;
 
 	for (c = 0; c < MAX_QUIT_FUNCS; c++)
 	{
@@ -1686,7 +1830,7 @@ void I_AddExitFunc(void (*func)())
 //
 void I_RemoveExitFunc(void (*func)())
 {
-	INT32 c;
+	int32_t c;
 
 	for (c = 0; c < MAX_QUIT_FUNCS; c++)
 	{
@@ -1754,7 +1898,7 @@ static void Shittylogcopy(void)
 //
 void I_ShutdownSystem(void)
 {
-	INT32 c;
+	int32_t c;
 
 #ifdef NEWSIGNALHANDLER
 	if (M_CheckParm("-nofork"))
@@ -1778,7 +1922,7 @@ void I_ShutdownSystem(void)
 
 }
 
-void I_GetDiskFreeSpace(INT64 *freespace)
+void I_GetDiskFreeSpace(int64_t *freespace)
 {
 #if defined (__unix__) || defined(__APPLE__) || defined (UNIXCOMMON)
 #if defined (SOLARIS) || defined (__HAIKU__)
@@ -1794,29 +1938,10 @@ void I_GetDiskFreeSpace(INT64 *freespace)
 	*freespace = stfs.f_bavail * stfs.f_bsize;
 #endif
 #elif defined (_WIN32)
-	static p_GetDiskFreeSpaceExA pfnGetDiskFreeSpaceEx = NULL;
-	static boolean testwin95 = false;
-	ULARGE_INTEGER usedbytes, lfreespace;
-
-	if (!testwin95)
-	{
-		*(void**)&pfnGetDiskFreeSpaceEx = FUNCPTRCAST(GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetDiskFreeSpaceExA"));
-		testwin95 = true;
-	}
-	if (pfnGetDiskFreeSpaceEx)
-	{
-		if (pfnGetDiskFreeSpaceEx(srb2home, &lfreespace, &usedbytes, NULL))
-			*freespace = lfreespace.QuadPart;
-		else
-			*freespace = INT32_MAX;
-	}
-	else
-	{
-		DWORD SectorsPerCluster, BytesPerSector, NumberOfFreeClusters, TotalNumberOfClusters;
-		GetDiskFreeSpace(NULL, &SectorsPerCluster, &BytesPerSector,
-						 &NumberOfFreeClusters, &TotalNumberOfClusters);
-		*freespace = BytesPerSector*SectorsPerCluster*NumberOfFreeClusters;
-	}
+	ULARGE_INTEGER BytesAvailableCaller, TotalBytes, TotalFreeBytes;
+	GetDiskFreeSpaceEx(NULL, &BytesAvailableCaller, &TotalBytes,
+						&TotalFreeBytes);
+	*freespace = TotalFreeBytes.QuadPart;
 #else // Dummy for platform independent; 1GB should be enough
 	*freespace = 1024*1024*1024;
 #endif
@@ -1858,7 +1983,7 @@ char *I_GetUserName(void)
 	return NULL; // dummy for platform independent version
 }
 
-INT32 I_mkdir(const char *dirname, INT32 unixright)
+int32_t I_mkdir(const char *dirname, int32_t unixright)
 {
 //[segabor]
 #if defined (__unix__) || defined(__APPLE__) || defined (UNIXCOMMON) || defined (__CYGWIN__)
@@ -1870,6 +1995,24 @@ INT32 I_mkdir(const char *dirname, INT32 unixright)
 	(void)dirname;
 	(void)unixright;
 	return false;
+#endif
+}
+
+int32_t I_ChDir(const char *path)
+{
+#ifdef _WIN32
+	return (SetCurrentDirectoryA(path) ? 0 : -1);
+#else
+	return chdir(path);
+#endif
+}
+
+char *I_GetCwd(char *buf, size_t size)
+{
+#ifdef _WIN32
+	return (GetCurrentDirectoryA((DWORD)size, buf) ? buf : NULL);
+#else
+	return getcwd(buf, size);
 #endif
 }
 
@@ -1914,7 +2057,7 @@ size_t I_GetRandomBytes(char *destination, size_t count)
 #endif
 }
 
-INT32 I_PutEnv(char *variable)
+int32_t I_PutEnv(char *variable)
 {
 #ifdef NEED_SDL_GETENV
 	return SDL_putenv(variable);
@@ -1923,7 +2066,7 @@ INT32 I_PutEnv(char *variable)
 #endif
 }
 
-INT32 I_ClipboardCopy(const char *data, size_t size)
+int32_t I_ClipboardCopy(const char *data, size_t size)
 {
 	char storage[256];
 	if (size > 255)
@@ -1972,14 +2115,14 @@ const char *I_ClipboardPaste(void)
 
 
 */
-static boolean isWadPathOk(const char *path)
+static dboolean isWadPathOk(const char *path)
 {
 	char *wad3path = static_cast<char*>(malloc(256));
 
 	if (!wad3path)
 		return false;
 
-	sprintf(wad3path, pandf, path, WADKEYWORD);
+	snprintf(wad3path, 256, pandf, path, WADKEYWORD);
 
 	if (FIL_ReadFileOK(wad3path))
 	{
@@ -1991,11 +2134,11 @@ static boolean isWadPathOk(const char *path)
 	return false;
 }
 
-static void pathonly(char *s)
+static void pathonly(char *s, size_t size)
 {
 	size_t j;
 
-	for (j = strlen(s); j != (size_t)-1; j--)
+	for (j = strnlen(s, size); j != (size_t)-1; j--)
 		if ((s[j] == '\\') || (s[j] == ':') || (s[j] == '/'))
 		{
 			if (s[j] == ':') s[j+1] = 0;
@@ -2017,11 +2160,11 @@ static const char *searchWad(const char *searchDir)
 	static char tempsw[256] = "";
 	filestatus_t fstemp;
 
-	strcpy(tempsw, WADKEYWORD);
+	snprintf(tempsw, sizeof(tempsw), "%s", WADKEYWORD);
 	fstemp = filesearch(tempsw,searchDir,0,true,20);
 	if (fstemp == FS_FOUND)
 	{
-		pathonly(tempsw);
+		pathonly(tempsw, sizeof(tempsw));
 		return tempsw;
 	}
 
@@ -2059,7 +2202,7 @@ static const char *locateWad(void)
 
 #ifndef NOCWD
 	// examine current dir
-	strcpy(returnWadPath, ".");
+	snprintf(returnWadPath, sizeof(returnWadPath), "%s", ".");
 	I_OutputMsg(",%s", returnWadPath);
 	if (isWadPathOk(returnWadPath))
 		return NULL;
@@ -2073,7 +2216,7 @@ static const char *locateWad(void)
 	// examine default dirs
 	for (i = 0; wadDefaultPaths[i]; i++)
 	{
-		strcpy(returnWadPath, wadDefaultPaths[i]);
+		snprintf(returnWadPath, sizeof(returnWadPath), "%s", wadDefaultPaths[i]);
 		CHECKWADPATH(returnWadPath);
 	}
 
@@ -2155,7 +2298,7 @@ static long get_entry(const char* name, const char* buf)
 #endif
 
 // quick fix for compil
-UINT32 I_GetFreeMem(UINT32 *total)
+uint32_t I_GetFreeMem(uint32_t *total)
 {
 #ifdef FREEBSD
 	u_int v_free_count, v_page_size, v_page_count;
@@ -2188,8 +2331,8 @@ UINT32 I_GetFreeMem(UINT32 *total)
 	char *memTag;
 	size_t freeKBytes;
 	size_t totalKBytes;
-	INT32 n;
-	INT32 meminfo_fd = -1;
+	int32_t n;
+	int32_t meminfo_fd = -1;
 	long Cached;
 	long MemFree;
 	long Buffers;
@@ -2280,6 +2423,11 @@ UINT32 I_GetFreeMem(UINT32 *total)
 		*total = 48<<20;
 	return 48<<20;
 #endif
+}
+
+const char *I_GetSysName(void)
+{
+	return SDL_GetPlatform();
 }
 
 #endif // HAVE_SDL

@@ -237,12 +237,12 @@ model_t *LoadModel(const char *filename, int ztag, modeltype_t modeltype)
 void HWR_ReloadModels(void)
 {
 	size_t i;
-	INT32 s;
+	int32_t s;
 
 	for (s = 0; s < MAXSKINS; s++)
 	{
 		if (md2_playermodels[s].model)
-			LoadModelSprite2(md2_playermodels[s].model, wadfiles[skins[s].wadnum]->compatmode ? MODELTYPE_OLDPLAYER : MODELTYPE_PLAYER);
+			LoadModelSprite2(md2_playermodels[s].model, wadfiles[skins[s]->wadnum]->compatmode ? MODELTYPE_OLDPLAYER : MODELTYPE_PLAYER);
 	}
 
 	for (i = 0; i < NUMSPRITES; i++)
@@ -254,8 +254,8 @@ void HWR_ReloadModels(void)
 
 void LoadModelInterpolationSettings(model_t *model)
 {
-	INT32 i;
-	INT32 numframes = model->meshes[0].numFrames;
+	int32_t i;
+	int32_t numframes = model->meshes[0].numFrames;
 	const char *framename = model->framenames;
 
 	if (!framename)
@@ -291,9 +291,9 @@ void LoadModelInterpolationSettings(model_t *model)
 
 void LoadModelSprite2(model_t *model, modeltype_t modeltype)
 {
-	INT32 i;
+	int32_t i;
 	modelspr2frames_t *spr2frames = NULL;
-	INT32 numframes = model->meshes[0].numFrames;
+	int32_t numframes = model->meshes[0].numFrames;
 	const char *framename = model->framenames;
 
 	if (modeltype != MODELTYPE_PLAYER && modeltype != MODELTYPE_OLDPLAYER)
@@ -306,10 +306,10 @@ void LoadModelSprite2(model_t *model, modeltype_t modeltype)
 	{
 		const char *name;
 		const char *framechars;
-		UINT8 frame;
-		UINT8 spr2idx;
-		boolean interpolate;
-		boolean super;
+		uint8_t frame;
+		uint8_t spr2idx;
+		dboolean interpolate;
+		dboolean super;
 
 		if (modeltype == MODELTYPE_OLDPLAYER)
 		{
@@ -476,7 +476,7 @@ typedef struct materiallist_s
 	material_t *material;
 } materiallist_t;
 
-static boolean AddMaterialToList(materiallist_t **head, material_t *material)
+static dboolean AddMaterialToList(materiallist_t **head, material_t *material)
 {
 	materiallist_t *node, *newMatNode;
 	for (node = *head; node; node = node->next)
@@ -648,6 +648,7 @@ void Optimize(model_t *model)
 
 void GeneratePolygonNormals(model_t *model, int ztag)
 {
+#if 0
 	int i;
 	for (i = 0; i < model->numMeshes; i++)
 	{
@@ -666,6 +667,9 @@ void GeneratePolygonNormals(model_t *model, int ztag)
 
 			frame->polyNormals = (vector_t*)Z_Malloc(sizeof(vector_t) * mesh->numTriangles, ztag, 0);
 
+			if (frame->polyNormals == NULL)
+				I_Error("GeneratePolygonNormals: Failed to allocae polyNormals");
+
 			polyNormals = frame->polyNormals;
 
 			for (k = 0; k < mesh->numTriangles; k++)
@@ -676,6 +680,10 @@ void GeneratePolygonNormals(model_t *model, int ztag)
 			}
 		}
 	}
+#else
+	(void)model;
+	(void)ztag;
+#endif
 }
 
 //

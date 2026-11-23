@@ -55,17 +55,17 @@ size_t COM_CheckPartialParm(const char *check);
 size_t COM_FirstOption(void);
 
 // match existing command or NULL
-const char *COM_CompleteCommand(const char *partial, INT32 skips);
+const char *COM_CompleteCommand(const char *partial, int32_t skips);
 
-const char *COM_CompleteAlias(const char *partial, INT32 skips);
+const char *COM_CompleteAlias(const char *partial, int32_t skips);
 
 // insert at queu (at end of other command)
-#define COM_BufAddText(s) COM_BufAddTextEx(s, 0)
-void COM_BufAddTextEx(const char *btext, int flags);
+#define COM_BufAddText(s) COM_BufAddTextEx(s, 0, 0)
+void COM_BufAddTextEx(const char *ptext, size_t plen, int flags);
 
 // insert in head (before other command)
-#define COM_BufInsertText(s) COM_BufInsertTextEx(s, 0)
-void COM_BufInsertTextEx(const char *btext, int flags);
+#define COM_BufInsertText(s) COM_BufInsertTextEx(s, 0, 0)
+void COM_BufInsertTextEx(const char *ptext,  size_t plen, int flags);
 
 // don't bother inserting, just do immediately
 void COM_ImmedExecute(const char *ptext);
@@ -85,9 +85,9 @@ void COM_Init(void);
 
 struct vsbuf_t
 {
-	boolean allowoverflow; // if false, do a I_Error
-	boolean overflowed; // set to true if the buffer size failed
-	UINT8 *data;
+	dboolean allowoverflow; // if false, do a I_Error
+	dboolean overflowed; // set to true if the buffer size failed
+	uint8_t *data;
 	size_t maxsize;
 	size_t cursize;
 };
@@ -134,7 +134,7 @@ typedef enum
 
 struct CV_PossibleValue_t
 {
-	INT32 value;
+	int32_t value;
 	const char *strvalue;
 };
 
@@ -142,10 +142,10 @@ struct consvar_t //NULL, NULL, 0, NULL, NULL |, 0, NULL, NULL, 0, 0, NULL
 {
 	const char *name;
 	const char *defaultvalue;
-	INT32 flags;            // flags see cvflags_t above
+	int32_t flags;            // flags see cvflags_t above
 	CV_PossibleValue_t *PossibleValue; // table of possible values
 	void (*func)(void);   // called on change, if CV_CALL set
-	INT32 value;            // for INT32 and fixed_t
+	int32_t value;            // for int32_t and fixed_t
 	const char *string;   // value in string
 	char *zstring;        // Either NULL or same as string.
 	                      // If non-NULL, must be Z_Free'd later.
@@ -159,8 +159,8 @@ struct consvar_t //NULL, NULL, 0, NULL, NULL |, 0, NULL, NULL, 0, 0, NULL
 		} v;
 	} revert;             // value of netvar before joining netgame
 
-	UINT16 netid; // used internaly : netid for send end receive
-	UINT16 compatnetid; // used internaly : for old demos.
+	uint16_t netid; // used internaly : netid for send end receive
+	uint16_t compatnetid; // used internaly : for old demos.
 	                      // used only with CV_NETVAR
 	char changed;         // has variable been changed by the user? 0 = no, 1 = yes
 	consvar_t *next;
@@ -171,13 +171,15 @@ struct consvar_t //NULL, NULL, 0, NULL, NULL |, 0, NULL, NULL, 0, 0, NULL
 { __VA_ARGS__, 0, NULL, NULL, {0, {NULL}}, 0U, (char)0, (char)0, NULL }
 
 extern consvar_t *consvar_vars; // list of registered console variables
-extern UINT16 consvar_number_of_netids;
+extern uint16_t consvar_number_of_netids;
 
 extern CV_PossibleValue_t CV_OnOff[];
 extern CV_PossibleValue_t CV_YesNo[];
 extern CV_PossibleValue_t CV_Signed[];
 extern CV_PossibleValue_t CV_Unsigned[];
 extern CV_PossibleValue_t CV_Natural[];
+extern CV_PossibleValue_t CV_FloatingTicrate[];
+extern CV_PossibleValue_t CV_FloatingTicrateDiv[];
 
 // SRB2kart
 #define KARTSPEED_AUTO -1
@@ -205,6 +207,8 @@ extern CV_PossibleValue_t CV_Natural[];
 // Lowest game speed.
 #define KARTSPEED_EASIEST (KARTSPEED_EASY)
 
+#define NUMKARTSPEEDS (4)
+
 extern CV_PossibleValue_t kartspeed_cons_t[], gpdifficulty_cons_t[];
 
 extern consvar_t cv_execversion;
@@ -212,7 +216,7 @@ extern consvar_t cv_execversion;
 extern consvar_t cv_resetnetvars;
 
 void CV_InitFilterVar(void);
-void CV_ToggleExecVersion(boolean enable);
+void CV_ToggleExecVersion(dboolean enable);
 
 // register a variable for use at the console
 void CV_RegisterVar(consvar_t *variable);
@@ -221,35 +225,35 @@ void CV_RegisterVar(consvar_t *variable);
 consvar_t *CV_FindVar(const char *name);
 
 // compat netvar shit
-consvar_t *CV_FindLegacyNetVar(UINT16 netid);
+consvar_t *CV_FindLegacyNetVar(uint16_t netid);
 
 // sets changed to 0 for every console variable
 void CV_ClearChangedFlags(void);
 
 // returns the name of the nearest console variable name found
-const char *CV_CompleteVar(char *partial, INT32 skips);
+const char *CV_CompleteVar(char *partial, int32_t skips);
 
 // Returns true if valstrp is within the PossibleValues of
 // var. If an exact string value exists, it is returned in
 // valstrp. An integer value is returned in intval if it
 // is not NULL.
-boolean CV_CompleteValue(consvar_t *var, const char **valstrp, INT32 *intval);
+dboolean CV_CompleteValue(consvar_t *var, const char **valstrp, int32_t *intval);
 
 // equivalent to "<varname> <value>" typed at the console
 void CV_Set(consvar_t *var, const char *value);
 
 // expands value to a string and calls CV_Set
-void CV_SetValue(consvar_t *var, INT32 value);
+void CV_SetValue(consvar_t *var, int32_t value);
 
 // avoids calling the function if it is CV_CALL
-void CV_StealthSetValue(consvar_t *var, INT32 value);
+void CV_StealthSetValue(consvar_t *var, int32_t value);
 void CV_StealthSet(consvar_t *var, const char *value);
 
 // it a setvalue but with a modulo at the maximum
-void CV_AddValue(consvar_t *var, INT32 increment);
+void CV_AddValue(consvar_t *var, int32_t increment);
 
 // returns the filtered value of a variable
-INT32 CV_Get(consvar_t *cvar);
+int32_t CV_Get(consvar_t *cvar);
 
 // reset all guarded vars to default
 void CV_ResetGuardVars(void);
@@ -258,10 +262,10 @@ void CV_ResetGuardVars(void);
 void CV_SaveVariables(FILE *f);
 
 // load/save gamesate (load and save option and for network join in game)
-void CV_SaveVars(UINT8 **p, boolean in_demo);
+void CV_SaveVars(uint8_t **p, dboolean in_demo);
 
 #define CV_SaveNetVars(p) CV_SaveVars(p, false)
-void CV_LoadNetVars(UINT8 **p);
+void CV_LoadNetVars(uint8_t **p);
 
 // then revert after leaving a netgame
 void CV_RevertNetVars(void);
@@ -272,8 +276,8 @@ void CV_LoadDemoVars(void *p);
 // reset cheat netvars after cheats is deactivated
 void CV_ResetCheatNetVars(void);
 
-boolean CV_IsSetToDefault(consvar_t *v);
-UINT8 CV_CheatsEnabled(void);
+dboolean CV_IsSetToDefault(consvar_t *v);
+uint8_t CV_CheatsEnabled(void);
 
 // Returns cvar by name. Exposed here for Lua.
 consvar_t *CV_FindVar(const char *name);

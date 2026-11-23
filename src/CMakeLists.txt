@@ -32,6 +32,7 @@ add_executable(BLANKART MACOSX_BUNDLE WIN32
 	st_stuff.c
 	m_aatree.c
 	m_anigif.c
+	m_animkeyframe.c
 	m_argv.c
 	m_avrecorder.cpp
 	m_bbox.c
@@ -93,7 +94,8 @@ add_executable(BLANKART MACOSX_BUNDLE WIN32
 	r_debug_parser.cpp
 	screen.c
 	taglist.c
-	v_video.c
+	v_video.cpp
+	v_draw.cpp
 	s_sound.c
 	sounds.c
 	w_wad.c
@@ -129,6 +131,7 @@ add_executable(BLANKART MACOSX_BUNDLE WIN32
 	lua_quaternionlib.c
 	lua_voicelib.c
 	lua_itemlib.c
+	lua_profile.cpp
 	k_kart.c
 	k_collide.c
 	k_color.c
@@ -147,6 +150,7 @@ add_executable(BLANKART MACOSX_BUNDLE WIN32
 	k_boss.c
 	k_hud.c
 	k_hud_track.cpp
+	k_hud_message.cpp
 	k_terrain.c
 	k_brightmap.c
 	k_director.c
@@ -155,8 +159,10 @@ add_executable(BLANKART MACOSX_BUNDLE WIN32
 	k_stats.c
 	k_specialstage.c
 	k_vote.c
+	k_dialogue.cpp
 	h_timers.cpp
 	radio_finish.cpp
+	radio_feed.cpp
 	stun.c
 	lonesha256.c
 )
@@ -355,14 +361,19 @@ target_compile_definitions(BLANKART PRIVATE -DHAVE_ZLIB -DHAVE_PNG -DHAVE_CURL -
 target_sources(BLANKART PRIVATE apng.c)
 
 target_link_libraries(BLANKART PRIVATE tcbrindle::span)
+if (NOT SRB2_CONFIG_DEDICATED)
+	target_link_libraries(BLANKART PRIVATE stb_rect_pack)
+	target_link_libraries(BLANKART PRIVATE imgui::imgui)
+endif()
 target_link_libraries(BLANKART PRIVATE fmt::fmt-header-only)
+
 target_link_libraries(BLANKART PRIVATE Tracy::TracyClient)
 
 if(NOT "${SRB2_CONFIG_SYSTEM_LIBRARIES}" AND NOT SRB2_CONFIG_DEDICATED)
 target_link_libraries(BLANKART PRIVATE sndfile)
-target_link_libraries(BLANKART PRIVATE Vorbis::vorbis Vorbis::vorbisenc)
-target_link_libraries(BLANKART PRIVATE Opus::opus)
-target_link_libraries(BLANKART PRIVATE Ogg::ogg)
+#target_link_libraries(BLANKART PRIVATE Vorbis::vorbis Vorbis::vorbisenc)
+#target_link_libraries(BLANKART PRIVATE Opus::opus)
+#target_link_libraries(BLANKART PRIVATE Ogg::ogg)
 endif()
 
 target_link_libraries(BLANKART PRIVATE webm::libwebm webm::libvpx)
@@ -493,6 +504,7 @@ target_compile_options(BLANKART PRIVATE -fwrapv)
 
 if (${CMAKE_BUILD_TYPE} MATCHES Debug)
 	target_compile_options(BLANKART PRIVATE -O0)
+	target_compile_options(BLANKART PRIVATE -g)
 else()
 	target_compile_options(BLANKART PRIVATE -O3)
 endif()
@@ -652,25 +664,27 @@ if(SRB2_CONFIG_PROFILEMODE AND "${CMAKE_C_COMPILER_ID}" STREQUAL "GNU")
 endif()
 
 if(SRB2_CONFIG_LTO AND NOT SRB2_CONFIG_DEBUGMODE)
+	target_compile_options(BLANKART PUBLIC -g1)
+	set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g1")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -g1")
 	set_property(TARGET BLANKART PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 endif()
 
 # strip debug symbols into separate file when using gcc or clang.
-# to be consistent with Makefile, don't generate for OS X.
-if((CMAKE_COMPILER_IS_GNUCC OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")  AND NOT ("${CMAKE_SYSTEM_NAME}" MATCHES Darwin))
-	if((${CMAKE_BUILD_TYPE} MATCHES Debug) OR (${CMAKE_BUILD_TYPE} MATCHES RelWithDebInfo))
-		if(${CMAKE_BUILD_TYPE} MATCHES Debug)
-			set(OBJCOPY_ONLY_KEEP_DEBUG "--only-keep-debug")
-		endif()
-		message(STATUS "Will make separate debug symbols in *.debug")
-		add_custom_command(TARGET BLANKART POST_BUILD
-			COMMAND ${CMAKE_OBJCOPY} ${OBJCOPY_ONLY_KEEP_DEBUG} $<TARGET_FILE:BLANKART> $<TARGET_FILE:BLANKART>.debug
-			# mold linker: .gnu_debuglink is present by default, so --add-gnu-debuglink would fail
-			COMMAND ${CMAKE_OBJCOPY} --strip-debug --remove-section=.gnu_debuglink $<TARGET_FILE:BLANKART>
-			COMMAND ${CMAKE_OBJCOPY} --add-gnu-debuglink=$<TARGET_FILE:BLANKART>.debug $<TARGET_FILE:BLANKART>
-		)
-	endif()
-endif()
+#if((CMAKE_COMPILER_IS_GNUCC OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")  AND NOT ("${CMAKE_SYSTEM_NAME}" MATCHES Darwin))
+#	if((${CMAKE_BUILD_TYPE} MATCHES Debug) OR (${CMAKE_BUILD_TYPE} MATCHES RelWithDebInfo))
+#		if(${CMAKE_BUILD_TYPE} MATCHES Debug)
+#			set(OBJCOPY_ONLY_KEEP_DEBUG "--only-keep-debug")
+#		endif()
+#		message(STATUS "Will make separate debug symbols in *.debug")
+#		add_custom_command(TARGET BLANKART POST_BUILD
+#			COMMAND ${CMAKE_OBJCOPY} ${OBJCOPY_ONLY_KEEP_DEBUG} $<TARGET_FILE:BLANKART> $<TARGET_FILE:BLANKART>.debug
+#			# mold linker: .gnu_debuglink is present by default, so --add-gnu-debuglink would fail
+#			COMMAND ${CMAKE_OBJCOPY} --strip-debug --remove-section=.gnu_debuglink $<TARGET_FILE:BLANKART>
+#			COMMAND ${CMAKE_OBJCOPY} --add-gnu-debuglink=$<TARGET_FILE:BLANKART>.debug $<TARGET_FILE:BLANKART>
+#		)
+#	endif()
+#endif()
 
 # copy DLLs to bin/ directory if building internal shared on windows
 if("${CMAKE_SYSTEM_NAME}" STREQUAL Windows AND NOT "${SRB2_CONFIG_INTERNAL_LIBRARIES}" AND "${SRB2_CONFIG_SHARED_INTERNAL_LIBRARIES}")

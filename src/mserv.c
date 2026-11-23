@@ -34,9 +34,9 @@
 static int     MSId;
 static int     MSRegisteredId = -1;
 
-static boolean MSRegistered;
-static boolean MSInProgress;
-static boolean MSUpdateAgain;
+static dboolean MSRegistered;
+static dboolean MSInProgress;
+static dboolean MSUpdateAgain;
 
 static time_t  MSLastPing;
 
@@ -85,7 +85,7 @@ msg_server_t *ms_ServerList;
 I_mutex       ms_ServerList_mutex;
 #endif
 
-UINT16 current_port = 0;
+uint16_t current_port = 0;
 
 /** Adds variables and commands relating to the master server.
   *
@@ -292,6 +292,10 @@ Server_id (void)
 {
 	int *id;
 	id = malloc(sizeof *id);
+
+	if (id == NULL)
+		I_Error("Server_id: Out of memory!\n");
+
 	Lock_state();
 	{
 		*id = MSId;
@@ -305,6 +309,10 @@ New_server_id (void)
 {
 	int *id;
 	id = malloc(sizeof *id);
+
+	if (id == NULL)
+		I_Error("New_server_id: Out of memory!\n");
+
 	Lock_state();
 	{
 		*id = ++MSId;
@@ -426,7 +434,7 @@ void UnregisterServer(void)
 #endif/*MASTERSERVER*/
 }
 
-static boolean
+static dboolean
 Online (void)
 {
 	return ( serverrunning && netgame && cv_advertise.value );
@@ -486,8 +494,8 @@ static void
 Update_parameters (void)
 {
 #ifdef MASTERSERVER
-	int registered;
-	int delayed;
+	int registered = 0;
+	int delayed = 0;
 
 	if (Online())
 	{

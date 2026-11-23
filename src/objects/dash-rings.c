@@ -43,12 +43,12 @@
 
 static const skincolornum_t ring_colors[] = {
 	SKINCOLOR_GREY,        // 1x
-	SKINCOLOR_TAN,         // 1.25x
-	SKINCOLOR_YELLOW,      // 1.5x
-	SKINCOLOR_TANGERINE,   // 1.75x
-	SKINCOLOR_KETCHUP,     // 2x
-	SKINCOLOR_MOONSET,     // 2.25x
-	SKINCOLOR_ULTRAMARINE,  // 2.5x +
+	SKINCOLOR_SLATE,         // 1.25x
+	SKINCOLOR_SAPPHIRE,      // 1.5x
+	SKINCOLOR_YELLOW,   // 1.75x
+	SKINCOLOR_TANGERINE,     // 2x
+	SKINCOLOR_KETCHUP,     // 2.25x
+	SKINCOLOR_CRIMSON,  // 2.5x +
 };
 
 static const skincolornum_t rainbow_colors[] = {
@@ -80,9 +80,9 @@ void Obj_RainbowDashRingSpawn(mobj_t *mobj)
 
 void Obj_DashRingSetup(mobj_t *mobj, mapthing_t *mthing)
 {
-	static const UINT8 numColors = sizeof(ring_colors) / sizeof(skincolornum_t);
-	const UINT8 additionalThrust = mthing->args[1];
-	const UINT8 baseThrust = mthing->args[2] ? mthing->args[2] : 4;
+	static const uint8_t numColors = sizeof(ring_colors) / sizeof(skincolornum_t);
+	const uint8_t additionalThrust = mthing->args[1];
+	const uint8_t baseThrust = mthing->args[2] ? mthing->args[2] : 4;
 	const skincolornum_t skinColor = mthing->stringargs[0] ? get_number(mthing->stringargs[0]) : SKINCOLOR_NONE;
 	statenum_t ringState, overlayState;
 
@@ -115,17 +115,17 @@ void Obj_DashRingSetup(mobj_t *mobj, mapthing_t *mthing)
 	if (!P_MobjWasRemoved(mobj->tracer))
 		P_SetMobjState(mobj->tracer, overlayState);
 
-	mobj->spriteyoffset = mobj->info->height >> 1; // I think this is to center the sprite within its hitbox regardless of height
+	mobj->spriteyoffset = mobj->realyoffset = mobj->info->height >> 1; // I think this is to center the sprite within its hitbox regardless of height
 	mobj->color = skinColor != SKINCOLOR_NONE ? skinColor : ring_colors[min(additionalThrust, numColors - 1)];
 }
 
 void Obj_RainbowDashRingThink(mobj_t *mobj)
 {
-	static const UINT8 numColors = sizeof(rainbow_colors) / sizeof(skincolornum_t);
+	static const uint8_t numColors = sizeof(rainbow_colors) / sizeof(skincolornum_t);
 	mobj->color = rainbow_colors[(leveltime / 2) % numColors];
 }
 
-static boolean DashRingsAreTooClose(mobj_t *ring1, mobj_t *ring2)
+static dboolean DashRingsAreTooClose(mobj_t *ring1, mobj_t *ring2)
 {
 	if (ring1 == ring2)
 		return true;
@@ -137,7 +137,7 @@ static boolean DashRingsAreTooClose(mobj_t *ring1, mobj_t *ring2)
 	return false;
 }
 
-boolean Obj_DashRingIsUsableByPlayer(mobj_t *ring, player_t *player)
+dboolean Obj_DashRingIsUsableByPlayer(mobj_t *ring, player_t *player)
 {
 	if (player->carry != CR_NONE)
 	{
@@ -169,6 +169,8 @@ void Obj_DashRingTouch(mobj_t *ring, player_t *player)
 	{
 		P_SetPlayerAngle(player, ring->angle);
 		player->mo->angle = ring->angle;
+		// Set boostangle during dash rings so spinout doesn't toss you to the side.
+		player->boostangle = ring->angle;
 	}
 
 	player->pflags |= PF_NOSCALEGRAVITY;
@@ -289,7 +291,7 @@ void Obj_DashRingPlayerThink(player_t *player)
 	}
 }
 
-boolean Obj_DashRingPlayerHasNoGravity(player_t *player)
+dboolean Obj_DashRingPlayerHasNoGravity(player_t *player)
 {
 	if (player->dashRingPullTics > 0)
 		return true;
