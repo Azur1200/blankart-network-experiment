@@ -2348,6 +2348,8 @@ static dboolean CL_ServerConnectionTicker(const char *tmpsave, tic_t *oldtic, ti
 
 				if (!menustack[0] && fastcmp(curbgname, "SRB2KTTL"))
 					F_TitleBGScroll(5, menuanimtimer);
+				else if (!menustack[0] && fastcmp(curbgname, "BLANKTTL"))
+					F_BlanTitleBG(menuanimtimer, SKINCOLOR_MIDNIGHT);
 				else if (!menustack[0])
 					F_SkyScroll(curbgxspeed, curbgyspeed, curbgname); // title sky
 			}

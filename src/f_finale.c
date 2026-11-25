@@ -275,7 +275,7 @@ void F_TitleBGScroll(int32_t scrollspeed, int32_t ticker)
 	W_UnlockCachedPatch(pat2);
 }
 
-void F_BlanTitleBG(int32_t ticker)
+void F_BlanTitleBG(int32_t ticker, skincolornum_t sk)
 {
 	patch_t *ttblanback;
 	ttblanback = W_CachePatchName("BKBACK00", PU_CACHE);
@@ -286,7 +286,7 @@ void F_BlanTitleBG(int32_t ticker)
 	fixed_t vertscale = FixedDiv(h, LSBF_SHORT(ttblanback->height)<<FRACBITS);
 	
 	V_DrawFixedPatch(0, 0, max(horzscale, vertscale), V_SNAPTOTOP|V_SNAPTOLEFT, ttblanback, 
-		R_GetTranslationColormap(TC_RAINBOW, SKINCOLOR_NAVY, GTC_MENUCACHE));
+		R_GetTranslationColormap(TC_RAINBOW, sk, GTC_MENUCACHE));
 	
 	W_UnlockCachedPatch(ttblanback);
 }
@@ -2000,7 +2000,7 @@ void F_TitleScreenDrawer(void)
 				fixed_t chsuby = 2 * FSIN(FixedAngle(FixedMul((fractime / TICRATE) % (M_TAU_FIXED), M_RADTODEG_FIXED)));
 
 				if (titlemapinaction == false)
-					F_BlanTitleBG(finalecount);
+					F_BlanTitleBG(finalecount, SKINCOLOR_NAVY);
 				
 				if (alphaflags)
 				{
