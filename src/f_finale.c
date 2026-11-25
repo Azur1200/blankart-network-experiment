@@ -2167,7 +2167,8 @@ void F_TitleScreenTicker(dboolean run)
 	// no demos to play? or, are they disabled?
 	if (!cv_rollingdemos.value)
 		return;
-
+	
+#ifdef USETITLEDEMOS
 	// Wait for a while (for the music to finish, preferably)
 	// before starting demos
 	if (demoDelayLeft)
@@ -2255,6 +2256,7 @@ loadreplay:
 		demo.loadfiles = false;
 		G_DoPlayDemo(dname);
 	}
+#endif
 }
 
 void F_TitleDemoTicker(void)
