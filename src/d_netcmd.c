@@ -5082,6 +5082,12 @@ static void HandleRespawnCommand(uint8_t localplayer)
 		return;
 	}
 
+	if (!LUA_HookPlayerKillbind(&players[g_localplayers[localplayer]]))
+	{
+		// Lua's not letting us, silent exit
+		return;
+	}
+
 	WRITEUINT8(cp, g_localplayers[localplayer]);
 	SendNetXCmdForPlayer(localplayer, XD_RESPAWN, &buf, sizeof(buf));
 }
@@ -5138,6 +5144,7 @@ static void Got_Respawn(uint8_t **cp, int32_t playernum)
 			return;
 
 		P_DamageMobj(players[respawnplayer].mo, NULL, NULL, 1, DMG_INSTAKILL);
+		players[respawnplayer].pflags |= PF_KILLBIND;
 		demo_extradata[respawnplayer] |= DXD_RESPAWN;
 	}
 }

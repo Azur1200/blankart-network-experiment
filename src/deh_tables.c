@@ -379,7 +379,7 @@ const char *const PLAYERFLAG_LIST[] = {
 	"GODMODE",			 // Immortal.
 
 	"\x01",
-	"\x01",
+	"KILLBIND",			 // Successful respawn with the `respawn` command
 
 	// Look back VFX has been spawned
 	// TODO: Is there a better way to track this?

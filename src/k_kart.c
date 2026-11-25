@@ -2506,6 +2506,7 @@ static void K_RespawnChecker(player_t *player)
 			player->mo->colorized = false;
 			player->dropdash = 0;
 			player->respawn = 0;
+			player->pflags &= ~(PF_KILLBIND); // Remove the "KILLBIND" flag if the player force-respawned
 		}
 	}
 
