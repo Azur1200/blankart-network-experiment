@@ -638,15 +638,20 @@ static dboolean arePlayersValid(mobj_t *m1, mobj_t *m2) {
 	return isPlayerMoValid(m1) && isPlayerMoValid(m2);
 }
 
-static dboolean isFeedUpdateAboutMainPlayer(player_t *p1, player_t* p2) {
+static dboolean isFeedUpdateAboutMainPlayer(player_t *p1, player_t* p2)
+{
+	if (dedicated || stplyr == nullptr) return false;
 	return stplyr->spectator == false && ((p1 == stplyr) || (p2 == stplyr));
 }
 
-static dboolean isDisplayPlayerAttacker(player_t* p) {
+static dboolean isDisplayPlayerAttacker(player_t* p)
+{
+	if (dedicated || stplyr == nullptr) return false;
 	return stplyr->spectator == false && ((p == stplyr));
 }
 
 static dboolean canUseHudfeed(void) {
+	if (dedicated) return false;
 	return cv_hudfeed_enabled.value;
 }
 
