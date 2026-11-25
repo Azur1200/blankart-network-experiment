@@ -876,6 +876,9 @@ consvar_t cv_kartsmonitor_decaytime = CVAR_INIT ("smonitor_decaytime", "2", CV_N
 
 consvar_t cv_kartsmonitor_intangible = CVAR_INIT ("smonitor_intangible", "On", CV_NETVAR|CV_CHEAT|CV_GUARD, CV_OnOff, NULL);
 
+static CV_PossibleValue_t bubble_health_cons_t[] = {{12, "MIN"}, {255, "MAX"}, {0, NULL}};
+consvar_t cv_kartbubble_health = CVAR_INIT ("kartbubble_health", "51", CV_NETVAR|CV_CHEAT|CV_GUARD, bubble_health_cons_t, NULL);
+
 // opinionated stuff for testing balance tweaks on the shields
 consvar_t cv_kartbubble_defense_canidle = CVAR_INIT ("kartbubble_defense_canidle", "On", CV_NETVAR, CV_OnOff, NULL);
 static CV_PossibleValue_t bubble_defense_damagerate_cons_t[] = {{0, "MIN"}, {FRACUNIT, "MAX"}, {0, NULL}};

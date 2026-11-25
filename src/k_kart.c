@@ -643,6 +643,7 @@ void K_RegisterKartStuff(void)
 	CV_RegisterVar(&cv_kartrank_partimehelper);
 
 	// experimental stuff
+	CV_RegisterVar(&cv_kartbubble_health);
 	CV_RegisterVar(&cv_kartbubble_defense_canidle);
 	CV_RegisterVar(&cv_kartbubble_defense_damagerate);
 	CV_RegisterVar(&cv_kartbubble_pierceshield);
