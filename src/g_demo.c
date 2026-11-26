@@ -1517,7 +1517,11 @@ void G_ReadDemoExtraData(void)
 				if (player->mo)
 				{
 					// Is this how this should work..?
-					P_DamageMobj(player->mo, NULL, NULL, 1, DMG_INSTAKILL);
+					if (LUA_HookPlayerKillbind(player))
+					{
+						P_DamageMobj(player->mo, NULL, NULL, 1, DMG_INSTAKILL);
+						player->pflags |= PF_KILLBIND;
+					}
 				}
 			}
 			if (extra.flags & DXD_WEAPONPREF)
