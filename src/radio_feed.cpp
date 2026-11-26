@@ -512,6 +512,7 @@ static ItemConfigForFeedUpdate getItemConfigForFeedDamageUpdate(mobj_t *mo) {
 		case MT_ORBINAUT_SHIELD:
 			return {"K_TIORBN", 22, 22};
 		case MT_JAWZ:
+		case MT_JAWZ_DUD:
 		case MT_JAWZ_SHIELD:
 			return {"K_TIJAWZ", 27, 18};
 		case MT_BANANA:
