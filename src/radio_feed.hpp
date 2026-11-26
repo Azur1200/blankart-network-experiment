@@ -40,15 +40,15 @@
 
 // CONSTANTS
 
-const fixed_t FEED_UPDATE_DISPLAY_TIME = 3*TICRATE;
-const fixed_t FEED_UPDATE_FADE_TIME = TICRATE;
-const tic_t FEED_UPDATE_SHIFT_TIME = (2*TICRATE)/3;
-const int FEED_UPDATE_FADE_IN_START = 9;
-const int FEED_UPDATE_FADE_OUT_START = 1;
-const int FEED_UPDATE_SPACING_Y = 11;
-const int FEED_MAX_FEED_UPDATES = 4;
-const float FEED_UPDATE_SCALE = .7f;
-const float FEED_UPDATE_ITEM_SCALE = .4f;
+#define FEED_UPDATE_DISPLAY_TIME cv_hudfeed_displaytime.value
+#define FEED_UPDATE_FADE_TIME cv_hudfeed_fadetime.value
+#define FEED_UPDATE_SHIFT_TIME cv_hudfeed_shifttime.value
+#define FEED_UPDATE_FADE_IN_START cv_hudfeed_fadeinstart.value
+#define FEED_UPDATE_FADE_OUT_START cv_hudfeed_fadeoutstart.value
+#define FEED_UPDATE_SPACING_Y cv_hudfeed_spacingy.value
+#define FEED_MAX_FEED_UPDATES cv_hudfeed_maxupdates.value
+#define FEED_UPDATE_SCALE FixedToFloat(cv_hudfeed_scale.value)
+#define FEED_UPDATE_ITEM_SCALE FixedToFloat(cv_hudfeed_itemscale.value)
 
 // ENUMS
 

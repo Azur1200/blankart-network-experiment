@@ -53,6 +53,15 @@ consvar_t cv_hudfeed_enabled = CVAR_INIT ("hudfeed", "Yes", CV_SAVE|CV_NOINIT|CV
 consvar_t cv_hudfeed_show_grades = CVAR_INIT ("hudfeed_show_grades", "No", CV_SAVE, CV_YesNo, RR_Hudfeed_OnChange);
 static CV_PossibleValue_t hudfeed_position_cons_t[] = { {0, "Default"}, {1, "Top-Middle"}, {2, "Top-Right"}, {3, "Bottom-Middle"},{0, NULL}};
 consvar_t cv_hudfeed_position = CVAR_INIT ("hudfeedposition", "Default", CV_SAVE|CV_NOINIT|CV_CALL, hudfeed_position_cons_t, RR_UpdateHudFeedConfig);
+consvar_t cv_hudfeed_displaytime = CVAR_INIT ("hudfeed_displaytime", "105", CV_SAVE, CV_Natural, NULL);
+consvar_t cv_hudfeed_fadetime = CVAR_INIT ("hudfeed_fadetime", "35", CV_SAVE, CV_Natural, NULL);
+consvar_t cv_hudfeed_shifttime = CVAR_INIT ("hudfeed_shifttime", "23", CV_SAVE, CV_Natural, NULL);
+consvar_t cv_hudfeed_fadeinstart = CVAR_INIT ("hudfeed_fadeinstart", "6", CV_SAVE, CV_Natural, NULL);
+consvar_t cv_hudfeed_fadeoutstart = CVAR_INIT ("hudfeed_fadeoutstart", "1", CV_SAVE, CV_Natural, NULL);
+consvar_t cv_hudfeed_spacingy = CVAR_INIT ("hudfeed_fadeoutstart", "11", CV_SAVE, CV_Natural, NULL);
+consvar_t cv_hudfeed_maxupdates = CVAR_INIT ("hudfeed_maxupdates", "4", CV_SAVE, CV_Natural, NULL);
+consvar_t cv_hudfeed_scale = CVAR_INIT ("hudfeed_scale", "0.7", CV_SAVE|CV_FLOAT, CV_Natural, NULL);
+consvar_t cv_hudfeed_itemscale = CVAR_INIT ("hudfeed_itemscale", "0.4", CV_SAVE|CV_FLOAT, CV_Natural, NULL);
 
 // === CLASSES ===
 
