@@ -1459,24 +1459,23 @@ grazespecials_t K_GetGrazeSpecialsForSector(sector_t* sec,
 			totalflag |= GRS_TERRAINPOGOSPRING;
 		}
 	}
-	else
+
+	// You know... I forget terraindefs and sector specials can mix...
+	if ((sec->specialflags & specialflagstohunt) & SSF_WATERPANEL)
 	{
-		if ((sec->specialflags & specialflagstohunt) & SSF_WATERPANEL)
-		{
-			totalflag |= GRS_WATERPANEL;
-		}
-		if ((sec->specialflags & specialflagstohunt) & SSF_SNEAKERPANEL)
-		{
-			totalflag |= GRS_SNEAKERPANEL;
-		}
-		if ((sec->specialflags & specialflagstohunt) & SSF_REDPOGOSPRING)
-		{
-			totalflag |= GRS_POGOSRINGRED;
-		}
-		if ((sec->specialflags & specialflagstohunt) & SSF_YELLOWPOGOSPRING)
-		{
-			totalflag |= GRS_POGOSRINGYELLOW;
-		}
+		totalflag |= GRS_WATERPANEL;
+	}
+	if ((sec->specialflags & specialflagstohunt) & SSF_SNEAKERPANEL)
+	{
+		totalflag |= GRS_SNEAKERPANEL;
+	}
+	if ((sec->specialflags & specialflagstohunt) & SSF_REDPOGOSPRING)
+	{
+		totalflag |= GRS_POGOSRINGRED;
+	}
+	if ((sec->specialflags & specialflagstohunt) & SSF_YELLOWPOGOSPRING)
+	{
+		totalflag |= GRS_POGOSRINGYELLOW;
 	}
 
 	return totalflag;
