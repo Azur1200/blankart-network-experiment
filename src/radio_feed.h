@@ -91,6 +91,8 @@ extern consvar_t cv_hudfeed_spacingy;
 extern consvar_t cv_hudfeed_maxupdates;
 extern consvar_t cv_hudfeed_scale;
 extern consvar_t cv_hudfeed_itemscale;
+extern consvar_t cv_hudfeed_xoffset;
+extern consvar_t cv_hudfeed_yoffset;
 
 #ifdef __cplusplus
 } // extern "C"

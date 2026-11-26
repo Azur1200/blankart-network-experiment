@@ -122,48 +122,12 @@ struct FeedConfig {
 	int maxupdates = FEED_MAX_FEED_UPDATES; // Max updates to show in the feed at once
 };
 
-FeedConfig TopMiddleConfig {
-	160,
-	6,
-	FEED_UPDATE_SPACING_Y,
-	FEED_POSITION_MIDDLE,
-	FEED_DIRECTION_DOWN,
-	V_SNAPTOTOP,
-	3
-};
-FeedConfig BottomMiddleConfig {
-	160,
-	210,
-	FEED_UPDATE_SPACING_Y,
-	FEED_POSITION_MIDDLE,
-	FEED_DIRECTION_UP,
-	V_SNAPTOBOTTOM,
-	3
-};
-FeedConfig NoItemBoxConfig {
-	5,
-	6,
-	FEED_UPDATE_SPACING_Y,
-	FEED_POSITION_LEFT,
-	FEED_DIRECTION_DOWN,
-	V_SNAPTOLEFT|V_SNAPTOTOP
-};
-FeedConfig ItemBoxConfig {
-	65,
-	6,
-	FEED_UPDATE_SPACING_Y,
-	FEED_POSITION_LEFT,
-	FEED_DIRECTION_DOWN,
-	V_SNAPTOLEFT|V_SNAPTOTOP
-};
-FeedConfig TimestampConfig {
-	BASEVIDWIDTH - 5,
-	65,
-	FEED_UPDATE_SPACING_Y,
-	FEED_POSITION_RIGHT,
-	FEED_DIRECTION_UP,
-	V_SNAPTORIGHT|V_SNAPTOTOP
-};
+// these were moved out of the header since c++ or something.
+extern FeedConfig TopMiddleConfig;
+extern FeedConfig BottomMiddleConfig;
+extern FeedConfig NoItemBoxConfig;
+extern FeedConfig ItemBoxConfig;
+extern FeedConfig TimestampConfig;
 
 // CLASSES
 
