@@ -5218,9 +5218,9 @@ static void Got_Clearscores(uint8_t **cp, int32_t playernum)
 
 static void Command_ScoreboardAdd(void)
 {
-	if (!server)
+	if (!server && !IsPlayerAdmin(consoleplayer))
 	{
-		CONS_Printf(M_GetText("Only the server can use this.\n"));
+		CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
 		return;
 	}
 
@@ -5282,9 +5282,9 @@ static void Command_ScoreboardAdd(void)
 
 static void Command_ScoreboardClear(void)
 {
-	if (!server)
+	if (!server && !IsPlayerAdmin(consoleplayer))
 	{
-		CONS_Printf(M_GetText("Only the server can use this.\n"));
+		CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
 		return;
 	}
 
@@ -6159,11 +6159,9 @@ static void Command_MotD_f(void)
 		return;
 	}
 
-	// TODO: make PT_ServerInfoUpdate support external admin players.
-	if (!(server /*|| (IsPlayerAdmin(consoleplayer))*/))
+	if (!(server || (IsPlayerAdmin(consoleplayer))))
 	{
-		//CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
-		CONS_Printf(M_GetText("Only the server can use this.\n"));
+		CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
 		return;
 	}
 

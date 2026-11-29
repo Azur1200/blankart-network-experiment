@@ -4853,14 +4853,24 @@ void ServerInfoUpdateAll(void)
 	uint32_t n;
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
+	// Allow server admins and servers to update server info.
+	if (consoleplayer != serverplayer && !IsPlayerAdmin(consoleplayer))
+		return;
+
 	for (n = 1; n < MAXNETNODES; n++)
 	{
 		if (!nodeingame[n])
 			continue;
 
 		strncpy(netbuffer->u.serverinfoupdate.servermotd, connectedservermotd, MAXSERVERMOTD);
-		CopyCaretColors(netbuffer->u.serverinfoupdate.servername, cv_servername.string, MAXSERVERNAME);
-		CopyCaretColors(netbuffer->u.serverinfoupdate.servercontact, cv_server_contact.string, MAXSERVERCONTACT);
+
+		// Admins cannot update the server name or contact since those cvars run client side only.
+		if (consoleplayer == serverplayer)
+		{
+			CopyCaretColors(netbuffer->u.serverinfoupdate.servername, cv_servername.string, MAXSERVERNAME);
+			CopyCaretColors(netbuffer->u.serverinfoupdate.servercontact, cv_server_contact.string, MAXSERVERCONTACT);
+		}
+
 		strncpy(netbuffer->u.serverinfoupdate.serverdescription, connectedserverdescription, MAXSERVERDESCRIPTION);
 
 		netbuffer->packettype = PT_SERVERINFOUPDATE;
@@ -4872,31 +4882,50 @@ void ServerInfoUpdateNode(int8_t node)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
+	// Allow server admins and servers to update server info.
+	if (consoleplayer != serverplayer && !IsPlayerAdmin(consoleplayer))
+		return;
+
 	if (!nodeingame[node])
 		return;
 
 	strncpy(netbuffer->u.serverinfoupdate.servermotd, connectedservermotd, MAXSERVERMOTD);
-	CopyCaretColors(netbuffer->u.serverinfoupdate.servername, cv_servername.string, MAXSERVERNAME);
-	CopyCaretColors(netbuffer->u.serverinfoupdate.servercontact, cv_server_contact.string, MAXSERVERCONTACT);
+
+	// Admins cannot update the server name or contact since those cvars run client side only.
+	if (consoleplayer == serverplayer)
+	{
+		CopyCaretColors(netbuffer->u.serverinfoupdate.servername, cv_servername.string, MAXSERVERNAME);
+		CopyCaretColors(netbuffer->u.serverinfoupdate.servercontact, cv_server_contact.string, MAXSERVERCONTACT);
+	}
+
 	strncpy(netbuffer->u.serverinfoupdate.serverdescription, connectedserverdescription, MAXSERVERDESCRIPTION);
 
 	netbuffer->packettype = PT_SERVERINFOUPDATE;
 	HSendPacket(node, true, 0, sizeof(netbuffer->u.serverinfoupdate));
 }
 
-static void PT_ServerInfoUpdate(int8_t node)
+static void PT_ServerInfoUpdate(int8_t node, int32_t netconsole)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
-	if (node != servernode)
+	if (node != servernode && netconsole == -1)
+		return;
+
+	// Allow server admins and servers to update server info.
+	if (node != servernode && !IsPlayerAdmin(netconsole))
 		return;
 
 	if ((size_t)doomcom->datalength < sizeof(netbuffer->u.serverinfoupdate))/* ignore partial sends */
 		return;
 
 	strncpy(connectedservermotd, netbuffer->u.serverinfoupdate.servermotd, MAXSERVERMOTD);
-	CopyCaretColors(connectedservername, netbuffer->u.serverinfoupdate.servername, MAXSERVERNAME);
-	CopyCaretColors(connectedservercontact, netbuffer->u.serverinfoupdate.servercontact, MAXSERVERCONTACT);
+
+	if (node == servernode)
+	{
+		CopyCaretColors(connectedservername, netbuffer->u.serverinfoupdate.servername, MAXSERVERNAME);
+		CopyCaretColors(connectedservercontact, netbuffer->u.serverinfoupdate.servercontact, MAXSERVERCONTACT);
+	}
+
 	strncpy(connectedserverdescription, netbuffer->u.serverinfoupdate.serverdescription, MAXSERVERDESCRIPTION);
 }
 
@@ -6367,7 +6396,7 @@ static void HandlePacketFromPlayer(int8_t node)
 		case PT_FILEACK            : PT_FileAck            (node            ); break;
 		case PT_FILERECEIVED       : PT_FileReceived       (node            ); break;
 		case PT_LOGINCHALLENGE     : PT_LoginChallenge     (node            ); break;
-		case PT_SERVERINFOUPDATE   : PT_ServerInfoUpdate   (node            ); break;
+		case PT_SERVERINFOUPDATE   : PT_ServerInfoUpdate   (node, netconsole); break;
 		case PT_WILLRESENDGAMESTATE: PT_WillResendGamestate(node            ); break;
 		case PT_WILLDIAGNOSERNG    : PT_WillDiagnoseRNG    (node, netconsole); break;
 		case PT_SENDINGLUAFILE     : PT_SendingLuaFile     (node            ); break;
