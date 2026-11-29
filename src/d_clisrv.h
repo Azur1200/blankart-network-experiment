@@ -288,7 +288,7 @@ struct filetx_pak
 	uint8_t iteration;
 	uint32_t position;
 	uint16_t size;
-	uint8_t data[]; // Size is variable using hardware_MAXPACKETLENGTH
+	uint8_t data[]; // Size is variable using hardware_maxpacketlength
 } ATTRPACK;
 
 struct fileacksegment_t
@@ -561,7 +561,7 @@ extern dboolean serverrunning;
 #define client (!server)
 extern dboolean dedicated; // For dedicated server
 extern dboolean connectedtodedicated; // Client that is connected to a dedicated server.
-extern uint16_t software_MAXPACKETLENGTH;
+extern uint16_t software_maxpacketlength;
 extern dboolean acceptnewnode;
 extern int8_t servernode;
 extern char connectedservermotd[MAXSERVERMOTD];

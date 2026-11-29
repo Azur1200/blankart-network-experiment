@@ -352,7 +352,7 @@ static inline void *G_ScpyTiccmd(ticcmd_t* dest, void* src, const size_t n)
 // Some software don't support largest packet
 // (original sersetup, not exactely, but the probability of sending a packet
 // of 512 bytes is like 0.1)
-uint16_t software_MAXPACKETLENGTH = 0;
+uint16_t software_maxpacketlength = 0;
 
 /** Guesses the full value of a tic from its lowest byte, for a specific node
   *
@@ -5486,7 +5486,7 @@ static void PT_TextCmd(int8_t node, int32_t netconsole)
 
 		// check if tic that we are making isn't too large else we cannot send it :(
 		// doomcom->numslots+1 "+1" since doomcom->numslots can change within this time and sent time
-		j = software_MAXPACKETLENGTH
+		j = software_maxpacketlength
 		- (incoming_size + 3 + BASESERVERTICSSIZE
 		+ (doomcom->numslots+1)*sizeof(ticcmd_t));
 
@@ -6932,7 +6932,7 @@ static void SV_SendTics(void)
 			packsize += sizeof (ticcmd_t) * doomcom->numslots;
 			packsize += TotalTextCmdPerTic(i);
 
-			if (packsize > software_MAXPACKETLENGTH)
+			if (packsize > software_maxpacketlength)
 			{
 				DEBFILE(va("packet too large (%s) at tic %d (should be from %d to %d)\n",
 						   sizeu1(packsize), i, realfirsttic, lasttictosend));
