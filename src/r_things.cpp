@@ -959,23 +959,30 @@ uint8_t *R_GetSpriteTranslation(vissprite_t *vis)
 			return R_GetTranslationColormap(TC_BOSS, 0, GTC_CACHE);
 	}
 	*/
-	if (vis->mobj->color)
+	uint16_t use_color = vis->mobj->color;
+	dboolean use_colorized = vis->mobj->colorized;
+	if (!(vis->cut & SC_PRECIP) && CL_PredShouldRenderMobj(vis->mobj))
+	{
+		CL_PredGetRenderColor(vis->mobj, &use_color, &use_colorized);
+	}
+
+	if (use_color)
 	{
 		// New colormap stuff for skins Tails 06-07-2002
 
-		if (!(vis->cut & SC_PRECIP) && vis->mobj->colorized)
+		if (!(vis->cut & SC_PRECIP) && use_colorized)
 		{
 			return R_GetTranslationColormap(R_IsOverlayingSMonitorPlayer(vis->mobj) ? TC_BLINK : TC_RAINBOW,
-											static_cast<skincolornum_t>(vis->mobj->color),
+											static_cast<skincolornum_t>(use_color),
 											GTC_CACHE);
 		}
 		else if (!(vis->cut & SC_PRECIP) && vis->mobj->skin && vis->mobj->sprite == SPR_PLAY) // This thing is a player!
 		{
 			size_t skinnum = ((skin_t*)vis->mobj->skin)->skinnum;
-			return R_GetTranslationColormap((int32_t)skinnum, static_cast<skincolornum_t>(vis->mobj->color), GTC_CACHE);
+			return R_GetTranslationColormap((int32_t)skinnum, static_cast<skincolornum_t>(use_color), GTC_CACHE);
 		}
 		else // Use the defaults
-			return R_GetTranslationColormap(TC_DEFAULT, static_cast<skincolornum_t>(vis->mobj->color), GTC_CACHE);
+			return R_GetTranslationColormap(TC_DEFAULT, static_cast<skincolornum_t>(use_color), GTC_CACHE);
 	}
 	else if (vis->mobj->sprite == SPR_PLAY) // Looks like a player, but doesn't have a color? Get rid of green sonic syndrome.
 		return R_GetTranslationColormap(TC_DEFAULT, SKINCOLOR_BLUE, GTC_CACHE);
@@ -4608,6 +4615,9 @@ dboolean R_ThingIsFloorSprite(mobj_t *thing)
 
 dboolean R_ThingIsFullBright(mobj_t *thing)
 {
+	dboolean pred_fb = false;
+	if (CL_PredGetRenderFullBright(thing, &pred_fb))
+		return pred_fb;
 	if (thing->renderflags & RF_BRIGHTMASK)
 		return ((thing->renderflags & RF_BRIGHTMASK) == RF_FULLBRIGHT);
 	return ((thing->frame & FF_BRIGHTMASK) == FF_FULLBRIGHT);

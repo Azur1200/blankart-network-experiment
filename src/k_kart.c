@@ -1490,17 +1490,16 @@ void K_PredApplyNewKartCollision(player_t *player, uint32_t pred_step)
 {
 	int32_t j;
 	int32_t my_idx;
-	fixed_t my_w, extrap_t;
+	fixed_t my_w;
 
-	if (!cv_cl_newcollision.value || !P_IsPredicting() || !K_CanNewKartCollide(player))
+	if (!cv_cl_newcollision.value || !cv_cl_movement_extrapplayers.value
+		|| !P_IsPredicting() || !K_CanNewKartCollide(player))
 		return;
 	if (leveltime < starttime + antibumptime)
 		return;
 
 	my_idx = (int32_t)(player - players);
 	my_w = K_GetNewCollisionWeight(player);
-	// Cap rival extrapolation horizon to 4 tics to prevent corner overshoot phantom pushes
-	extrap_t = (fixed_t)min(pred_step + 1, 4U);
 
 	for (j = 0; j < MAXPLAYERS; j++)
 	{
@@ -1514,12 +1513,11 @@ void K_PredApplyNewKartCollision(player_t *player, uint32_t pred_step)
 		if (!K_CanNewKartCollidePair(player, other))
 			continue;
 
+		// Use the exact physics-stepped rival position at pred_step (no 4-tic cap mismatch or straight-line corner overshoot)
+		if (!CL_PredGetRivalStepPos(j, pred_step, &ox, &oy, &oz))
+			continue;
+
 		omo = other->mo;
-		ox = omo->x + (omo->momx * extrap_t);
-		oy = omo->y + (omo->momy * extrap_t);
-		oz = omo->z + (omo->momz * extrap_t);
-		if (omo->z >= omo->floorz && oz < omo->floorz)
-			oz = omo->floorz;
 		ow = K_GetNewCollisionWeight(other);
 
 		if (K_ComputeNewKartPush(
@@ -9751,7 +9749,7 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 
 #undef HIGHEST_OFFROADTIME_TO_ADD
 
-static void K_KartResetPlayerFullbright(player_t *player)
+void K_KartResetPlayerFullbright(player_t *player)
 {
 	dboolean fullbright = false;
 
@@ -14312,11 +14310,13 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 	else if (P_IsPredicting() && player && player->mo && player->mo->health > 0 && !player->spectator && !P_PlayerInPain(player) && player->respawn == 0 && !(player->exiting || mapreset))
 	{
 		// Read-only instant prediction for all deterministic self-physics items
-		if (!(player->itemflags & IF_USERINGS) && player->itemusecooldown == 0
+		if (!(player->itemflags & IF_USERINGS) && player->itemusecooldown == 0 && player->itemroulette == 0
 			&& !player->eggmanexplode && player->growshrinktimer <= 0 && !K_SMonitorSlotHogging(player))
 		{
 			const dboolean attack_held = ((buttons & BT_ATTACK) != 0);
 			const dboolean attack_released = ((player->oldcmd.buttons & BT_ATTACK) && !(buttons & BT_ATTACK));
+			// Guard against blind-firing a brand-new item on the exact frame roulette finishes during RTT mashing
+			const dboolean fresh_roulette_item = (player->equippeditem == KITEM_NONE && player->itemblink >= TICRATE - 2);
 			kartitemtype_e active_type = (player->equippeditem != KITEM_NONE) ? player->equippeditem : player->itemtype;
 
 			// 1. Bubble Shield continuous hold-to-blowup / overcharge boost (mirrors K_ItemThink_BubbleShield)
@@ -14438,7 +14438,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 					player->itemflags |= IF_HOLDREADY;
 			}
 			// 3. Single-press self-physics items
-			else if (ATTACK_IS_DOWN && NO_HYUDORO)
+			else if (ATTACK_IS_DOWN && NO_HYUDORO && !fresh_roulette_item)
 			{
 				// Active Rocket Sneaker boost
 				if (player->equippeditem == KITEM_ROCKETSNEAKER && player->rocketsneakertimer > 0 && onground)
@@ -14527,6 +14527,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 
 							player->rmomx = player->mo->momx - player->cmomx;
 							player->rmomy = player->mo->momy - player->cmomy;
+							player->speed = R_PointToDist2(0, 0, player->rmomx, player->rmomy);
 
 							player->itemamount--;
 							if (player->itemamount <= 0)

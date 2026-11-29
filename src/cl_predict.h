@@ -49,6 +49,7 @@ extern consvar_t cv_cl_movement_debug;
 extern consvar_t cv_cl_movement_selftest;
 extern consvar_t cv_cl_newcollision;
 extern consvar_t cv_cl_movement_extrapitems;
+extern consvar_t cv_cl_movement_extrapplayers;
 
 // Registration (called from D_ClientServerInit)
 void CL_PredRegisterVars(void);
@@ -104,11 +105,13 @@ void P_PredCheckFinishLine(player_t *player, fixed_t prev_x, fixed_t prev_y);
 void K_RunNewKartCollision(void);
 void K_PredApplyNewKartCollision(player_t *player, uint32_t pred_step);
 void CL_PredNoteShadowKartOverlap(int32_t rival_idx, fixed_t mid_x, fixed_t mid_y, fixed_t mid_z, dboolean bubble_sfx);
+dboolean CL_PredGetRivalStepPos(int32_t rival_idx, uint32_t pred_step, fixed_t *out_x, fixed_t *out_y, fixed_t *out_z);
 
 // ---- Turn-rate, visual pose, chase camera, attached VFX/items, HUD & sound ----
 const player_t *CL_PredGetTurnPlayer(void);
 const player_t *CL_PredGetHudPlayer(const player_t *stplyr);
 dboolean CL_PredIsDrivingCamera0(void);
+dboolean CL_PredIsSteppingCamera0(void);
 
 void CL_PredUpdateVisualSmoothing(fixed_t deltatics_fixed);
 dboolean CL_PredShouldRenderMobj(const mobj_t *mobj);
@@ -116,6 +119,8 @@ void CL_PredInterpolateMobjState(fixed_t frac, struct interpmobjstate_t *out);
 dboolean CL_PredGetInterpolatedMobjPos(const mobj_t *mobj, fixed_t frac, fixed_t *out_x, fixed_t *out_y, fixed_t *out_z);
 void CL_PredGetRenderOffsets(const mobj_t *mobj, fixed_t *sprxoff, fixed_t *spryoff, fixed_t *sprzoff, fixed_t *crash_zoffset);
 void CL_PredGetRenderSprite(const mobj_t *mobj, uint8_t *out_sprite2, uint32_t *out_frame);
+void CL_PredGetRenderColor(const mobj_t *mobj, uint16_t *out_color, dboolean *out_colorized);
+dboolean CL_PredGetRenderFullBright(const mobj_t *mobj, dboolean *out_fullbright);
 struct sector_t *CL_PredGetRenderSector(void);
 void CL_PredGetSmoothViewOffset(uint8_t viewnum, fixed_t *ox, fixed_t *oy, fixed_t *oz);
 dboolean CL_PredGetFirstPersonView(uint8_t viewnum, fixed_t *out_x, fixed_t *out_y, fixed_t *out_z, struct subsector_t **out_subsector);
@@ -145,6 +150,7 @@ dboolean CL_PredConsumeSuppressedLapSound(const player_t *player, uint8_t new_la
 dboolean CL_PredConsumeSuppressedItemHitSound(const mobj_t *mo);
 dboolean CL_PredConsumeSuppressedMineExplosionSound(const mobj_t *mo);
 dboolean CL_PredConsumeSuppressedSelfItemSound(const player_t *player, sfxenum_t sfx);
+dboolean CL_PredConsumeSuppressedItemBoxSound(const mobj_t *mo);
 
 dboolean CL_PredStepChaseCamera(player_t *player, struct camera_t *thiscam, dboolean resetcalled);
 

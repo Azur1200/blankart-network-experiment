@@ -2474,32 +2474,41 @@ nodeterminant:
 			vis->colormap = R_GetTranslationColormap(TC_BOSS, 0, GTC_CACHE);
 	}
 	*/
-	if (thing->color)
 	{
-		// New colormap stuff for skins Tails 06-07-2002
-		if (thing->colorized)
+		uint16_t use_color = thing->color;
+		dboolean use_colorized = thing->colorized;
+		if (CL_PredShouldRenderMobj(thing))
 		{
-			vis->colormap = R_GetTranslationColormap(
-			    R_IsOverlayingSMonitorPlayer(thing) ? TC_BLINK : TC_RAINBOW,
-			    thing->color,
-			    GTC_CACHE);
+			CL_PredGetRenderColor(thing, &use_color, &use_colorized);
 		}
-		else if (thing->skin && thing->sprite == SPR_PLAY) // This thing is a player!
+
+		if (use_color)
 		{
-			size_t skinnum = ((skin_t*)thing->skin)->skinnum;
-			vis->colormap = R_GetTranslationColormap((int32_t)skinnum, thing->color, GTC_CACHE);
+			// New colormap stuff for skins Tails 06-07-2002
+			if (use_colorized)
+			{
+				vis->colormap = R_GetTranslationColormap(
+				    R_IsOverlayingSMonitorPlayer(thing) ? TC_BLINK : TC_RAINBOW,
+				    use_color,
+				    GTC_CACHE);
+			}
+			else if (thing->skin && thing->sprite == SPR_PLAY) // This thing is a player!
+			{
+				size_t skinnum = ((skin_t*)thing->skin)->skinnum;
+				vis->colormap = R_GetTranslationColormap((int32_t)skinnum, use_color, GTC_CACHE);
+			}
+			else
+			{
+				vis->colormap = R_GetTranslationColormap(TC_DEFAULT, use_color ? use_color : SKINCOLOR_GREEN, GTC_CACHE);
+			}
 		}
 		else
 		{
-			vis->colormap = R_GetTranslationColormap(TC_DEFAULT, vis->mobj->color ? vis->mobj->color : SKINCOLOR_GREEN, GTC_CACHE);
-		}
-	}
-	else
-	{
-		vis->colormap = colormaps;
+			vis->colormap = colormaps;
 
-		if (encoremap && !(thing->flags & MF_DONTENCOREMAP))
-			vis->colormap += COLORMAP_REMAPOFFSET;
+			if (encoremap && !(thing->flags & MF_DONTENCOREMAP))
+				vis->colormap += COLORMAP_REMAPOFFSET;
+		}
 	}
 
 	if (!affinesprite)

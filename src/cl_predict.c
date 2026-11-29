@@ -19,6 +19,7 @@
 #include "p_local.h"
 #include "p_mobj.h"
 #include "k_kart.h"
+#include "k_battle.h"
 #include "k_hud.h"
 #include "k_bot.h"
 #include "m_random.h"
@@ -66,6 +67,8 @@ consvar_t cv_cl_movement_debug = CVAR_INIT("cl_movement_debug", "0", 0, cl_movem
 consvar_t cv_cl_movement_selftest = CVAR_INIT("cl_movement_selftest", "0", 0, cl_movement_selftest_cons_t, NULL);
 consvar_t cv_cl_newcollision = CVAR_INIT("cl_newcollision", "On", CV_NETVAR, CV_OnOff, NULL);
 consvar_t cv_cl_movement_extrapitems = CVAR_INIT("cl_movement_extrapitems", "On", CV_SAVE, CV_OnOff, NULL);
+consvar_t cv_cl_movement_extrapplayers = CVAR_INIT("cl_movement_extrapplayers", "On", CV_SAVE, CV_OnOff, NULL);
+static dboolean cl_pred_stepping_cam0 = false;
 
 // =========================================================================
 // Sequence helpers (0 is reserved as invalid/unset)
@@ -368,12 +371,14 @@ uint8_t *SV_PredWriteInlineAcks(int32_t node, tic_t realfirsttic, tic_t lasttict
 
 #define CLPRED_MAX_ATTACHED 256
 #define CLPRED_SNAP_THRESHOLD (256 * FRACUNIT)
+#define CLPRED_PAIN_SNAP_THRESHOLD (512 * FRACUNIT)
 
 typedef enum cl_pred_hit_e
 {
 	CLPRED_HIT_NONE = 0,
 	CLPRED_HIT_ITEM = 1,
 	CLPRED_HIT_MINE = 2,
+	CLPRED_HIT_GROWN_ORBI = 3,
 } cl_pred_hit_e;
 
 typedef struct cl_pred_tx_s
@@ -395,6 +400,8 @@ typedef struct cl_pred_pose_s
 	angle_t pitch, roll, slopepitch, sloperoll;
 	uint8_t sprite2;
 	uint32_t frame;
+	uint16_t color;
+	dboolean colorized;
 	subsector_t *subsector;
 } cl_pred_pose_t;
 
@@ -485,7 +492,7 @@ typedef struct cl_pred_state_s
 	tic_t prev_shadow_sneakertimer;
 	tic_t sneaker_sound_suppress_until;
 
-	// Instant self-physics item audio cues (Pogo Spring, Super Ring, Flame Dash, Bubble Pop, Grow/Mini)
+	// Instant self-physics item audio & client-only Super Ring VFX (5A)
 	uint8_t prev_shadow_pogospring;
 	uint16_t prev_shadow_ringboost;
 	uint16_t prev_shadow_flamestore;
@@ -493,17 +500,37 @@ typedef struct cl_pred_state_s
 	int16_t prev_shadow_growshrink;
 	sfxenum_t self_item_suppress_sfx;
 	tic_t self_item_suppress_until;
+	uint8_t superring_fx_tics;
+	tic_t superring_fx_suppress_until;
+	fixed_t superring_dust_x[2];
+	fixed_t superring_dust_y[2];
+	fixed_t superring_dust_z[2];
+	fixed_t superring_dust_mx[2];
+	fixed_t superring_dust_my[2];
+	fixed_t superring_dust_scale;
 
 	// Instant lap / finish-line sound cue state
 	uint8_t prev_shadow_laps;
 	uint8_t lap_sound_suppress_lap;
 	tic_t lap_sound_suppress_until;
 
-	// Extrapolated item & proximity-mine impact cue state
+	// Extrapolated item, grown-orbi, proximity-mine & item-box pickup cue state
 	uint8_t shadow_item_hit;
 	uint8_t prev_shadow_item_hit;
+	fixed_t shadow_item_hit_x;
+	fixed_t shadow_item_hit_y;
+	fixed_t shadow_item_hit_z;
 	tic_t item_hit_suppress_until;
 	tic_t mine_sound_suppress_until;
+	mobj_t *shadow_itembox_hit;
+	tic_t itembox_sound_suppress_until;
+
+#define CLPRED_MAX_BROKEN_BOXES    8
+	struct
+	{
+		const mobj_t *mo;
+		tic_t expire_tic;
+	} broken_boxes[CLPRED_MAX_BROKEN_BOXES];
 
 	// Per-frame cache of attached VFX & held/orbiting items for cross-sector rendering
 	cl_pred_attached_t attached[CLPRED_MAX_ATTACHED];
@@ -513,7 +540,11 @@ typedef struct cl_pred_state_s
 #define CLPRED_MAX_EXTRAP_ITEMS    32
 #define CLPRED_MAX_EXTRAP_DEAD     16
 #define CLPRED_MAX_EXTRAP_CHILDREN 160
-#define CLPRED_EXTRAP_STEPS        12
+#define CLPRED_MAX_LAUNCH_ITEMS    16
+#define CLPRED_MAX_NEAR_BOXES      24
+#define CLPRED_EXTRAP_STEPS        16
+#define CLPRED_MAX_EXTRAP_PLAYERS  8
+#define CLPRED_MAX_RIVAL_ATTACHED  160
 	struct
 	{
 		mobj_t *mo;
@@ -526,6 +557,17 @@ typedef struct cl_pred_state_s
 		sector_t *vis_sec;
 	} extrap_items[CLPRED_MAX_EXTRAP_ITEMS];
 	uint32_t extrap_count;
+
+	// 1B: Recently thrown/dropped local player items shifted smoothly from predicted kart rear to world spot
+	struct
+	{
+		mobj_t *mo;
+		fixed_t off_x, off_y, off_z;
+		uint8_t tics_left;
+		uint8_t max_tics;
+		sector_t *vis_sec;
+	} launch_items[CLPRED_MAX_LAUNCH_ITEMS];
+	uint32_t launch_count;
 
 	// Short-lived cache of recently disappeared extrap parents so fading MT_GHOST tails never snap back
 	struct
@@ -544,9 +586,42 @@ typedef struct cl_pred_state_s
 	} extrap_children[CLPRED_MAX_EXTRAP_CHILDREN];
 	uint32_t extrap_child_count;
 
-	// Nearby static hazards (Bananas / Mines / Eggman / Sink) cached alongside extrap_items for O(1) shadow checks
+	// Nearby static hazards (Bananas / Mines / Eggman / Sink / stationary Orbinaut & Jawz Dud)
 	mobj_t *near_hazards[CLPRED_MAX_EXTRAP_ITEMS];
 	uint32_t near_hazard_count;
+
+	// Nearby intact MT_RANDOMITEM boxes for 7B instant client pickup feedback
+	mobj_t *near_itemboxes[CLPRED_MAX_NEAR_BOXES];
+	uint32_t near_itembox_count;
+
+	// 4C: Nearby rival karts extrapolated visually & physically (cl_movement_extrapplayers)
+	struct
+	{
+		dboolean active;
+		int32_t player_idx;
+		mobj_t *mo;
+		cl_pred_pose_t pose_old;
+		cl_pred_pose_t pose_new;
+		fixed_t smooth_err_x;
+		fixed_t smooth_err_y;
+		fixed_t smooth_err_z;
+		int32_t smooth_err_drawangle;
+		fixed_t step_x[CLPRED_EXTRAP_STEPS];
+		fixed_t step_y[CLPRED_EXTRAP_STEPS];
+		fixed_t step_z[CLPRED_EXTRAP_STEPS];
+		uint32_t step_count;
+		sector_t *vis_sec;
+	} extrap_players[CLPRED_MAX_EXTRAP_PLAYERS];
+	uint32_t extrap_player_count;
+
+	// Per-frame cache of VFX & orbiting items attached to extrapolated rival karts
+	struct
+	{
+		mobj_t *mo;
+		int32_t rival_slot;
+		sector_t *vis_sec;
+	} rival_attached[CLPRED_MAX_RIVAL_ATTACHED];
+	uint32_t rival_attached_count;
 } cl_pred_state_t;
 
 static cl_pred_state_t cl_pred;
@@ -554,7 +629,10 @@ static cl_pred_state_t cl_pred;
 static dboolean CL_PredIsPlayerEligible(const player_t *p);
 static void CL_PredRefreshShadowPhysics(void);
 static void CL_PredUpdateExtrapItems(void);
-static uint8_t CL_PredCheckShadowItemImpact(player_t *player, uint32_t step_idx);
+static void CL_PredUpdateExtrapPlayers(void);
+static void CL_PredReconcileExtrapPlayers(void);
+static uint8_t CL_PredCheckShadowItemImpact(player_t *player, uint32_t step_idx,
+	fixed_t *out_hit_x, fixed_t *out_hit_y, fixed_t *out_hit_z, mobj_t **out_hit_box);
 
 static void CL_PredResetVisualState(void)
 {
@@ -590,6 +668,8 @@ static void CL_PredResetVisualState(void)
 	cl_pred.prev_shadow_growshrink = 0;
 	cl_pred.self_item_suppress_sfx = sfx_None;
 	cl_pred.self_item_suppress_until = 0;
+	cl_pred.superring_fx_tics = 0;
+	cl_pred.superring_fx_suppress_until = 0;
 	cl_pred.prev_shadow_laps = (playeringame[consoleplayer] ? players[consoleplayer].laps : 0);
 	cl_pred.lap_sound_suppress_lap = 0;
 	cl_pred.lap_sound_suppress_until = 0;
@@ -597,11 +677,19 @@ static void CL_PredResetVisualState(void)
 	cl_pred.prev_shadow_item_hit = CLPRED_HIT_NONE;
 	cl_pred.item_hit_suppress_until = 0;
 	cl_pred.mine_sound_suppress_until = 0;
+	cl_pred.shadow_itembox_hit = NULL;
+	cl_pred.itembox_sound_suppress_until = 0;
+	memset(cl_pred.broken_boxes, 0, sizeof(cl_pred.broken_boxes));
 	cl_pred.attached_count = 0;
 	cl_pred.extrap_count = 0;
+	cl_pred.launch_count = 0;
 	cl_pred.extrap_child_count = 0;
 	memset(cl_pred.extrap_dead, 0, sizeof(cl_pred.extrap_dead));
 	cl_pred.near_hazard_count = 0;
+	cl_pred.near_itembox_count = 0;
+	memset(cl_pred.extrap_players, 0, sizeof(cl_pred.extrap_players));
+	cl_pred.extrap_player_count = 0;
+	cl_pred.rival_attached_count = 0;
 }
 
 void CL_PredResetSession(void)
@@ -832,7 +920,11 @@ static void CL_PredReplayOnConsolePlayer(
 	dboolean allow_dynamic_extrap,
 	player_t *out_player,
 	mobj_t *out_mo,
-	uint8_t *out_hit_item)
+	uint8_t *out_hit_item,
+	fixed_t *out_hit_x,
+	fixed_t *out_hit_y,
+	fixed_t *out_hit_z,
+	mobj_t **out_hit_box)
 {
 	player_t saved_player;
 	mobj_t work_mo;
@@ -841,6 +933,8 @@ static void CL_PredReplayOnConsolePlayer(
 	uint32_t k;
 	int32_t c;
 	uint8_t hit_item = CLPRED_HIT_NONE;
+	fixed_t hit_x = 0, hit_y = 0, hit_z = 0;
+	mobj_t *hit_box = NULL;
 
 	I_Assert(!cl_pred_active_flag);
 	I_Assert(base_player != NULL && base_mo != NULL && out_player != NULL && out_mo != NULL);
@@ -881,10 +975,19 @@ static void CL_PredReplayOnConsolePlayer(
 		if (allow_dynamic_extrap)
 		{
 			uint8_t step_hit;
+			fixed_t shx = 0, shy = 0, shz = 0;
+			mobj_t *sbox = NULL;
 			K_PredApplyNewKartCollision(&players[consoleplayer], k);
-			step_hit = CL_PredCheckShadowItemImpact(&players[consoleplayer], k);
+			step_hit = CL_PredCheckShadowItemImpact(&players[consoleplayer], k, &shx, &shy, &shz, &sbox);
 			if (step_hit > hit_item)
+			{
 				hit_item = step_hit;
+				hit_x = shx;
+				hit_y = shy;
+				hit_z = shz;
+			}
+			if (sbox && !hit_box)
+				hit_box = sbox;
 		}
 
 		// Mirror P_PlayerAfterThink physics tail (SECTORSPECIALSAFTERTHINK order)
@@ -911,6 +1014,14 @@ static void CL_PredReplayOnConsolePlayer(
 	out_mo->player = out_player;
 	if (out_hit_item)
 		*out_hit_item = hit_item;
+	if (out_hit_x)
+		*out_hit_x = hit_x;
+	if (out_hit_y)
+		*out_hit_y = hit_y;
+	if (out_hit_z)
+		*out_hit_z = hit_z;
+	if (out_hit_box)
+		*out_hit_box = hit_box;
 
 	P_PredPopMapState();
 	cl_pred_active_flag = false;
@@ -961,6 +1072,8 @@ static void CL_PredCapturePose(const player_t *p, const mobj_t *mo, cl_pred_pose
 	out->sloperoll = mo->sloperoll;
 	out->sprite2 = mo->sprite2;
 	out->frame = mo->frame;
+	out->color = mo->color;
+	out->colorized = mo->colorized;
 	out->subsector = mo->subsector;
 }
 
@@ -1000,6 +1113,7 @@ static void CL_PredRefreshShadowPhysics(void)
 		cl_pred.shadow_player.mo = &cl_pred.shadow_mo;
 		cl_pred.shadow_valid = true;
 		cl_pred.shadow_item_hit = CLPRED_HIT_NONE;
+		cl_pred.shadow_itembox_hit = NULL;
 		cl_pred.shadow_kart_overlap_cur = 0;
 		cl_pred.shadow_kart_new_bump = false;
 		cl_pred.predicted_tics = 0;
@@ -1016,7 +1130,9 @@ static void CL_PredRefreshShadowPhysics(void)
 	cl_pred.shadow_kart_new_bump = false;
 	cl_pred.recording_kart_bump = true;
 	CL_PredReplayOnConsolePlayer(p, p->mo, NULL, 0, leveltime, cmds, n, true,
-		&cl_pred.shadow_player, &cl_pred.shadow_mo, &cl_pred.shadow_item_hit);
+		&cl_pred.shadow_player, &cl_pred.shadow_mo, &cl_pred.shadow_item_hit,
+		&cl_pred.shadow_item_hit_x, &cl_pred.shadow_item_hit_y, &cl_pred.shadow_item_hit_z,
+		&cl_pred.shadow_itembox_hit);
 	cl_pred.recording_kart_bump = false;
 
 	cl_pred.shadow_valid = true;
@@ -1067,14 +1183,15 @@ static void CL_PredReconcileAtCurrentHorizon(const player_t *p)
 	}
 	else
 	{
-		CL_PredReplayOnConsolePlayer(p, p->mo, NULL, 0, leveltime, cmds, recon_n, true, &recon_p, &recon_mo, NULL);
+		CL_PredReplayOnConsolePlayer(p, p->mo, NULL, 0, leveltime, cmds, recon_n, true,
+			&recon_p, &recon_mo, NULL, NULL, NULL, NULL, NULL);
 	}
 
 	CL_PredCapturePose(&recon_p, &recon_mo, &recon_pose);
 
+	// 6A: Never force_snap on P_PlayerInPain (that disabled 100 FPS interpolation during spinouts!)
 	force_snap = (!cv_cl_movement_smooth.value
-		|| p->mo->resetinterp
-		|| P_PlayerInPain(p));
+		|| p->mo->resetinterp);
 
 	if (force_snap)
 	{
@@ -1090,6 +1207,8 @@ static void CL_PredReconcileAtCurrentHorizon(const player_t *p)
 	}
 
 	{
+		const dboolean in_pain = P_PlayerInPain(p);
+		const fixed_t snap_limit = in_pain ? CLPRED_PAIN_SNAP_THRESHOLD : CLPRED_SNAP_THRESHOLD;
 		fixed_t dx = cl_pred.pose_new.x - recon_pose.x;
 		fixed_t dy = cl_pred.pose_new.y - recon_pose.y;
 		fixed_t dz = cl_pred.pose_new.z - recon_pose.z;
@@ -1102,7 +1221,7 @@ static void CL_PredReconcileAtCurrentHorizon(const player_t *p)
 			if (err_xy > cl_pred.max_reconcile_xy)
 				cl_pred.max_reconcile_xy = err_xy;
 
-			if (err_xy > CLPRED_SNAP_THRESHOLD || abs(dz) > CLPRED_SNAP_THRESHOLD)
+			if (err_xy > snap_limit || abs(dz) > snap_limit)
 			{
 				cl_pred.pose_old = recon_pose;
 				cl_pred.pose_new = recon_pose;
@@ -1116,15 +1235,16 @@ static void CL_PredReconcileAtCurrentHorizon(const player_t *p)
 			}
 			else
 			{
-				// Shift lerp endpoints and camera into reconciled reference frame,
-				// placing the exact opposite delta into smooth_err for C0-continuous decay.
+				// Shift lerp endpoints into reconciled reference frame, placing the exact
+				// opposite delta into smooth_err for C0-continuous decay.
 				cl_pred.pose_old.x -= dx;
 				cl_pred.pose_old.y -= dy;
 				cl_pred.pose_old.z -= dz;
 				cl_pred.pose_old.angle -= (angle_t)dang;
 				cl_pred.pose_old.drawangle -= (angle_t)ddang;
 
-				if (displayplayers[0] == consoleplayer && camera[0].chase)
+				// 6B: On surprise hits (in_pain), decouple camera[0] instead of yanking it backward
+				if (!in_pain && displayplayers[0] == consoleplayer && camera[0].chase)
 				{
 					camera[0].x -= dx;
 					camera[0].y -= dy;
@@ -1137,9 +1257,9 @@ static void CL_PredReconcileAtCurrentHorizon(const player_t *p)
 
 				cl_pred.pose_new = recon_pose;
 
-				cl_pred.smooth_err_x = CLAMP(cl_pred.smooth_err_x + dx, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
-				cl_pred.smooth_err_y = CLAMP(cl_pred.smooth_err_y + dy, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
-				cl_pred.smooth_err_z = CLAMP(cl_pred.smooth_err_z + dz, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
+				cl_pred.smooth_err_x = CLAMP(cl_pred.smooth_err_x + dx, -snap_limit, snap_limit);
+				cl_pred.smooth_err_y = CLAMP(cl_pred.smooth_err_y + dy, -snap_limit, snap_limit);
+				cl_pred.smooth_err_z = CLAMP(cl_pred.smooth_err_z + dz, -snap_limit, snap_limit);
 				cl_pred.smooth_err_angle += dang;
 				cl_pred.smooth_err_drawangle += ddang;
 				cl_pred.smooth_reconciles++;
@@ -1212,6 +1332,7 @@ void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd)
 	p = &players[consoleplayer];
 	if (cv_cl_movement.value && !splitscreen && CL_PredIsPlayerEligible(p))
 	{
+		CL_PredReconcileExtrapPlayers();
 		CL_PredReconcileAtCurrentHorizon(p);
 		CL_PredRefreshShadowPhysics();
 	}
@@ -1227,7 +1348,7 @@ void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd)
 			? R_PointToDist2(camera[0].x, camera[0].y, cl_pred.shadow_mo.x, cl_pred.shadow_mo.y) : 0;
 		fixed_t cam_c = (playeringame[consoleplayer] && players[consoleplayer].mo && camera[0].chase)
 			? R_PointToDist2(camera[0].x, camera[0].y, players[consoleplayer].mo->x, players[consoleplayer].mo->y) : 0;
-		CONS_Printf("[CL_PRED] tic=%u sent=%u conf=%u qlen=%u maxq=%u exact=%u miss=%u ackpkts=%u ovf=%u svunder=%u pred=%u dxy=%d dz=%d dang=%u replays=%u rec=%u snap=%u errxy=%d maxrec=%d cams=%d camc=%d att=%u exi=%u exc=%u rngv=%u\n",
+		CONS_Printf("[CL_PRED] tic=%u sent=%u conf=%u qlen=%u maxq=%u exact=%u miss=%u ackpkts=%u ovf=%u svunder=%u pred=%u dxy=%d dz=%d dang=%u replays=%u rec=%u snap=%u errxy=%d maxrec=%d cams=%d camc=%d att=%u exi=%u exc=%u exp=%u lch=%u rngv=%u\n",
 			executed_tic, cl_pred.last_sent_seq, cl_pred.confirmed_seq,
 			cl_pred.queue_len, cl_pred.max_in_flight,
 			cl_pred.exact_ack_ticks, cl_pred.missing_ack_ticks,
@@ -1242,6 +1363,8 @@ void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd)
 			cl_pred.attached_count,
 			cl_pred.extrap_count,
 			cl_pred.extrap_child_count,
+			cl_pred.extrap_player_count,
+			cl_pred.launch_count,
 			cl_pred.rng_violations);
 	}
 }
@@ -1390,23 +1513,46 @@ dboolean CL_PredConsumeSuppressedBumpSound(const mobj_t *mobj1, const mobj_t *mo
 dboolean CL_PredShouldHideMobj(const mobj_t *mobj)
 {
 	const mobj_t *pmo;
+	uint32_t i;
 
-	if (!mobj || mobj->type != MT_BUMP || !cv_cl_movement.value || !cl_pred.shadow_valid
+	if (!mobj || !cv_cl_movement.value || !cl_pred.shadow_valid
 		|| !client || !netgame || demo.playback || splitscreen
 		|| gamestate != GS_LEVEL || !playeringame[consoleplayer])
 	{
 		return false;
 	}
 
-	if (leveltime > cl_pred.wall_bump_suppress_until)
-		return false;
-
 	pmo = players[consoleplayer].mo;
 	if (!pmo || P_MobjWasRemoved(pmo))
 		return false;
 
-	// Hide only our own delayed confirmed wall/kart bump starburst spawned behind us
-	return (R_PointToDist2(mobj->x, mobj->y, pmo->x, pmo->y) < FixedMul(160 * FRACUNIT, pmo->scale));
+	// 1B / wall-bonk / Grown-Orbi: hide our own delayed confirmed MT_BUMP starburst spawned behind us
+	if (mobj->type == MT_BUMP)
+	{
+		if (leveltime > cl_pred.wall_bump_suppress_until)
+			return false;
+		return (R_PointToDist2(mobj->x, mobj->y, pmo->x, pmo->y) < FixedMul(160 * FRACUNIT, pmo->scale));
+	}
+
+	// 5A: hide delayed confirmed Super Ring dash-dust duplicate after we already rendered instant client dust
+	if (mobj->type == MT_FASTDUST)
+	{
+		if (leveltime <= cl_pred.superring_fx_suppress_until && mobj->target == pmo && mobj->mobjlifetime <= 3)
+			return true;
+		return false;
+	}
+
+	// 7B: temporarily hide an intact MT_RANDOMITEM box locally the instant our predicted kart breaks it
+	if (mobj->type == MT_RANDOMITEM && mobj->threshold != 68)
+	{
+		for (i = 0; i < CLPRED_MAX_BROKEN_BOXES; i++)
+		{
+			if (cl_pred.broken_boxes[i].mo == mobj && leveltime <= cl_pred.broken_boxes[i].expire_tic)
+				return true;
+		}
+	}
+
+	return false;
 }
 
 // Instant Sneaker / dash-panel boost sound cue (suppresses delayed confirmed duplicate)
@@ -1460,6 +1606,17 @@ static void CL_PredUpdateSelfItemFeedback(void)
 	dboolean can_play;
 	tic_t sup_win;
 
+	if (cl_pred.superring_fx_tics > 0)
+	{
+		int32_t d;
+		cl_pred.superring_fx_tics--;
+		for (d = 0; d < 2; d++)
+		{
+			cl_pred.superring_dust_x[d] += cl_pred.superring_dust_mx[d];
+			cl_pred.superring_dust_y[d] += cl_pred.superring_dust_my[d];
+		}
+	}
+
 	if (!cl_pred.shadow_valid || !cv_cl_movement.value || dedicated || rendermode == render_none)
 	{
 		cl_pred.prev_shadow_pogospring = 0;
@@ -1467,6 +1624,7 @@ static void CL_PredUpdateSelfItemFeedback(void)
 		cl_pred.prev_shadow_flamestore = 0;
 		cl_pred.prev_shadow_bubbleboost = 0;
 		cl_pred.prev_shadow_growshrink = 0;
+		cl_pred.superring_fx_tics = 0;
 		return;
 	}
 
@@ -1483,6 +1641,10 @@ static void CL_PredUpdateSelfItemFeedback(void)
 	}
 	else if (sp->ringboost > cl_pred.prev_shadow_ringboost + 2)
 	{
+		const mobj_t *smo = &cl_pred.shadow_mo;
+		angle_t travelangle = smo->angle;
+		int32_t d;
+
 		if (can_play)
 		{
 			S_StartSound(pmo, sfx_turhit);
@@ -1491,6 +1653,25 @@ static void CL_PredUpdateSelfItemFeedback(void)
 		}
 		cl_pred.self_item_suppress_sfx = sfx_turhit;
 		cl_pred.self_item_suppress_until = sup_win;
+
+		// 5A: Instant client-only twin dash dust + orbiting gold ring visual burst
+		if (sp->drift || (sp->pflags & PF_DRIFTEND))
+			travelangle -= (ANGLE_45 / 5) * sp->drift;
+		for (d = 0; d < 2; d++)
+		{
+			angle_t side_ang = travelangle + ((d & 1) ? -1 : 1) * ANGLE_90;
+			fixed_t off = FixedMul(48 * FRACUNIT, smo->scale);
+			cl_pred.superring_dust_x[d] = smo->x + cl_pred.smooth_err_x
+				+ FixedMul(off, FINECOSINE((side_ang >> ANGLETOFINESHIFT) & FINEMASK));
+			cl_pred.superring_dust_y[d] = smo->y + cl_pred.smooth_err_y
+				+ FixedMul(off, FINESINE((side_ang >> ANGLETOFINESHIFT) & FINEMASK));
+			cl_pred.superring_dust_z[d] = smo->z + cl_pred.smooth_err_z;
+			cl_pred.superring_dust_mx[d] = (3 * smo->momx) / 5;
+			cl_pred.superring_dust_my[d] = (3 * smo->momy) / 5;
+		}
+		cl_pred.superring_dust_scale = smo->scale;
+		cl_pred.superring_fx_tics = 14;
+		cl_pred.superring_fx_suppress_until = sup_win;
 	}
 	else if (sp->flamestore > 0 && cl_pred.prev_shadow_flamestore == 0)
 	{
@@ -1588,17 +1769,79 @@ dboolean CL_PredConsumeSuppressedLapSound(const player_t *player, uint8_t new_la
 	return (leveltime <= cl_pred.lap_sound_suppress_until && new_laps <= cl_pred.lap_sound_suppress_lap);
 }
 
-// Instant extrapolated item / proximity-mine impact audio cue (suppresses delayed confirmed duplicate)
+// Instant extrapolated item / grown-orbi / proximity-mine / item-box pickup audio & VFX cues
 static void CL_PredUpdateItemHitFeedback(void)
 {
-	if (!cl_pred.shadow_valid || !cv_cl_movement.value || !cv_cl_movement_extrapitems.value
+	if (!cl_pred.shadow_valid || !cv_cl_movement.value
 		|| dedicated || rendermode == render_none)
 	{
 		cl_pred.prev_shadow_item_hit = CLPRED_HIT_NONE;
 		return;
 	}
 
-	if (cl_pred.shadow_item_hit == CLPRED_HIT_MINE && cl_pred.prev_shadow_item_hit != CLPRED_HIT_MINE)
+	// 7B: Instant client-side Item Box pickup shatter sound + temporary local hide
+	if (cl_pred.shadow_itembox_hit != NULL && !P_MobjWasRemoved(cl_pred.shadow_itembox_hit))
+	{
+		const mobj_t *box = cl_pred.shadow_itembox_hit;
+		dboolean already_broken = false;
+		uint32_t i, slot = 0;
+		tic_t oldest = UINT32_MAX;
+
+		for (i = 0; i < CLPRED_MAX_BROKEN_BOXES; i++)
+		{
+			if (cl_pred.broken_boxes[i].mo == box && leveltime <= cl_pred.broken_boxes[i].expire_tic)
+			{
+				already_broken = true;
+				break;
+			}
+			if (cl_pred.broken_boxes[i].mo == NULL || leveltime > cl_pred.broken_boxes[i].expire_tic)
+			{
+				slot = i;
+				oldest = 0;
+			}
+			else if (cl_pred.broken_boxes[i].expire_tic < oldest)
+			{
+				oldest = cl_pred.broken_boxes[i].expire_tic;
+				slot = i;
+			}
+		}
+
+		if (!already_broken)
+		{
+			tic_t sup_win = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
+			cl_pred.broken_boxes[slot].mo = box;
+			cl_pred.broken_boxes[slot].expire_tic = sup_win;
+
+			if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
+			{
+				sfxenum_t box_sfx = (box->info && box->info->deathsound) ? box->info->deathsound : sfx_kc2e;
+				S_StartSound(players[consoleplayer].mo, box_sfx);
+			}
+			cl_pred.itembox_sound_suppress_until = sup_win;
+		}
+	}
+
+	if (!cv_cl_movement_extrapitems.value)
+	{
+		cl_pred.prev_shadow_item_hit = CLPRED_HIT_NONE;
+		return;
+	}
+
+	if (cl_pred.shadow_item_hit == CLPRED_HIT_GROWN_ORBI && cl_pred.prev_shadow_item_hit != CLPRED_HIT_GROWN_ORBI)
+	{
+		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
+		{
+			S_StartSound(players[consoleplayer].mo, sfx_s3k7b);
+		}
+		cl_pred.item_hit_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
+		cl_pred.wall_bump_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
+		cl_pred.bump_fx_tics = 8;
+		cl_pred.bump_fx_x = cl_pred.shadow_item_hit_x + cl_pred.smooth_err_x;
+		cl_pred.bump_fx_y = cl_pred.shadow_item_hit_y + cl_pred.smooth_err_y;
+		cl_pred.bump_fx_z = cl_pred.shadow_item_hit_z + cl_pred.smooth_err_z;
+		cl_pred.bump_fx_scale = cl_pred.shadow_mo.scale;
+	}
+	else if (cl_pred.shadow_item_hit == CLPRED_HIT_MINE && cl_pred.prev_shadow_item_hit != CLPRED_HIT_MINE)
 	{
 		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
 		{
@@ -1616,6 +1859,24 @@ static void CL_PredUpdateItemHitFeedback(void)
 	}
 
 	cl_pred.prev_shadow_item_hit = cl_pred.shadow_item_hit;
+}
+
+dboolean CL_PredConsumeSuppressedItemBoxSound(const mobj_t *mo)
+{
+	const mobj_t *pmo;
+
+	if (!mo || mo->type != MT_RANDOMITEM || !cv_cl_movement.value || !cl_pred.shadow_valid
+		|| !client || !netgame || demo.playback || splitscreen
+		|| !playeringame[consoleplayer] || leveltime > cl_pred.itembox_sound_suppress_until)
+	{
+		return false;
+	}
+
+	pmo = players[consoleplayer].mo;
+	if (!pmo || P_MobjWasRemoved(pmo))
+		return false;
+
+	return (mo->target == pmo || R_PointToDist2(mo->x, mo->y, pmo->x, pmo->y) <= FixedMul(256 * FRACUNIT, pmo->scale));
 }
 
 dboolean CL_PredConsumeSuppressedItemHitSound(const mobj_t *mo)
@@ -1692,6 +1953,7 @@ void CL_PredOnLocalTic(tic_t realtics)
 	}
 
 	CL_PredUpdateExtrapItems();
+	CL_PredUpdateExtrapPlayers();
 	CL_PredRefreshShadowPhysics();
 	if (!cl_pred.shadow_valid)
 		return;
@@ -1704,10 +1966,10 @@ void CL_PredOnLocalTic(tic_t realtics)
 
 	CL_PredCapturePose(&cl_pred.shadow_player, &cl_pred.shadow_mo, &next_pose);
 
+	// 6A: Keep 100 FPS pose_old->pose_new interpolation active during P_PlayerInPain spinouts
 	force_snap = (!cl_pred.pose_new.valid
 		|| !cv_cl_movement_smooth.value
-		|| p->mo->resetinterp
-		|| P_PlayerInPain(p));
+		|| p->mo->resetinterp);
 
 	if (force_snap)
 	{
@@ -1861,7 +2123,7 @@ void CL_PredSelfTestOnTic(tic_t executed_tic, const ticcmd_t *raw_cmd)
 
 			CL_PredReplayOnConsolePlayer(&start_slot->player, &start_slot->mo,
 				start_slot->secs, start_slot->sec_count,
-				start_lt, cmds, horizon, false, &pred_p, &pred_mo, NULL);
+				start_lt, cmds, horizon, false, &pred_p, &pred_mo, NULL, NULL, NULL, NULL, NULL);
 
 			ex = abs(pred_mo.x - p->mo->x);
 			ey = abs(pred_mo.y - p->mo->y);
@@ -1964,7 +2226,8 @@ const player_t *CL_PredGetHudPlayer(const player_t *stplyr)
 
 void CL_PredUpdateVisualSmoothing(fixed_t deltatics_fixed)
 {
-	double dt_sec, rate, factor;
+	double dt_sec, rate, local_rate, factor, rival_factor;
+	uint32_t i;
 
 	if (!cl_pred.shadow_valid || !cv_cl_movement.value || !cv_cl_movement_smooth.value)
 	{
@@ -1973,12 +2236,13 @@ void CL_PredUpdateVisualSmoothing(fixed_t deltatics_fixed)
 		cl_pred.smooth_err_z = 0;
 		cl_pred.smooth_err_angle = 0;
 		cl_pred.smooth_err_drawangle = 0;
-		return;
-	}
-
-	if (!cl_pred.smooth_err_x && !cl_pred.smooth_err_y && !cl_pred.smooth_err_z
-		&& !cl_pred.smooth_err_angle && !cl_pred.smooth_err_drawangle)
-	{
+		for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+		{
+			cl_pred.extrap_players[i].smooth_err_x = 0;
+			cl_pred.extrap_players[i].smooth_err_y = 0;
+			cl_pred.extrap_players[i].smooth_err_z = 0;
+			cl_pred.extrap_players[i].smooth_err_drawangle = 0;
+		}
 		return;
 	}
 
@@ -1992,19 +2256,49 @@ void CL_PredUpdateVisualSmoothing(fixed_t deltatics_fixed)
 	if (rate < 1.0)
 		rate = 1.0;
 
-	factor = exp(-rate * dt_sec);
+	// 6A: Use a gentler hit-anchor bleed rate during P_PlayerInPain spinouts (~0.35s convergence)
+	local_rate = rate;
+	if (playeringame[consoleplayer] && P_PlayerInPain(&players[consoleplayer]) && local_rate > 9.0)
+		local_rate = 9.0;
 
-	cl_pred.smooth_err_x = (fixed_t)((double)cl_pred.smooth_err_x * factor);
-	cl_pred.smooth_err_y = (fixed_t)((double)cl_pred.smooth_err_y * factor);
-	cl_pred.smooth_err_z = (fixed_t)((double)cl_pred.smooth_err_z * factor);
-	cl_pred.smooth_err_angle = (int32_t)((double)cl_pred.smooth_err_angle * factor);
-	cl_pred.smooth_err_drawangle = (int32_t)((double)cl_pred.smooth_err_drawangle * factor);
+	if (cl_pred.smooth_err_x || cl_pred.smooth_err_y || cl_pred.smooth_err_z
+		|| cl_pred.smooth_err_angle || cl_pred.smooth_err_drawangle)
+	{
+		factor = exp(-local_rate * dt_sec);
 
-	if (abs(cl_pred.smooth_err_x) < (FRACUNIT >> 3)) cl_pred.smooth_err_x = 0;
-	if (abs(cl_pred.smooth_err_y) < (FRACUNIT >> 3)) cl_pred.smooth_err_y = 0;
-	if (abs(cl_pred.smooth_err_z) < (FRACUNIT >> 3)) cl_pred.smooth_err_z = 0;
-	if (abs(cl_pred.smooth_err_angle) < (int32_t)(ANG1 >> 3)) cl_pred.smooth_err_angle = 0;
-	if (abs(cl_pred.smooth_err_drawangle) < (int32_t)(ANG1 >> 3)) cl_pred.smooth_err_drawangle = 0;
+		cl_pred.smooth_err_x = (fixed_t)((double)cl_pred.smooth_err_x * factor);
+		cl_pred.smooth_err_y = (fixed_t)((double)cl_pred.smooth_err_y * factor);
+		cl_pred.smooth_err_z = (fixed_t)((double)cl_pred.smooth_err_z * factor);
+		cl_pred.smooth_err_angle = (int32_t)((double)cl_pred.smooth_err_angle * factor);
+		cl_pred.smooth_err_drawangle = (int32_t)((double)cl_pred.smooth_err_drawangle * factor);
+
+		if (abs(cl_pred.smooth_err_x) < (FRACUNIT >> 3)) cl_pred.smooth_err_x = 0;
+		if (abs(cl_pred.smooth_err_y) < (FRACUNIT >> 3)) cl_pred.smooth_err_y = 0;
+		if (abs(cl_pred.smooth_err_z) < (FRACUNIT >> 3)) cl_pred.smooth_err_z = 0;
+		if (abs(cl_pred.smooth_err_angle) < (int32_t)(ANG1 >> 3)) cl_pred.smooth_err_angle = 0;
+		if (abs(cl_pred.smooth_err_drawangle) < (int32_t)(ANG1 >> 3)) cl_pred.smooth_err_drawangle = 0;
+	}
+
+	// 4C: Smoothly decay per-rival extrapolation error
+	rival_factor = exp(-min(rate, 14.0) * dt_sec);
+	for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+	{
+		if (!cl_pred.extrap_players[i].active)
+			continue;
+		if (!cl_pred.extrap_players[i].smooth_err_x && !cl_pred.extrap_players[i].smooth_err_y
+			&& !cl_pred.extrap_players[i].smooth_err_z && !cl_pred.extrap_players[i].smooth_err_drawangle)
+			continue;
+
+		cl_pred.extrap_players[i].smooth_err_x = (fixed_t)((double)cl_pred.extrap_players[i].smooth_err_x * rival_factor);
+		cl_pred.extrap_players[i].smooth_err_y = (fixed_t)((double)cl_pred.extrap_players[i].smooth_err_y * rival_factor);
+		cl_pred.extrap_players[i].smooth_err_z = (fixed_t)((double)cl_pred.extrap_players[i].smooth_err_z * rival_factor);
+		cl_pred.extrap_players[i].smooth_err_drawangle = (int32_t)((double)cl_pred.extrap_players[i].smooth_err_drawangle * rival_factor);
+
+		if (abs(cl_pred.extrap_players[i].smooth_err_x) < (FRACUNIT >> 3)) cl_pred.extrap_players[i].smooth_err_x = 0;
+		if (abs(cl_pred.extrap_players[i].smooth_err_y) < (FRACUNIT >> 3)) cl_pred.extrap_players[i].smooth_err_y = 0;
+		if (abs(cl_pred.extrap_players[i].smooth_err_z) < (FRACUNIT >> 3)) cl_pred.extrap_players[i].smooth_err_z = 0;
+		if (abs(cl_pred.extrap_players[i].smooth_err_drawangle) < (int32_t)(ANG1 >> 3)) cl_pred.extrap_players[i].smooth_err_drawangle = 0;
+	}
 }
 
 dboolean CL_PredShouldRenderMobj(const mobj_t *mobj)
@@ -2094,28 +2388,59 @@ void CL_PredInterpolateMobjState(fixed_t frac, interpmobjstate_t *out)
 dboolean CL_PredGetInterpolatedMobjPos(const mobj_t *mobj, fixed_t frac, fixed_t *out_x, fixed_t *out_y, fixed_t *out_z)
 {
 	const cl_pred_pose_t *a, *b;
+	uint32_t i;
 
-	if (!CL_PredShouldRenderMobj(mobj))
-		return false;
-
-	a = cl_pred.pose_old.valid ? &cl_pred.pose_old : &cl_pred.pose_new;
-	b = &cl_pred.pose_new;
-
-	if (frac >= FRACUNIT)
+	if (CL_PredShouldRenderMobj(mobj))
 	{
-		*out_x = b->x + cl_pred.smooth_err_x;
-		*out_y = b->y + cl_pred.smooth_err_y;
-		*out_z = b->z + cl_pred.smooth_err_z;
+		a = cl_pred.pose_old.valid ? &cl_pred.pose_old : &cl_pred.pose_new;
+		b = &cl_pred.pose_new;
+
+		if (frac >= FRACUNIT)
+		{
+			*out_x = b->x + cl_pred.smooth_err_x;
+			*out_y = b->y + cl_pred.smooth_err_y;
+			*out_z = b->z + cl_pred.smooth_err_z;
+			return true;
+		}
+
+		if (frac < 0)
+			frac = 0;
+
+		*out_x = CL_PredLerpFixed(a->x, b->x, frac) + cl_pred.smooth_err_x;
+		*out_y = CL_PredLerpFixed(a->y, b->y, frac) + cl_pred.smooth_err_y;
+		*out_z = CL_PredLerpFixed(a->z, b->z, frac) + cl_pred.smooth_err_z;
 		return true;
 	}
 
-	if (frac < 0)
-		frac = 0;
+	// 4C: Also track extrapolated rival karts for HUD indicators/tracking
+	if (mobj && cv_cl_movement.value && cv_cl_movement_extrapplayers.value && !P_IsPredicting())
+	{
+		for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+		{
+			if (!cl_pred.extrap_players[i].active || cl_pred.extrap_players[i].mo != mobj)
+				continue;
+			a = cl_pred.extrap_players[i].pose_old.valid
+				? &cl_pred.extrap_players[i].pose_old : &cl_pred.extrap_players[i].pose_new;
+			b = &cl_pred.extrap_players[i].pose_new;
+			if (frac >= FRACUNIT)
+			{
+				*out_x = b->x + cl_pred.extrap_players[i].smooth_err_x;
+				*out_y = b->y + cl_pred.extrap_players[i].smooth_err_y;
+				*out_z = b->z + cl_pred.extrap_players[i].smooth_err_z;
+			}
+			else
+			{
+				if (frac < 0)
+					frac = 0;
+				*out_x = CL_PredLerpFixed(a->x, b->x, frac) + cl_pred.extrap_players[i].smooth_err_x;
+				*out_y = CL_PredLerpFixed(a->y, b->y, frac) + cl_pred.extrap_players[i].smooth_err_y;
+				*out_z = CL_PredLerpFixed(a->z, b->z, frac) + cl_pred.extrap_players[i].smooth_err_z;
+			}
+			return true;
+		}
+	}
 
-	*out_x = CL_PredLerpFixed(a->x, b->x, frac) + cl_pred.smooth_err_x;
-	*out_y = CL_PredLerpFixed(a->y, b->y, frac) + cl_pred.smooth_err_y;
-	*out_z = CL_PredLerpFixed(a->z, b->z, frac) + cl_pred.smooth_err_z;
-	return true;
+	return false;
 }
 
 void CL_PredGetRenderOffsets(const mobj_t *mobj, fixed_t *sprxoff, fixed_t *spryoff, fixed_t *sprzoff, fixed_t *crash_zoffset)
@@ -2141,13 +2466,44 @@ void CL_PredGetRenderSprite(const mobj_t *mobj, uint8_t *out_sprite2, uint32_t *
 	if (CL_PredShouldRenderMobj(mobj))
 	{
 		*out_sprite2 = cl_pred.pose_new.sprite2;
-		*out_frame = (mobj->frame & ~FF_FRAMEMASK) | (cl_pred.pose_new.frame & FF_FRAMEMASK);
+		*out_frame = (mobj->frame & ~(FF_FRAMEMASK | FF_BRIGHTMASK))
+			| (cl_pred.pose_new.frame & (FF_FRAMEMASK | FF_BRIGHTMASK));
 	}
 	else
 	{
 		*out_sprite2 = mobj->sprite2;
 		*out_frame = mobj->frame;
 	}
+}
+
+void CL_PredGetRenderColor(const mobj_t *mobj, uint16_t *out_color, dboolean *out_colorized)
+{
+	if (CL_PredShouldRenderMobj(mobj))
+	{
+		if (out_color)
+			*out_color = cl_pred.pose_new.color;
+		if (out_colorized)
+			*out_colorized = cl_pred.pose_new.colorized;
+	}
+	else if (mobj)
+	{
+		if (out_color)
+			*out_color = mobj->color;
+		if (out_colorized)
+			*out_colorized = mobj->colorized;
+	}
+}
+
+dboolean CL_PredGetRenderFullBright(const mobj_t *mobj, dboolean *out_fullbright)
+{
+	if (!CL_PredShouldRenderMobj(mobj))
+		return false;
+
+	if (mobj->renderflags & RF_BRIGHTMASK)
+		*out_fullbright = ((mobj->renderflags & RF_BRIGHTMASK) == RF_FULLBRIGHT);
+	else
+		*out_fullbright = ((cl_pred.pose_new.frame & FF_BRIGHTMASK) == FF_FULLBRIGHT);
+	return true;
 }
 
 sector_t *CL_PredGetRenderSector(void)
@@ -2243,43 +2599,21 @@ static dboolean CL_PredFindExtrapParentOffset(const mobj_t *parent, fixed_t frac
 	return false;
 }
 
-dboolean CL_PredShouldAttachMobj(const mobj_t *mobj)
+static dboolean CL_PredIsKartAttachableType(const mobj_t *mobj)
 {
-	const mobj_t *pmo;
-	dboolean owned = false;
-
-	if (!cl_pred.shadow_valid || !cl_pred.pose_new.valid || !cv_cl_movement.value
-		|| !client || !netgame || demo.playback || splitscreen
-		|| gamestate != GS_LEVEL || !playeringame[consoleplayer] || P_IsPredicting())
-	{
-		return false;
-	}
-
-	pmo = players[consoleplayer].mo;
-	if (!pmo || P_MobjWasRemoved(pmo) || !mobj || P_MobjWasRemoved(mobj) || mobj == pmo)
-		return false;
-
 	switch (mobj->type)
 	{
 		case MT_BATTLEBUMPER:
 			// Only attach active orbiting bumpers; popped bumpers (health <= 0) fly off freely
-			if (mobj->health <= 0)
-				return false;
-			break;
+			return (mobj->health > 0);
 		case MT_ROCKETSNEAKER:
 			// Detach dropped Rocket Sneakers once timer expired so they tumble freely
-			if (mobj->extravalue2 != 0)
-				return false;
-			break;
+			return (mobj->extravalue2 == 0);
 		case MT_THOK:
-			if (!CL_PredIsKartBoundThokState(mobj))
-				return false;
-			break;
+			return CL_PredIsKartBoundThokState(mobj);
 		case MT_RING:
 			// Only attach kart-orbiting ring-collect / ring-use animations (leave track rings untouched)
-			if (mobj->extravalue1 <= 0)
-				return false;
-			break;
+			return (mobj->extravalue1 > 0);
 		case MT_KARMAHITBOX:
 		case MT_KARMAWHEEL:
 		case MT_DRIFTSPARK:
@@ -2317,16 +2651,24 @@ dboolean CL_PredShouldAttachMobj(const mobj_t *mobj)
 		case MT_THUNDERSHIELD:
 		case MT_ATTRACTIONSHIELD:
 		case MT_BUBBLESHIELD:
-			break;
+			return true;
 		default:
 			return false;
 	}
+}
 
-	if (mobj->target == pmo)
+static dboolean CL_PredIsOwnedByKart(const mobj_t *mobj, const mobj_t *kmo)
+{
+	dboolean owned = false;
+
+	if (!mobj || !kmo || mobj == kmo)
+		return false;
+
+	if (mobj->target == kmo)
 	{
 		owned = true;
 	}
-	else if (mobj->type == MT_THOK && mobj->tracer == pmo)
+	else if (mobj->type == MT_THOK && mobj->tracer == kmo)
 	{
 		// Attraction dash S_KSPARK1 trail uses tracer to avoid A_LightningFollowPlayer teleport
 		owned = true;
@@ -2340,14 +2682,14 @@ dboolean CL_PredShouldAttachMobj(const mobj_t *mobj)
 		{
 			if (cur->type == MT_KARMAHITBOX)
 			{
-				owned = (cur->target == pmo);
+				owned = (cur->target == kmo);
 				break;
 			}
 			cur = cur->hprev;
 			hops++;
 		}
 	}
-	else if (mobj->target && !P_MobjWasRemoved(mobj->target) && mobj->target->target == pmo)
+	else if (mobj->target && !P_MobjWasRemoved(mobj->target) && mobj->target->target == kmo)
 	{
 		// 2-hop child overlays & rocket exhaust (MT_ROCKETSNEAKER flames/smoke, MT_EGGMINE_SHIELD face, MT_BUBBLESHIELD cracks)
 		if ((mobj->type == MT_BOOSTFLAME || mobj->type == MT_BOOSTSMOKE) && mobj->target->type == MT_ROCKETSNEAKER)
@@ -2367,12 +2709,33 @@ dboolean CL_PredShouldAttachMobj(const mobj_t *mobj)
 	// Don't swing distant stray dust/fastlines that already drifted far away from the kart
 	if (mobj->type == MT_DRIFTDUST || mobj->type == MT_FASTLINE)
 	{
-		fixed_t maxd = FixedMul(180 * FRACUNIT, pmo->scale);
-		if (R_PointToDist2(mobj->x, mobj->y, pmo->x, pmo->y) > maxd)
+		fixed_t maxd = FixedMul(180 * FRACUNIT, kmo->scale);
+		if (R_PointToDist2(mobj->x, mobj->y, kmo->x, kmo->y) > maxd)
 			return false;
 	}
 
 	return true;
+}
+
+dboolean CL_PredShouldAttachMobj(const mobj_t *mobj)
+{
+	const mobj_t *pmo;
+
+	if (!cl_pred.shadow_valid || !cl_pred.pose_new.valid || !cv_cl_movement.value
+		|| !client || !netgame || demo.playback || splitscreen
+		|| gamestate != GS_LEVEL || !playeringame[consoleplayer] || P_IsPredicting())
+	{
+		return false;
+	}
+
+	pmo = players[consoleplayer].mo;
+	if (!pmo || P_MobjWasRemoved(pmo) || !mobj || P_MobjWasRemoved(mobj) || mobj == pmo)
+		return false;
+
+	if (!CL_PredIsKartAttachableType(mobj))
+		return false;
+
+	return CL_PredIsOwnedByKart(mobj, pmo);
 }
 
 static dboolean CL_PredIsWorldSpaceAttached(const mobj_t *mobj)
@@ -2477,20 +2840,95 @@ void CL_PredTransformAttachedState(const mobj_t *mobj, fixed_t frac, interpmobjs
 	out->subsector = R_PointInSubsector(out->x, out->y);
 }
 
+static void CL_PredTransformRivalAttachedState(int32_t slot, const mobj_t *mobj, fixed_t frac, interpmobjstate_t *out)
+{
+	const mobj_t *rmo;
+	const cl_pred_pose_t *a, *b;
+	fixed_t conf_x, conf_y, conf_z;
+	fixed_t pred_x, pred_y, pred_z;
+	angle_t conf_ang, pred_ang, delta_ang;
+	fixed_t rx, ry, rz, cos_d, sin_d;
+
+	if (slot < 0 || slot >= CLPRED_MAX_EXTRAP_PLAYERS || !cl_pred.extrap_players[slot].active)
+		return;
+
+	rmo = cl_pred.extrap_players[slot].mo;
+	if (!rmo || P_MobjWasRemoved(rmo))
+		return;
+
+	a = cl_pred.extrap_players[slot].pose_old.valid
+		? &cl_pred.extrap_players[slot].pose_old : &cl_pred.extrap_players[slot].pose_new;
+	b = &cl_pred.extrap_players[slot].pose_new;
+
+	if (frac >= FRACUNIT)
+	{
+		conf_x = rmo->x;
+		conf_y = rmo->y;
+		conf_z = rmo->z;
+		conf_ang = rmo->angle;
+
+		pred_x = b->x + cl_pred.extrap_players[slot].smooth_err_x;
+		pred_y = b->y + cl_pred.extrap_players[slot].smooth_err_y;
+		pred_z = b->z + cl_pred.extrap_players[slot].smooth_err_z;
+		pred_ang = b->angle + (angle_t)cl_pred.extrap_players[slot].smooth_err_drawangle;
+	}
+	else
+	{
+		if (frac < 0)
+			frac = 0;
+
+		conf_x = CL_PredLerpFixed(rmo->old_x, rmo->x, frac);
+		conf_y = CL_PredLerpFixed(rmo->old_y, rmo->y, frac);
+		conf_z = CL_PredLerpFixed(rmo->old_z, rmo->z, frac);
+		conf_ang = rmo->resetinterp ? rmo->angle : CL_PredLerpAngle(rmo->old_angle, rmo->angle, frac);
+
+		pred_x = CL_PredLerpFixed(a->x, b->x, frac) + cl_pred.extrap_players[slot].smooth_err_x;
+		pred_y = CL_PredLerpFixed(a->y, b->y, frac) + cl_pred.extrap_players[slot].smooth_err_y;
+		pred_z = CL_PredLerpFixed(a->z, b->z, frac) + cl_pred.extrap_players[slot].smooth_err_z;
+		pred_ang = CL_PredLerpAngle(a->angle, b->angle, frac) + (angle_t)cl_pred.extrap_players[slot].smooth_err_drawangle;
+	}
+
+	rx = out->x - conf_x;
+	ry = out->y - conf_y;
+	rz = out->z - conf_z;
+
+	if (CL_PredIsWorldSpaceAttached(mobj))
+	{
+		out->x = pred_x + rx;
+		out->y = pred_y + ry;
+		out->z = pred_z + rz;
+		out->subsector = R_PointInSubsector(out->x, out->y);
+		return;
+	}
+
+	delta_ang = pred_ang - conf_ang;
+	cos_d = FINECOSINE((delta_ang >> ANGLETOFINESHIFT) & FINEMASK);
+	sin_d = FINESINE((delta_ang >> ANGLETOFINESHIFT) & FINEMASK);
+
+	out->x = pred_x + FixedMul(rx, cos_d) - FixedMul(ry, sin_d);
+	out->y = pred_y + FixedMul(rx, sin_d) + FixedMul(ry, cos_d);
+	out->z = pred_z + rz;
+	out->angle += delta_ang;
+	out->subsector = R_PointInSubsector(out->x, out->y);
+}
+
 void CL_PredPrepareAttachedFrame(void)
 {
 	thinker_t *th;
 	fixed_t frac;
 	dboolean have_extrap;
+	dboolean have_rivals;
 
 	cl_pred.attached_count = 0;
 	cl_pred.extrap_child_count = 0;
+	cl_pred.rival_attached_count = 0;
 
 	if (!playeringame[consoleplayer] || !CL_PredShouldRenderMobj(players[consoleplayer].mo))
 		return;
 
 	frac = R_GetTimeFrac(RTF_LEVEL);
 	have_extrap = (cv_cl_movement_extrapitems.value != 0);
+	have_rivals = (cv_cl_movement_extrapplayers.value != 0 && cl_pred.extrap_player_count > 0);
 
 	for (th = thlist[THINK_MOBJ].next; th != &thlist[THINK_MOBJ]; th = th->next)
 	{
@@ -2520,6 +2958,38 @@ void CL_PredPrepareAttachedFrame(void)
 				cl_pred.attached_count++;
 			}
 			continue;
+		}
+
+		// 4C: Shift VFX, orbiting shields & bumpers owned by extrapolated rival karts
+		if (have_rivals && cl_pred.rival_attached_count < CLPRED_MAX_RIVAL_ATTACHED
+			&& CL_PredIsKartAttachableType(mo))
+		{
+			int32_t rslot;
+			dboolean matched_rival = false;
+			for (rslot = 0; rslot < CLPRED_MAX_EXTRAP_PLAYERS; rslot++)
+			{
+				if (!cl_pred.extrap_players[rslot].active || !cl_pred.extrap_players[rslot].mo)
+					continue;
+				if (CL_PredIsOwnedByKart(mo, cl_pred.extrap_players[rslot].mo))
+				{
+					interpmobjstate_t tmp;
+					tmp.x = (frac >= FRACUNIT) ? mo->x : CL_PredLerpFixed(mo->old_x, mo->x, frac);
+					tmp.y = (frac >= FRACUNIT) ? mo->y : CL_PredLerpFixed(mo->old_y, mo->y, frac);
+					tmp.z = (frac >= FRACUNIT) ? mo->z : CL_PredLerpFixed(mo->old_z, mo->z, frac);
+					tmp.angle = mo->angle;
+					tmp.subsector = mo->subsector;
+					CL_PredTransformRivalAttachedState(rslot, mo, frac, &tmp);
+
+					cl_pred.rival_attached[cl_pred.rival_attached_count].mo = mo;
+					cl_pred.rival_attached[cl_pred.rival_attached_count].rival_slot = rslot;
+					cl_pred.rival_attached[cl_pred.rival_attached_count].vis_sec = tmp.subsector ? tmp.subsector->sector : NULL;
+					cl_pred.rival_attached_count++;
+					matched_rival = true;
+					break;
+				}
+			}
+			if (matched_rival)
+				continue;
 		}
 
 		// Shift MT_GHOST / MT_DRIFTDUST / MT_OVERLAY trails spawned by extrapolated moving projectiles
@@ -2635,6 +3105,92 @@ static void CL_PredRecordDeadExtrapParent(const mobj_t *mo, fixed_t dx, fixed_t 
 	cl_pred.extrap_dead[slot].expire_tic = leveltime + 6;
 }
 
+static dboolean CL_PredIsLaunchItemType(mobjtype_t type)
+{
+	switch (type)
+	{
+		case MT_ORBINAUT:
+		case MT_JAWZ_DUD:
+		case MT_BALLHOG:
+		case MT_BANANA:
+		case MT_EGGMANITEM:
+		case MT_SSMINE:
+		case MT_LANDMINE:
+		case MT_EGGMINE:
+		case MT_SINK:
+			return true;
+		default:
+			return false;
+	}
+}
+
+static dboolean CL_PredIsRivalEligible(const player_t *p)
+{
+	if (!p || !p->mo || P_MobjWasRemoved(p->mo))
+		return false;
+	if (p->playerstate != PST_LIVE || p->mo->health <= 0)
+		return false;
+	if (p->spectator || p->exiting || mapreset)
+		return false;
+	if (p->respawn != 0)
+		return false;
+	if (p->carry == CR_ZOOMTUBE || p->loop.radius != 0)
+		return false;
+	if (p->dashRingPullTics != 0 || p->dashRingPushTics != 0)
+		return false;
+	if (P_PlayerInPain(p))
+		return false;
+	if (!p->mo->subsector || !p->mo->subsector->sector)
+		return false;
+	return true;
+}
+
+static void CL_PredRegisterLaunchItem(mobj_t *mo, const mobj_t *pmo)
+{
+	uint32_t i;
+	fixed_t pred_x, pred_y, pred_z;
+	fixed_t dx, dy, dz, dist, maxd;
+	subsector_t *ss;
+
+	if (!mo || !pmo || !cl_pred.pose_new.valid)
+		return;
+
+	for (i = 0; i < cl_pred.launch_count; i++)
+	{
+		if (cl_pred.launch_items[i].mo == mo)
+			return;
+	}
+	if (cl_pred.launch_count >= CLPRED_MAX_LAUNCH_ITEMS)
+		return;
+
+	pred_x = cl_pred.pose_new.x + cl_pred.smooth_err_x;
+	pred_y = cl_pred.pose_new.y + cl_pred.smooth_err_y;
+	pred_z = cl_pred.pose_new.z + cl_pred.smooth_err_z;
+	dx = pred_x - pmo->x;
+	dy = pred_y - pmo->y;
+	dz = pred_z - pmo->z;
+	dist = R_PointToDist2(dx, dy, 0, 0);
+	maxd = FixedMul(480 * FRACUNIT, mapobjectscale > 0 ? mapobjectscale : FRACUNIT);
+	if (dist < FixedMul(16 * FRACUNIT, mapobjectscale > 0 ? mapobjectscale : FRACUNIT))
+		return;
+	if (dist > maxd && dist > 0)
+	{
+		dx = FixedMul(FixedDiv(dx, dist), maxd);
+		dy = FixedMul(FixedDiv(dy, dist), maxd);
+		dz = FixedMul(FixedDiv(dz, dist), maxd);
+	}
+
+	i = cl_pred.launch_count++;
+	cl_pred.launch_items[i].mo = mo;
+	cl_pred.launch_items[i].off_x = dx;
+	cl_pred.launch_items[i].off_y = dy;
+	cl_pred.launch_items[i].off_z = dz;
+	cl_pred.launch_items[i].max_tics = 8;
+	cl_pred.launch_items[i].tics_left = 8;
+	ss = R_PointInSubsector(mo->x + dx, mo->y + dy);
+	cl_pred.launch_items[i].vis_sec = ss ? ss->sector : (mo->subsector ? mo->subsector->sector : NULL);
+}
+
 static void CL_PredUpdateExtrapItems(void)
 {
 	typedef struct prev_ex_s
@@ -2648,7 +3204,7 @@ static void CL_PredUpdateExtrapItems(void)
 	uint32_t prev_count = 0;
 	const mobj_t *pmo;
 	uint32_t maxtics, n, i, s;
-	fixed_t range_moving, range_static;
+	fixed_t range_moving, range_static, fwd_cos, fwd_sin;
 	thinker_t *th;
 	uint32_t saved_rng[PRNUMCLASS];
 	int32_t c;
@@ -2677,11 +3233,37 @@ static void CL_PredUpdateExtrapItems(void)
 
 	cl_pred.extrap_count = 0;
 	cl_pred.near_hazard_count = 0;
+	cl_pred.near_itembox_count = 0;
 
-	if (!cv_cl_movement.value || !cv_cl_movement_extrapitems.value
+	// Decay existing 1B rear/dropped launch offsets each local tic
+	{
+		uint32_t write_i = 0;
+		for (i = 0; i < cl_pred.launch_count; i++)
+		{
+			mobj_t *lmo = cl_pred.launch_items[i].mo;
+			if (!lmo || P_MobjWasRemoved(lmo) || lmo->health <= 0 || cl_pred.launch_items[i].tics_left <= 1)
+				continue;
+			cl_pred.launch_items[i].tics_left--;
+			{
+				fixed_t w = FixedDiv((fixed_t)cl_pred.launch_items[i].tics_left * FRACUNIT,
+					(fixed_t)cl_pred.launch_items[i].max_tics * FRACUNIT);
+				subsector_t *ss = R_PointInSubsector(
+					lmo->x + FixedMul(cl_pred.launch_items[i].off_x, w),
+					lmo->y + FixedMul(cl_pred.launch_items[i].off_y, w));
+				cl_pred.launch_items[i].vis_sec = ss ? ss->sector : (lmo->subsector ? lmo->subsector->sector : NULL);
+			}
+			if (write_i != i)
+				cl_pred.launch_items[write_i] = cl_pred.launch_items[i];
+			write_i++;
+		}
+		cl_pred.launch_count = write_i;
+	}
+
+	if (!cv_cl_movement.value
 		|| !client || !netgame || demo.playback || splitscreen
 		|| gamestate != GS_LEVEL || !playeringame[consoleplayer])
 	{
+		cl_pred.launch_count = 0;
 		return;
 	}
 
@@ -2698,6 +3280,8 @@ static void CL_PredUpdateExtrapItems(void)
 
 	range_moving = FixedMul(2048 * FRACUNIT, mapobjectscale > 0 ? mapobjectscale : FRACUNIT);
 	range_static = FixedMul(1024 * FRACUNIT, mapobjectscale > 0 ? mapobjectscale : FRACUNIT);
+	fwd_cos = FINECOSINE((pmo->angle >> ANGLETOFINESHIFT) & FINEMASK);
+	fwd_sin = FINESINE((pmo->angle >> ANGLETOFINESHIFT) & FINEMASK);
 
 	for (c = 0; c < PRNUMCLASS; c++)
 		saved_rng[c] = P_GetRandSeed((pr_class_t)c);
@@ -2716,9 +3300,25 @@ static void CL_PredUpdateExtrapItems(void)
 		if (P_MobjWasRemoved(mo) || mo->health <= 0)
 			continue;
 
+		// 7B: Collect nearby intact MT_RANDOMITEM boxes for instant pickup cue
+		if (mo->type == MT_RANDOMITEM && mo->threshold != 68 && (mo->flags & MF_SPECIAL))
+		{
+			if (cl_pred.near_itembox_count < CLPRED_MAX_NEAR_BOXES
+				&& R_PointToDist2(mo->x, mo->y, pmo->x, pmo->y) <= range_static)
+			{
+				cl_pred.near_itemboxes[cl_pred.near_itembox_count++] = mo;
+			}
+			continue;
+		}
+
+		// 1B: Visually launch our own freshly-dropped static hazards from our predicted kart
 		if (CL_PredIsStaticHazardType(mo->type))
 		{
-			if (cl_pred.near_hazard_count < CLPRED_MAX_EXTRAP_ITEMS
+			if (mo->target == pmo && mo->mobjlifetime <= 2 && CL_PredIsLaunchItemType(mo->type))
+				CL_PredRegisterLaunchItem(mo, pmo);
+
+			if (cv_cl_movement_extrapitems.value
+				&& cl_pred.near_hazard_count < CLPRED_MAX_EXTRAP_ITEMS
 				&& R_PointToDist2(mo->x, mo->y, pmo->x, pmo->y) <= range_static)
 			{
 				cl_pred.near_hazards[cl_pred.near_hazard_count++] = mo;
@@ -2728,63 +3328,145 @@ static void CL_PredUpdateExtrapItems(void)
 
 		if (!CL_PredIsExtrapItemType(mo->type))
 			continue;
-		if (mo->momx == 0 && mo->momy == 0)
+
+		// 1B & #3: Stationary or MF2_AMBUSH Orbinauts / Jawz Duds never extrapolate (no camera snap!);
+		// instead cache them as static hazards so Grown/normal karts react on contact!
+		if ((mo->flags2 & MF2_AMBUSH) || (mo->momx == 0 && mo->momy == 0))
+		{
+			if (mo->target == pmo && mo->mobjlifetime <= 2)
+				CL_PredRegisterLaunchItem(mo, pmo);
+
+			if (cv_cl_movement_extrapitems.value
+				&& (mo->type == MT_ORBINAUT || mo->type == MT_JAWZ_DUD)
+				&& !(mo->flags & MF_NOCLIPTHING)
+				&& cl_pred.near_hazard_count < CLPRED_MAX_EXTRAP_ITEMS
+				&& R_PointToDist2(mo->x, mo->y, pmo->x, pmo->y) <= range_static)
+			{
+				cl_pred.near_hazards[cl_pred.near_hazard_count++] = mo;
+			}
+			continue;
+		}
+
+		// 1B: Backwards-fired local Orbinauts / Jawz Duds / Ballhogs: do NOT extrapolate further into/past
+		// the camera; instead smoothly launch them visually from our predicted kart's rear!
+		if (mo->target == pmo && (mo->type == MT_ORBINAUT || mo->type == MT_JAWZ_DUD || mo->type == MT_BALLHOG))
+		{
+			fixed_t fwd_dot = FixedMul(mo->momx, fwd_cos) + FixedMul(mo->momy, fwd_sin);
+			if (fwd_dot < 0)
+			{
+				if (mo->mobjlifetime <= 2)
+					CL_PredRegisterLaunchItem(mo, pmo);
+				continue;
+			}
+		}
+
+		if (!cv_cl_movement_extrapitems.value)
 			continue;
 		if (cl_pred.extrap_count >= CLPRED_MAX_EXTRAP_ITEMS)
 			continue;
 		if (R_PointToDist2(mo->x, mo->y, pmo->x, pmo->y) > range_moving)
 			continue;
 
-		// Read-only wall-bounce + floor-follow extrapolation of detached item copy
+		// #2: Read-only P_BounceMove + Orbinaut speed-decay + shatter-stop extrapolation on detached copy
 		{
 			mobj_t tmp = *mo;
 			uint32_t idx = cl_pred.extrap_count;
 			dboolean found_prev = false;
+			dboolean shattered = false;
 
 			CL_PredDetachShadowMobj(&tmp, NULL);
 
 			for (s = 0; s < n; s++)
 			{
-				TryMoveResult_t res;
-				memset(&res, 0, sizeof(res));
-
-				if (!P_TryMove(&tmp, tmp.x + tmp.momx, tmp.y + tmp.momy, true, &res))
+				if (!shattered)
 				{
-					if (res.line != NULL && (res.normal.x != 0 || res.normal.y != 0))
-					{
-						fixed_t dot = FixedMul(tmp.momx, res.normal.x) + FixedMul(tmp.momy, res.normal.y);
-						tmp.momx -= 2 * FixedMul(dot, res.normal.x);
-						tmp.momy -= 2 * FixedMul(dot, res.normal.y);
-						P_TryMove(&tmp, tmp.x + tmp.momx, tmp.y + tmp.momy, true, NULL);
-					}
-				}
+					TryMoveResult_t res;
+					memset(&res, 0, sizeof(res));
 
-				if (!(tmp.flags & MF_NOGRAVITY))
-				{
-					if (tmp.eflags & MFE_VERTICALFLIP)
+					// Mirror MT_ORBINAUT speed regulation (p_mobj.c:9148-9181) including 3/4 decay per bounce
+					if (tmp.type == MT_ORBINAUT && tmp.movefactor > 0)
 					{
-						if (tmp.z + tmp.height < tmp.ceilingz)
+						fixed_t finalspeed = tmp.movefactor;
+						fixed_t curspd = R_PointToDist2(0, 0, tmp.momx, tmp.momy);
+						if (tmp.health <= 5)
 						{
-							tmp.momz += FixedMul((5 * gravity) / 2, tmp.scale);
-							tmp.z += tmp.momz;
+							int32_t bh;
+							for (bh = 5; bh >= tmp.health; bh--)
+								finalspeed = FixedMul(finalspeed, FRACUNIT - (FRACUNIT / 4));
 						}
-						if (tmp.z + tmp.height > tmp.ceilingz)
+						if (curspd > 0 && finalspeed > 0)
 						{
-							tmp.z = tmp.ceilingz - tmp.height;
-							tmp.momz = 0;
+							fixed_t ratio = FixedDiv(finalspeed, curspd);
+							tmp.momx = FixedMul(tmp.momx, ratio);
+							tmp.momy = FixedMul(tmp.momy, ratio);
 						}
 					}
-					else
+
+					if (!P_TryMove(&tmp, tmp.x + tmp.momx, tmp.y + tmp.momy, true, &res))
 					{
-						if (tmp.z > tmp.floorz)
+						if (res.line != NULL)
 						{
-							tmp.momz -= FixedMul((5 * gravity) / 2, tmp.scale);
-							tmp.z += tmp.momz;
+							P_BounceMove(&tmp, &res);
 						}
-						if (tmp.z < tmp.floorz)
+						else if (res.normal.x != 0 || res.normal.y != 0)
 						{
-							tmp.z = tmp.floorz;
-							tmp.momz = 0;
+							fixed_t dot = FixedMul(tmp.momx, res.normal.x) + FixedMul(tmp.momy, res.normal.y);
+							fixed_t damp = FRACUNIT - (FRACUNIT >> 2) - (FRACUNIT >> 3);
+							tmp.momx = FixedMul(tmp.momx - 2 * FixedMul(dot, res.normal.x), damp);
+							tmp.momy = FixedMul(tmp.momy - 2 * FixedMul(dot, res.normal.y), damp);
+							P_TryMove(&tmp, tmp.x + tmp.momx, tmp.y + tmp.momy, true, NULL);
+						}
+						else
+						{
+							fixed_t damp = FRACUNIT - (FRACUNIT >> 2) - (FRACUNIT >> 3);
+							tmp.momx = -FixedMul(tmp.momx, damp);
+							tmp.momy = -FixedMul(tmp.momy, damp);
+						}
+
+						if (tmp.type == MT_ORBINAUT)
+						{
+							if (tmp.health > 1)
+								tmp.health--;
+							if (tmp.health <= 1)
+							{
+								tmp.momx = tmp.momy = 0;
+								shattered = true;
+							}
+						}
+						else if (tmp.type == MT_JAWZ && tmp.health <= 1)
+						{
+							tmp.momx = tmp.momy = 0;
+							shattered = true;
+						}
+					}
+
+					if (!shattered && !(tmp.flags & MF_NOGRAVITY))
+					{
+						if (tmp.eflags & MFE_VERTICALFLIP)
+						{
+							if (tmp.z + tmp.height < tmp.ceilingz)
+							{
+								tmp.momz += FixedMul((5 * gravity) / 2, tmp.scale);
+								tmp.z += tmp.momz;
+							}
+							if (tmp.z + tmp.height > tmp.ceilingz)
+							{
+								tmp.z = tmp.ceilingz - tmp.height;
+								tmp.momz = 0;
+							}
+						}
+						else
+						{
+							if (tmp.z > tmp.floorz)
+							{
+								tmp.momz -= FixedMul((5 * gravity) / 2, tmp.scale);
+								tmp.z += tmp.momz;
+							}
+							if (tmp.z < tmp.floorz)
+							{
+								tmp.z = tmp.floorz;
+								tmp.momz = 0;
+							}
 						}
 					}
 				}
@@ -2805,7 +3487,8 @@ static void CL_PredUpdateExtrapItems(void)
 			{
 				if (prev[i].mo == mo)
 				{
-					if (R_PointToDist2(prev[i].x, prev[i].y, tmp.x, tmp.y) <= FixedMul(256 * FRACUNIT, mapobjectscale > 0 ? mapobjectscale : FRACUNIT))
+					// Tighter corner threshold prevents cutting diagonally across a wall on bounce
+					if (R_PointToDist2(prev[i].x, prev[i].y, tmp.x, tmp.y) <= FixedMul(128 * FRACUNIT, mapobjectscale > 0 ? mapobjectscale : FRACUNIT))
 					{
 						cl_pred.extrap_items[idx].old_x = prev[i].x;
 						cl_pred.extrap_items[idx].old_y = prev[i].y;
@@ -2869,23 +3552,489 @@ static void CL_PredUpdateExtrapItems(void)
 	}
 }
 
-static uint8_t CL_PredCheckShadowItemImpact(player_t *player, uint32_t step_idx)
+// =========================================================================
+// 4C: Nearby rival kart visual & physics extrapolation (cl_movement_extrapplayers)
+// =========================================================================
+
+static void CL_PredReplayRivalPlayer(
+	int32_t pidx,
+	uint32_t steps,
+	cl_pred_pose_t *out_pose,
+	fixed_t *out_sx,
+	fixed_t *out_sy,
+	fixed_t *out_sz)
+{
+	player_t saved_player;
+	mobj_t work_mo;
+	ticcmd_t held_cmd;
+	tic_t saved_leveltime;
+	uint32_t saved_rng[PRNUMCLASS];
+	uint32_t k;
+	int32_t c;
+
+	I_Assert(!cl_pred_active_flag);
+
+	saved_player = players[pidx];
+	saved_leveltime = leveltime;
+	for (c = 0; c < PRNUMCLASS; c++)
+		saved_rng[c] = P_GetRandSeed((pr_class_t)c);
+
+	if (steps == 0)
+	{
+		CL_PredCapturePose(&saved_player, saved_player.mo, out_pose);
+		return;
+	}
+
+	cl_pred_active_flag = true;
+	P_PredPushMapState();
+	P_PredInitTouchingSectorsFromMobj(saved_player.mo);
+
+	work_mo = *saved_player.mo;
+	CL_PredDetachShadowMobj(&work_mo, &players[pidx]);
+	players[pidx].mo = &work_mo;
+
+	// Hold rival's last confirmed steering/drift/throttle; never speculate item fires
+	held_cmd = saved_player.cmd;
+	held_cmd.buttons &= ~BT_ATTACK;
+
+	for (k = 0; k < steps; k++)
+	{
+		leveltime = saved_leveltime + k;
+		players[pidx].cmd = held_cmd;
+
+		P_PredClearCrossedFinishLines();
+		P_PredPlayerThink(&players[pidx]);
+		P_PredPlayerMobjThink(&work_mo);
+
+		if (P_IsObjectOnGround(&work_mo))
+		{
+			players[pidx].outrun = 0;
+			work_mo.pmomz = 0;
+		}
+		if (players[pidx].onconveyor != 1 || !P_IsObjectOnGround(&work_mo))
+		{
+			players[pidx].onconveyor = 0;
+		}
+
+		P_PredCheckDashPanels(&players[pidx]);
+
+		if (out_sx) out_sx[k] = work_mo.x;
+		if (out_sy) out_sy[k] = work_mo.y;
+		if (out_sz) out_sz[k] = work_mo.z;
+
+		players[pidx].oldcmd = held_cmd;
+	}
+
+	CL_PredCapturePose(&players[pidx], &work_mo, out_pose);
+
+	P_PredPopMapState();
+	cl_pred_active_flag = false;
+
+	players[pidx] = saved_player;
+	leveltime = saved_leveltime;
+
+	for (c = 0; c < PRNUMCLASS; c++)
+	{
+		uint32_t cur = P_GetRandSeed((pr_class_t)c);
+		if (cur != saved_rng[c])
+		{
+			cl_pred.rng_violations++;
+			P_SetRandSeed((pr_class_t)c, saved_rng[c]);
+		}
+	}
+}
+
+static void CL_PredReconcileExtrapPlayers(void)
+{
+	uint32_t maxtics, recon_n = 0, i;
+
+	if (!cv_cl_movement.value || !cv_cl_movement_extrapplayers.value
+		|| !client || !netgame || demo.playback || splitscreen
+		|| gamestate != GS_LEVEL || cl_pred.extrap_player_count == 0)
+	{
+		return;
+	}
+
+	maxtics = (uint32_t)cv_cl_movement_maxtics.value;
+	if (maxtics > CLPRED_EXTRAP_STEPS)
+		maxtics = CLPRED_EXTRAP_STEPS;
+
+	if (cl_pred.last_head_seq != 0)
+	{
+		for (i = 0; i < cl_pred.queue_len && recon_n < maxtics; i++)
+		{
+			if (SeqAfter(cl_pred.queue[i].seq, cl_pred.last_head_seq))
+				break;
+			recon_n++;
+		}
+	}
+
+	for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+	{
+		int32_t pidx;
+		const player_t *rp;
+		cl_pred_pose_t recon_pose;
+		uint32_t use_n;
+		fixed_t dx, dy, dz, err_xy;
+		int32_t ddang;
+
+		if (!cl_pred.extrap_players[i].active)
+			continue;
+
+		pidx = cl_pred.extrap_players[i].player_idx;
+		if (pidx < 0 || pidx >= MAXPLAYERS || !playeringame[pidx])
+		{
+			cl_pred.extrap_players[i].active = false;
+			continue;
+		}
+		rp = &players[pidx];
+		if (!rp->mo || P_MobjWasRemoved(rp->mo) || rp->mo != cl_pred.extrap_players[i].mo
+			|| rp->playerstate != PST_LIVE || rp->spectator || rp->respawn != 0)
+		{
+			cl_pred.extrap_players[i].active = false;
+			continue;
+		}
+
+		use_n = CL_PredIsRivalEligible(rp) ? recon_n : 0;
+		CL_PredReplayRivalPlayer(pidx, use_n, &recon_pose,
+			cl_pred.extrap_players[i].step_x,
+			cl_pred.extrap_players[i].step_y,
+			cl_pred.extrap_players[i].step_z);
+		cl_pred.extrap_players[i].step_count = use_n;
+
+		if (!cv_cl_movement_smooth.value || rp->mo->resetinterp || !cl_pred.extrap_players[i].pose_new.valid)
+		{
+			cl_pred.extrap_players[i].pose_old = recon_pose;
+			cl_pred.extrap_players[i].pose_new = recon_pose;
+			cl_pred.extrap_players[i].smooth_err_x = 0;
+			cl_pred.extrap_players[i].smooth_err_y = 0;
+			cl_pred.extrap_players[i].smooth_err_z = 0;
+			cl_pred.extrap_players[i].smooth_err_drawangle = 0;
+			continue;
+		}
+
+		dx = cl_pred.extrap_players[i].pose_new.x - recon_pose.x;
+		dy = cl_pred.extrap_players[i].pose_new.y - recon_pose.y;
+		dz = cl_pred.extrap_players[i].pose_new.z - recon_pose.z;
+		ddang = (int32_t)(cl_pred.extrap_players[i].pose_new.drawangle - recon_pose.drawangle);
+		err_xy = R_PointToDist2(dx, dy, 0, 0);
+
+		if (err_xy > CLPRED_SNAP_THRESHOLD || abs(dz) > CLPRED_SNAP_THRESHOLD)
+		{
+			cl_pred.extrap_players[i].pose_old = recon_pose;
+			cl_pred.extrap_players[i].pose_new = recon_pose;
+			cl_pred.extrap_players[i].smooth_err_x = 0;
+			cl_pred.extrap_players[i].smooth_err_y = 0;
+			cl_pred.extrap_players[i].smooth_err_z = 0;
+			cl_pred.extrap_players[i].smooth_err_drawangle = 0;
+		}
+		else if (dx || dy || dz || ddang)
+		{
+			cl_pred.extrap_players[i].pose_old.x -= dx;
+			cl_pred.extrap_players[i].pose_old.y -= dy;
+			cl_pred.extrap_players[i].pose_old.z -= dz;
+			cl_pred.extrap_players[i].pose_old.drawangle -= (angle_t)ddang;
+			cl_pred.extrap_players[i].pose_new = recon_pose;
+
+			cl_pred.extrap_players[i].smooth_err_x = CLAMP(cl_pred.extrap_players[i].smooth_err_x + dx, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
+			cl_pred.extrap_players[i].smooth_err_y = CLAMP(cl_pred.extrap_players[i].smooth_err_y + dy, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
+			cl_pred.extrap_players[i].smooth_err_z = CLAMP(cl_pred.extrap_players[i].smooth_err_z + dz, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
+			cl_pred.extrap_players[i].smooth_err_drawangle += ddang;
+		}
+		else
+		{
+			cl_pred.extrap_players[i].pose_new = recon_pose;
+		}
+	}
+}
+
+static void CL_PredUpdateExtrapPlayers(void)
+{
+	typedef struct cand_rival_s
+	{
+		int32_t pidx;
+		fixed_t dist;
+		dboolean eligible;
+	} cand_rival_t;
+
+	cand_rival_t cands[MAXPLAYERS];
+	uint32_t cand_count = 0;
+	const mobj_t *pmo;
+	fixed_t range_rivals;
+	uint32_t maxtics, n, i, j;
+	dboolean keep_slot[CLPRED_MAX_EXTRAP_PLAYERS];
+
+	if (!cv_cl_movement.value || !cv_cl_movement_extrapplayers.value
+		|| !client || !netgame || demo.playback || splitscreen
+		|| gamestate != GS_LEVEL || !playeringame[consoleplayer])
+	{
+		memset(cl_pred.extrap_players, 0, sizeof(cl_pred.extrap_players));
+		cl_pred.extrap_player_count = 0;
+		return;
+	}
+
+	pmo = players[consoleplayer].mo;
+	if (!pmo || P_MobjWasRemoved(pmo))
+	{
+		memset(cl_pred.extrap_players, 0, sizeof(cl_pred.extrap_players));
+		cl_pred.extrap_player_count = 0;
+		return;
+	}
+
+	maxtics = (uint32_t)cv_cl_movement_maxtics.value;
+	n = min(cl_pred.queue_len, maxtics);
+	if (n > CLPRED_EXTRAP_STEPS)
+		n = CLPRED_EXTRAP_STEPS;
+	if (n == 0)
+	{
+		memset(cl_pred.extrap_players, 0, sizeof(cl_pred.extrap_players));
+		cl_pred.extrap_player_count = 0;
+		return;
+	}
+
+	range_rivals = FixedMul(2048 * FRACUNIT, mapobjectscale > 0 ? mapobjectscale : FRACUNIT);
+
+	// Collect nearby active rivals (also keep already-tracked rivals that just entered pain so they glide smoothly back)
+	for (i = 0; i < MAXPLAYERS; i++)
+	{
+		const player_t *rp;
+		fixed_t d;
+		dboolean elig;
+		dboolean already_tracked = false;
+
+		if ((int32_t)i == consoleplayer || !playeringame[i])
+			continue;
+		rp = &players[i];
+		if (!rp->mo || P_MobjWasRemoved(rp->mo) || rp->playerstate != PST_LIVE || rp->spectator || rp->respawn != 0)
+			continue;
+
+		d = R_PointToDist2(rp->mo->x, rp->mo->y, pmo->x, pmo->y);
+		if (d > range_rivals)
+			continue;
+
+		elig = CL_PredIsRivalEligible(rp);
+		if (!elig)
+		{
+			for (j = 0; j < CLPRED_MAX_EXTRAP_PLAYERS; j++)
+			{
+				if (cl_pred.extrap_players[j].active && cl_pred.extrap_players[j].player_idx == (int32_t)i
+					&& (cl_pred.extrap_players[j].smooth_err_x || cl_pred.extrap_players[j].smooth_err_y))
+				{
+					already_tracked = true;
+					break;
+				}
+			}
+			if (!already_tracked)
+				continue;
+		}
+
+		cands[cand_count].pidx = (int32_t)i;
+		cands[cand_count].dist = d;
+		cands[cand_count].eligible = elig;
+		cand_count++;
+	}
+
+	// Sort candidates by distance (nearest first; small N <= 16)
+	for (i = 0; i < cand_count; i++)
+	{
+		for (j = i + 1; j < cand_count; j++)
+		{
+			if (cands[j].dist < cands[i].dist)
+			{
+				cand_rival_t tmp = cands[i];
+				cands[i] = cands[j];
+				cands[j] = tmp;
+			}
+		}
+	}
+	if (cand_count > CLPRED_MAX_EXTRAP_PLAYERS)
+		cand_count = CLPRED_MAX_EXTRAP_PLAYERS;
+
+	memset(keep_slot, 0, sizeof(keep_slot));
+
+	for (i = 0; i < cand_count; i++)
+	{
+		int32_t pidx = cands[i].pidx;
+		const player_t *rp = &players[pidx];
+		int32_t slot = -1;
+		dboolean existed = false;
+		cl_pred_pose_t next_pose;
+		uint32_t use_n = cands[i].eligible ? n : 0;
+
+		for (j = 0; j < CLPRED_MAX_EXTRAP_PLAYERS; j++)
+		{
+			if (cl_pred.extrap_players[j].active && cl_pred.extrap_players[j].player_idx == pidx
+				&& cl_pred.extrap_players[j].mo == rp->mo)
+			{
+				slot = (int32_t)j;
+				existed = true;
+				break;
+			}
+		}
+
+		if (slot < 0)
+		{
+			for (j = 0; j < CLPRED_MAX_EXTRAP_PLAYERS; j++)
+			{
+				if (!cl_pred.extrap_players[j].active && !keep_slot[j])
+				{
+					slot = (int32_t)j;
+					break;
+				}
+			}
+			if (slot < 0)
+			{
+				for (j = 0; j < CLPRED_MAX_EXTRAP_PLAYERS; j++)
+				{
+					if (!keep_slot[j])
+					{
+						slot = (int32_t)j;
+						break;
+					}
+				}
+			}
+		}
+
+		if (slot < 0)
+			continue;
+
+		keep_slot[slot] = true;
+		CL_PredReplayRivalPlayer(pidx, use_n, &next_pose,
+			cl_pred.extrap_players[slot].step_x,
+			cl_pred.extrap_players[slot].step_y,
+			cl_pred.extrap_players[slot].step_z);
+
+		cl_pred.extrap_players[slot].active = true;
+		cl_pred.extrap_players[slot].player_idx = pidx;
+		cl_pred.extrap_players[slot].mo = rp->mo;
+		cl_pred.extrap_players[slot].step_count = use_n;
+
+		if (existed && cl_pred.extrap_players[slot].pose_new.valid && !rp->mo->resetinterp)
+		{
+			cl_pred.extrap_players[slot].pose_old = cl_pred.extrap_players[slot].pose_new;
+			cl_pred.extrap_players[slot].pose_new = next_pose;
+		}
+		else
+		{
+			// Newly entering range: glide smoothly from confirmed position into extrapolated position!
+			cl_pred.extrap_players[slot].pose_old = next_pose;
+			cl_pred.extrap_players[slot].pose_new = next_pose;
+			if (cv_cl_movement_smooth.value && use_n > 0)
+			{
+				cl_pred.extrap_players[slot].smooth_err_x = CLAMP(rp->mo->x - next_pose.x, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
+				cl_pred.extrap_players[slot].smooth_err_y = CLAMP(rp->mo->y - next_pose.y, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
+				cl_pred.extrap_players[slot].smooth_err_z = CLAMP(rp->mo->z - next_pose.z, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
+				cl_pred.extrap_players[slot].smooth_err_drawangle = (int32_t)(rp->drawangle - next_pose.drawangle);
+			}
+			else
+			{
+				cl_pred.extrap_players[slot].smooth_err_x = 0;
+				cl_pred.extrap_players[slot].smooth_err_y = 0;
+				cl_pred.extrap_players[slot].smooth_err_z = 0;
+				cl_pred.extrap_players[slot].smooth_err_drawangle = 0;
+			}
+		}
+
+		{
+			fixed_t rx = cl_pred.extrap_players[slot].pose_new.x + cl_pred.extrap_players[slot].smooth_err_x;
+			fixed_t ry = cl_pred.extrap_players[slot].pose_new.y + cl_pred.extrap_players[slot].smooth_err_y;
+			subsector_t *ss = R_PointInSubsector(rx, ry);
+			cl_pred.extrap_players[slot].vis_sec = ss ? ss->sector : (next_pose.subsector ? next_pose.subsector->sector : NULL);
+		}
+	}
+
+	cl_pred.extrap_player_count = 0;
+	for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+	{
+		if (!keep_slot[i])
+		{
+			cl_pred.extrap_players[i].active = false;
+			cl_pred.extrap_players[i].mo = NULL;
+			cl_pred.extrap_players[i].step_count = 0;
+		}
+		else if (cl_pred.extrap_players[i].active)
+		{
+			cl_pred.extrap_player_count++;
+		}
+	}
+}
+
+dboolean CL_PredGetRivalStepPos(int32_t rival_idx, uint32_t pred_step, fixed_t *out_x, fixed_t *out_y, fixed_t *out_z)
+{
+	uint32_t i;
+
+	if (!cv_cl_movement.value || !cv_cl_movement_extrapplayers.value)
+		return false;
+
+	for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+	{
+		if (cl_pred.extrap_players[i].active
+			&& cl_pred.extrap_players[i].player_idx == rival_idx
+			&& cl_pred.extrap_players[i].step_count > 0)
+		{
+			uint32_t s = (pred_step < cl_pred.extrap_players[i].step_count)
+				? pred_step : (cl_pred.extrap_players[i].step_count - 1);
+			if (out_x) *out_x = cl_pred.extrap_players[i].step_x[s];
+			if (out_y) *out_y = cl_pred.extrap_players[i].step_y[s];
+			if (out_z) *out_z = cl_pred.extrap_players[i].step_z[s];
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static uint8_t CL_PredCheckShadowItemImpact(player_t *player, uint32_t step_idx,
+	fixed_t *out_hit_x, fixed_t *out_hit_y, fixed_t *out_hit_z, mobj_t **out_hit_box)
 {
 	const mobj_t *pmo;
 	mobj_t *smo;
 	uint32_t i;
 	uint8_t hit = CLPRED_HIT_NONE;
+	dboolean is_orbi_heavy;
+	fixed_t hit_ox = 0, hit_oy = 0, hit_oz = 0, hit_omx = 0, hit_omy = 0;
 
-	if (!cv_cl_movement_extrapitems.value || !player || !player->mo)
+	if (!player || !player->mo)
 		return CLPRED_HIT_NONE;
-	if (P_PlayerInPain(player) || player->flashing > 0 || player->hyudorotimer > 0
-		|| player->smonitortimer > 0 || player->invincibilitytimer > 0 || player->growshrinktimer > 0)
-	{
-		return CLPRED_HIT_NONE;
-	}
 
 	pmo = playeringame[consoleplayer] ? players[consoleplayer].mo : NULL;
 	smo = player->mo;
+
+	// 7B: Check nearby intact MT_RANDOMITEM boxes (even while Grown/Invincible/Flashing!)
+	if (out_hit_box && cl_pred.near_itembox_count > 0 && !player->spectator && !P_PlayerInPain(player))
+	{
+		dboolean can_box = (itembreaker || P_CanPickupItem(player, PICKUPITEM_ITEM));
+		if (can_box && (gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0
+			&& (player->karmamode || player->karmadelay))
+		{
+			can_box = false;
+		}
+
+		if (can_box)
+		{
+			for (i = 0; i < cl_pred.near_itembox_count; i++)
+			{
+				mobj_t *bmo = cl_pred.near_itemboxes[i];
+				fixed_t bd;
+				if (!bmo || P_MobjWasRemoved(bmo) || bmo->health <= 0 || bmo->threshold == 68)
+					continue;
+				bd = smo->radius + bmo->radius;
+				if (abs(smo->x - bmo->x) >= bd || abs(smo->y - bmo->y) >= bd)
+					continue;
+				if (smo->z > bmo->z + bmo->height || smo->z + smo->height < bmo->z)
+					continue;
+				*out_hit_box = bmo;
+				break;
+			}
+		}
+	}
+
+	if (!cv_cl_movement_extrapitems.value)
+		return CLPRED_HIT_NONE;
+	if (P_PlayerInPain(player) || player->hyudorotimer > 0 || player->smonitortimer > 0)
+		return CLPRED_HIT_NONE;
+
+	is_orbi_heavy = (player->growshrinktimer > 0 || player->invincibilitytimer > 0);
 
 	// 1. Check extrapolated moving items (Orbinaut / Jawz / Ballhog) at step_idx
 	for (i = 0; i < cl_pred.extrap_count; i++)
@@ -2900,6 +4049,10 @@ static uint8_t CL_PredCheckShadowItemImpact(player_t *player, uint32_t step_idx)
 			continue;
 		if (cl_pred.extrap_items[i].step_count == 0)
 			continue;
+		if (player->flashing > 0 && !(imo->type == MT_ORBINAUT || imo->type == MT_JAWZ))
+			continue;
+		if (is_orbi_heavy && !(imo->type == MT_ORBINAUT || imo->type == MT_JAWZ || imo->type == MT_JAWZ_DUD))
+			continue;
 
 		s = (step_idx < cl_pred.extrap_items[i].step_count) ? step_idx : (cl_pred.extrap_items[i].step_count - 1);
 		ix = cl_pred.extrap_items[i].step_x[s];
@@ -2912,21 +4065,33 @@ static uint8_t CL_PredCheckShadowItemImpact(player_t *player, uint32_t step_idx)
 		if (smo->z > iz + imo->height || smo->z + smo->height < iz)
 			continue;
 
-		hit = CLPRED_HIT_ITEM;
+		hit = is_orbi_heavy ? CLPRED_HIT_GROWN_ORBI : CLPRED_HIT_ITEM;
+		hit_ox = ix;
+		hit_oy = iy;
+		hit_oz = iz + (imo->height >> 1);
+		hit_omx = imo->momx;
+		hit_omy = imo->momy;
 		break;
 	}
 
-	// 2. Check nearby static hazards (Banana / Eggman / Mines / Sink)
+	// 2. Check nearby static hazards (Banana / Eggman / Mines / Sink / stationary Orbinaut & Jawz Dud)
 	if (hit == CLPRED_HIT_NONE)
 	{
 		for (i = 0; i < cl_pred.near_hazard_count; i++)
 		{
 			const mobj_t *hmo = cl_pred.near_hazards[i];
+			dboolean hmo_is_orbi;
 			fixed_t bd;
 
 			if (!hmo || P_MobjWasRemoved(hmo) || hmo->health <= 0)
 				continue;
 			if (hmo->target == pmo && hmo->threshold > 0)
+				continue;
+
+			hmo_is_orbi = (hmo->type == MT_ORBINAUT || hmo->type == MT_JAWZ_DUD);
+			if (player->flashing > 0 && hmo->type != MT_ORBINAUT)
+				continue;
+			if (is_orbi_heavy && !hmo_is_orbi)
 				continue;
 
 			// Armed MT_SSMINE triggers via A_SSMineSearch proximity radius (painchance * mapobjectscale)
@@ -2950,6 +4115,9 @@ static uint8_t CL_PredCheckShadowItemImpact(player_t *player, uint32_t step_idx)
 						continue;
 
 					hit = CLPRED_HIT_MINE;
+					hit_ox = hmo->x;
+					hit_oy = hmo->y;
+					hit_oz = hmo->z + (hmo->height >> 1);
 					break;
 				}
 			}
@@ -2960,17 +4128,63 @@ static uint8_t CL_PredCheckShadowItemImpact(player_t *player, uint32_t step_idx)
 			if (smo->z > hmo->z + hmo->height || smo->z + smo->height < hmo->z)
 				continue;
 
-			hit = (hmo->type == MT_LANDMINE) ? CLPRED_HIT_MINE : CLPRED_HIT_ITEM;
+			if (is_orbi_heavy && hmo_is_orbi)
+				hit = CLPRED_HIT_GROWN_ORBI;
+			else
+				hit = (hmo->type == MT_LANDMINE) ? CLPRED_HIT_MINE : CLPRED_HIT_ITEM;
+
+			hit_ox = hmo->x;
+			hit_oy = hmo->y;
+			hit_oz = hmo->z + (hmo->height >> 1);
+			hit_omx = hmo->momx;
+			hit_omy = hmo->momy;
 			break;
 		}
 	}
 
+	if (hit == CLPRED_HIT_GROWN_ORBI)
+	{
+		// #3: Mirror K_KartBouncing equal-mass momentum transfer (Grown/Invincible vs Orbinaut/Jawz)
+		fixed_t dx = smo->x - hit_ox;
+		fixed_t dy = smo->y - hit_oy;
+		fixed_t dist = R_PointToDist2(0, 0, dx, dy);
+		if (dist > 0)
+		{
+			fixed_t nx = FixedDiv(dx, dist);
+			fixed_t ny = FixedDiv(dy, dist);
+			fixed_t rel_vx = smo->momx - hit_omx;
+			fixed_t rel_vy = smo->momy - hit_omy;
+			fixed_t dot = FixedMul(rel_vx, nx) + FixedMul(rel_vy, ny);
+			if (dot < 0)
+			{
+				smo->momx -= FixedMul(dot, nx);
+				smo->momy -= FixedMul(dot, ny);
+			}
+		}
+		else
+		{
+			smo->momx = hit_omx;
+			smo->momy = hit_omy;
+		}
+		player->rmomx = smo->momx - player->cmomx;
+		player->rmomy = smo->momy - player->cmomy;
+		player->speed = R_PointToDist2(0, 0, player->rmomx, player->rmomy);
+	}
+	else if (hit != CLPRED_HIT_NONE)
+	{
+		// 6A: Stronger visible-hazard pre-brake so shadow kart stays close to hazard instead of blasting 300u past it
+		smo->momx /= 2;
+		smo->momy /= 2;
+		player->rmomx = smo->momx - player->cmomx;
+		player->rmomy = smo->momy - player->cmomy;
+		player->speed = R_PointToDist2(0, 0, player->rmomx, player->rmomy);
+	}
+
 	if (hit != CLPRED_HIT_NONE)
 	{
-		// Gentle impact brake on shadow kart: prevents clipping far past the hazard before server confirms
-		smo->momx = (smo->momx * 3) / 4;
-		smo->momy = (smo->momy * 3) / 4;
-		player->speed = R_PointToDist2(0, 0, smo->momx, smo->momy);
+		if (out_hit_x) *out_hit_x = (smo->x >> 1) + (hit_ox >> 1);
+		if (out_hit_y) *out_hit_y = (smo->y >> 1) + (hit_oy >> 1);
+		if (out_hit_z) *out_hit_z = hit_oz;
 	}
 
 	return hit;
@@ -2980,22 +4194,45 @@ dboolean CL_PredShouldExtrapItem(const mobj_t *mobj)
 {
 	uint32_t i;
 
-	if (!mobj || !cv_cl_movement.value || !cv_cl_movement_extrapitems.value
-		|| P_IsPredicting())
-	{
+	if (!mobj || !cv_cl_movement.value || P_IsPredicting())
 		return false;
+
+	if (cv_cl_movement_extrapitems.value)
+	{
+		for (i = 0; i < cl_pred.extrap_count; i++)
+		{
+			if (cl_pred.extrap_items[i].mo == mobj)
+				return true;
+		}
+
+		for (i = 0; i < cl_pred.extrap_child_count; i++)
+		{
+			if (cl_pred.extrap_children[i].mo == mobj)
+				return true;
+		}
 	}
 
-	for (i = 0; i < cl_pred.extrap_count; i++)
+	// 1B: Recently launched/dropped local player items
+	for (i = 0; i < cl_pred.launch_count; i++)
 	{
-		if (cl_pred.extrap_items[i].mo == mobj)
+		if (cl_pred.launch_items[i].mo == mobj)
 			return true;
 	}
 
-	for (i = 0; i < cl_pred.extrap_child_count; i++)
+	// 4C: Extrapolated rival karts & their attached shields/VFX
+	if (cv_cl_movement_extrapplayers.value && cl_pred.extrap_player_count > 0)
 	{
-		if (cl_pred.extrap_children[i].mo == mobj)
-			return true;
+		for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+		{
+			if (cl_pred.extrap_players[i].active && cl_pred.extrap_players[i].mo == mobj)
+				return true;
+		}
+
+		for (i = 0; i < cl_pred.rival_attached_count; i++)
+		{
+			if (cl_pred.rival_attached[i].mo == mobj)
+				return true;
+		}
 	}
 
 	return false;
@@ -3005,46 +4242,117 @@ dboolean CL_PredApplyExtrapItemState(const mobj_t *mobj, fixed_t frac, interpmob
 {
 	uint32_t i;
 
-	if (!mobj || !out || !cv_cl_movement.value || !cv_cl_movement_extrapitems.value)
+	if (!mobj || !out || !cv_cl_movement.value)
 		return false;
 
-	for (i = 0; i < cl_pred.extrap_count; i++)
+	if (cv_cl_movement_extrapitems.value)
 	{
-		if (cl_pred.extrap_items[i].mo == mobj)
+		for (i = 0; i < cl_pred.extrap_count; i++)
 		{
-			if (frac >= FRACUNIT)
+			if (cl_pred.extrap_items[i].mo == mobj)
 			{
-				out->x = cl_pred.extrap_items[i].new_x;
-				out->y = cl_pred.extrap_items[i].new_y;
-				out->z = cl_pred.extrap_items[i].new_z;
+				if (frac >= FRACUNIT)
+				{
+					out->x = cl_pred.extrap_items[i].new_x;
+					out->y = cl_pred.extrap_items[i].new_y;
+					out->z = cl_pred.extrap_items[i].new_z;
+				}
+				else
+				{
+					if (frac < 0)
+						frac = 0;
+					out->x = CL_PredLerpFixed(cl_pred.extrap_items[i].old_x, cl_pred.extrap_items[i].new_x, frac);
+					out->y = CL_PredLerpFixed(cl_pred.extrap_items[i].old_y, cl_pred.extrap_items[i].new_y, frac);
+					out->z = CL_PredLerpFixed(cl_pred.extrap_items[i].old_z, cl_pred.extrap_items[i].new_z, frac);
+				}
+				out->subsector = R_PointInSubsector(out->x, out->y);
+				return true;
 			}
-			else
+		}
+
+		for (i = 0; i < cl_pred.extrap_child_count; i++)
+		{
+			if (cl_pred.extrap_children[i].mo == mobj)
 			{
-				if (frac < 0)
-					frac = 0;
-				out->x = CL_PredLerpFixed(cl_pred.extrap_items[i].old_x, cl_pred.extrap_items[i].new_x, frac);
-				out->y = CL_PredLerpFixed(cl_pred.extrap_items[i].old_y, cl_pred.extrap_items[i].new_y, frac);
-				out->z = CL_PredLerpFixed(cl_pred.extrap_items[i].old_z, cl_pred.extrap_items[i].new_z, frac);
+				fixed_t dx, dy, dz;
+				if (CL_PredFindExtrapParentOffset(cl_pred.extrap_children[i].parent, frac, &dx, &dy, &dz))
+				{
+					out->x += dx;
+					out->y += dy;
+					out->z += dz;
+					out->subsector = R_PointInSubsector(out->x, out->y);
+					return true;
+				}
+				return false;
 			}
+		}
+	}
+
+	// 1B: Smoothly decay local item launch offset from predicted kart rear to real world spot
+	for (i = 0; i < cl_pred.launch_count; i++)
+	{
+		if (cl_pred.launch_items[i].mo == mobj)
+		{
+			fixed_t f = CLAMP(frac, 0, FRACUNIT);
+			fixed_t t_rem = ((fixed_t)cl_pred.launch_items[i].tics_left * FRACUNIT) - f;
+			fixed_t w;
+			if (t_rem < 0)
+				t_rem = 0;
+			w = FixedDiv(t_rem, (fixed_t)cl_pred.launch_items[i].max_tics * FRACUNIT);
+			out->x += FixedMul(cl_pred.launch_items[i].off_x, w);
+			out->y += FixedMul(cl_pred.launch_items[i].off_y, w);
+			out->z += FixedMul(cl_pred.launch_items[i].off_z, w);
 			out->subsector = R_PointInSubsector(out->x, out->y);
 			return true;
 		}
 	}
 
-	for (i = 0; i < cl_pred.extrap_child_count; i++)
+	// 4C: Extrapolated rival karts & their attached shields/VFX
+	if (cv_cl_movement_extrapplayers.value && cl_pred.extrap_player_count > 0)
 	{
-		if (cl_pred.extrap_children[i].mo == mobj)
+		for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
 		{
-			fixed_t dx, dy, dz;
-			if (CL_PredFindExtrapParentOffset(cl_pred.extrap_children[i].parent, frac, &dx, &dy, &dz))
+			if (cl_pred.extrap_players[i].active && cl_pred.extrap_players[i].mo == mobj)
 			{
-				out->x += dx;
-				out->y += dy;
-				out->z += dz;
+				const cl_pred_pose_t *a = cl_pred.extrap_players[i].pose_old.valid
+					? &cl_pred.extrap_players[i].pose_old : &cl_pred.extrap_players[i].pose_new;
+				const cl_pred_pose_t *b = &cl_pred.extrap_players[i].pose_new;
+
+				if (frac >= FRACUNIT)
+				{
+					out->x = b->x + cl_pred.extrap_players[i].smooth_err_x;
+					out->y = b->y + cl_pred.extrap_players[i].smooth_err_y;
+					out->z = b->z + cl_pred.extrap_players[i].smooth_err_z;
+					out->angle = b->drawangle + (angle_t)cl_pred.extrap_players[i].smooth_err_drawangle;
+					out->pitch = b->pitch;
+					out->roll = b->roll;
+					out->slopepitch = b->slopepitch;
+					out->sloperoll = b->sloperoll;
+				}
+				else
+				{
+					fixed_t f = (frac < 0) ? 0 : frac;
+					out->x = CL_PredLerpFixed(a->x, b->x, f) + cl_pred.extrap_players[i].smooth_err_x;
+					out->y = CL_PredLerpFixed(a->y, b->y, f) + cl_pred.extrap_players[i].smooth_err_y;
+					out->z = CL_PredLerpFixed(a->z, b->z, f) + cl_pred.extrap_players[i].smooth_err_z;
+					out->angle = CL_PredLerpAngle(a->drawangle, b->drawangle, f) + (angle_t)cl_pred.extrap_players[i].smooth_err_drawangle;
+					out->pitch = CL_PredLerpAngle(a->pitch, b->pitch, f);
+					out->roll = CL_PredLerpAngle(a->roll, b->roll, f);
+					out->slopepitch = CL_PredLerpAngle(a->slopepitch, b->slopepitch, f);
+					out->sloperoll = CL_PredLerpAngle(a->sloperoll, b->sloperoll, f);
+				}
 				out->subsector = R_PointInSubsector(out->x, out->y);
 				return true;
 			}
-			return false;
+		}
+
+		for (i = 0; i < cl_pred.rival_attached_count; i++)
+		{
+			if (cl_pred.rival_attached[i].mo == mobj)
+			{
+				CL_PredTransformRivalAttachedState(cl_pred.rival_attached[i].rival_slot, mobj, frac, out);
+				return true;
+			}
 		}
 	}
 
@@ -3067,67 +4375,116 @@ sector_t *CL_PredGetExtrapItemRenderSector(const mobj_t *mobj)
 			return cl_pred.extrap_children[i].vis_sec;
 	}
 
+	for (i = 0; i < cl_pred.launch_count; i++)
+	{
+		if (cl_pred.launch_items[i].mo == mobj)
+			return cl_pred.launch_items[i].vis_sec;
+	}
+
+	for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+	{
+		if (cl_pred.extrap_players[i].active && cl_pred.extrap_players[i].mo == mobj)
+			return cl_pred.extrap_players[i].vis_sec;
+	}
+
+	for (i = 0; i < cl_pred.rival_attached_count; i++)
+	{
+		if (cl_pred.rival_attached[i].mo == mobj)
+			return cl_pred.rival_attached[i].vis_sec;
+	}
+
 	return (mobj && mobj->subsector) ? mobj->subsector->sector : NULL;
 }
 
 uint32_t CL_PredGetExtrapItemCount(void)
 {
-	return cl_pred.extrap_count + cl_pred.extrap_child_count;
+	return cl_pred.extrap_count + cl_pred.extrap_child_count + cl_pred.launch_count
+		+ cl_pred.extrap_player_count + cl_pred.rival_attached_count;
 }
 
 mobj_t *CL_PredGetExtrapItemMobj(uint32_t idx, sector_t **out_sec)
 {
+	uint32_t i;
+
 	if (idx < cl_pred.extrap_count)
 	{
 		if (out_sec)
 			*out_sec = cl_pred.extrap_items[idx].vis_sec;
 		return cl_pred.extrap_items[idx].mo;
 	}
-
 	idx -= cl_pred.extrap_count;
+
 	if (idx < cl_pred.extrap_child_count)
 	{
 		if (out_sec)
 			*out_sec = cl_pred.extrap_children[idx].vis_sec;
 		return cl_pred.extrap_children[idx].mo;
 	}
+	idx -= cl_pred.extrap_child_count;
+
+	if (idx < cl_pred.launch_count)
+	{
+		if (out_sec)
+			*out_sec = cl_pred.launch_items[idx].vis_sec;
+		return cl_pred.launch_items[idx].mo;
+	}
+	idx -= cl_pred.launch_count;
+
+	if (idx < cl_pred.extrap_player_count)
+	{
+		uint32_t seen = 0;
+		for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+		{
+			if (!cl_pred.extrap_players[i].active)
+				continue;
+			if (seen == idx)
+			{
+				if (out_sec)
+					*out_sec = cl_pred.extrap_players[i].vis_sec;
+				return cl_pred.extrap_players[i].mo;
+			}
+			seen++;
+		}
+		return NULL;
+	}
+	idx -= cl_pred.extrap_player_count;
+
+	if (idx < cl_pred.rival_attached_count)
+	{
+		if (out_sec)
+			*out_sec = cl_pred.rival_attached[idx].vis_sec;
+		return cl_pred.rival_attached[idx].mo;
+	}
 
 	return NULL;
 }
 
-void CL_PredDrawHUDFeedback(void)
+static void CL_PredDrawTrackedMobjSprite(mobjtype_t type, uint32_t frame_idx,
+	fixed_t wx, fixed_t wy, fixed_t wz, fixed_t obj_scale, int32_t extra_flags)
 {
 	trackingResult_t res;
 	vector3_t pos;
 	const state_t *st;
 	spritedef_t *sprdef;
 	spriteframe_t *sprframe;
-	uint32_t frame_idx;
 	patch_t *patch;
 	fixed_t draw_scale;
 
-	if (cl_pred.bump_fx_tics == 0 || !cv_cl_movement.value || !cl_pred.shadow_valid
-		|| splitscreen || gamestate != GS_LEVEL || displayplayers[0] != consoleplayer)
-	{
-		return;
-	}
-
-	pos.x = cl_pred.bump_fx_x;
-	pos.y = cl_pred.bump_fx_y;
-	pos.z = cl_pred.bump_fx_z;
+	pos.x = wx;
+	pos.y = wy;
+	pos.z = wz;
 	memset(&res, 0, sizeof(res));
 	K_ObjectTracking(&res, &pos, false);
 	if (!res.onScreen || res.scale <= 0)
 		return;
 
-	st = &states[mobjinfo[MT_BUMP].spawnstate];
+	st = &states[mobjinfo[type].spawnstate];
 	if (st->sprite >= numsprites)
 		return;
 	sprdef = &sprites[st->sprite];
 	if (!sprdef->spriteframes || sprdef->numframes == 0)
 		return;
 
-	frame_idx = (uint32_t)((8 - cl_pred.bump_fx_tics) / 2);
 	if (frame_idx >= (uint32_t)sprdef->numframes)
 		frame_idx = (uint32_t)sprdef->numframes - 1;
 	sprframe = &sprdef->spriteframes[frame_idx];
@@ -3136,10 +4493,63 @@ void CL_PredDrawHUDFeedback(void)
 	if (!patch)
 		return;
 
-	draw_scale = FixedMul(res.scale, cl_pred.bump_fx_scale > 0 ? cl_pred.bump_fx_scale : FRACUNIT);
+	draw_scale = FixedMul(res.scale, obj_scale > 0 ? obj_scale : FRACUNIT);
 	if (draw_scale > 3 * FRACUNIT)
 		draw_scale = 3 * FRACUNIT;
-	V_DrawFixedPatch(res.x, res.y, draw_scale, V_SPLITSCREEN, patch, NULL);
+	V_DrawFixedPatch(res.x, res.y, draw_scale, V_SPLITSCREEN | extra_flags, patch, NULL);
+}
+
+void CL_PredDrawHUDFeedback(void)
+{
+	if (!cv_cl_movement.value || !cl_pred.shadow_valid
+		|| splitscreen || gamestate != GS_LEVEL || displayplayers[0] != consoleplayer)
+	{
+		return;
+	}
+
+	if (cl_pred.bump_fx_tics > 0)
+	{
+		uint32_t frame_idx = (uint32_t)((8 - cl_pred.bump_fx_tics) / 2);
+		CL_PredDrawTrackedMobjSprite(MT_BUMP, frame_idx,
+			cl_pred.bump_fx_x, cl_pred.bump_fx_y, cl_pred.bump_fx_z,
+			cl_pred.bump_fx_scale, 0);
+	}
+
+	// 5A: Instant client-only twin MT_FASTDUST clouds + orbiting gold MT_RING preview on predicted Super Ring
+	if (cl_pred.superring_fx_tics > 0)
+	{
+		uint32_t elapsed = 14 - cl_pred.superring_fx_tics;
+		int32_t d;
+
+		if (elapsed < 10)
+		{
+			uint32_t dust_frame = elapsed / 2;
+			int32_t dust_flags = (elapsed >= 6) ? V_TRANSLUCENT : V_30TRANS;
+			for (d = 0; d < 2; d++)
+			{
+				CL_PredDrawTrackedMobjSprite(MT_FASTDUST, dust_frame,
+					cl_pred.superring_dust_x[d], cl_pred.superring_dust_y[d], cl_pred.superring_dust_z[d],
+					cl_pred.superring_dust_scale, dust_flags);
+			}
+		}
+
+		// Orbiting gold ring visual around predicted kart until confirmed MT_RING spawns
+		if (cl_pred.pose_new.valid)
+		{
+			fixed_t frac = R_GetTimeFrac(RTF_LEVEL);
+			fixed_t kx, ky, kz;
+			if (CL_PredGetInterpolatedMobjPos(players[consoleplayer].mo, frac, &kx, &ky, &kz))
+			{
+				angle_t orb_ang = cl_pred.pose_new.angle + (angle_t)(elapsed * (ANGLE_45 / 2));
+				fixed_t orb_r = FixedMul(40 * FRACUNIT, cl_pred.pose_new.scale);
+				fixed_t rx = kx + FixedMul(orb_r, FINECOSINE((orb_ang >> ANGLETOFINESHIFT) & FINEMASK));
+				fixed_t ry = ky + FixedMul(orb_r, FINESINE((orb_ang >> ANGLETOFINESHIFT) & FINEMASK));
+				fixed_t rz = kz + FixedMul((16 + (fixed_t)elapsed * 2) * FRACUNIT, cl_pred.pose_new.scale);
+				CL_PredDrawTrackedMobjSprite(MT_RING, elapsed % 4,
+					rx, ry, rz, cl_pred.pose_new.scale, 0);
+			}
+		}
+	}
 }
 
 void CL_PredGetSmoothViewOffset(uint8_t viewnum, fixed_t *ox, fixed_t *oy, fixed_t *oz)
@@ -3190,6 +4600,11 @@ dboolean CL_PredGetFirstPersonView(uint8_t viewnum, fixed_t *out_x, fixed_t *out
 	return true;
 }
 
+dboolean CL_PredIsSteppingCamera0(void)
+{
+	return cl_pred_stepping_cam0;
+}
+
 dboolean CL_PredStepChaseCamera(player_t *player, camera_t *thiscam, dboolean resetcalled)
 {
 	player_t saved_player;
@@ -3213,7 +4628,9 @@ dboolean CL_PredStepChaseCamera(player_t *player, camera_t *thiscam, dboolean re
 	cam_mo.player = &players[consoleplayer];
 	players[consoleplayer].mo = &cam_mo;
 
+	cl_pred_stepping_cam0 = true;
 	ret = P_MoveChaseCamera(&players[consoleplayer], thiscam, resetcalled);
+	cl_pred_stepping_cam0 = false;
 
 	players[consoleplayer] = saved_player;
 	return ret;
@@ -3363,19 +4780,19 @@ static void Command_CLMovementStatus_f(void)
 	else if (client)
 	{
 		fixed_t err_xy = R_PointToDist2(cl_pred.smooth_err_x, cl_pred.smooth_err_y, 0, 0);
-		CONS_Printf("[CL_PRED] enabled=%d maxtics=%d repeat=%d newcol=%d extrapitems=%d\n",
+		CONS_Printf("[CL_PRED] enabled=%d maxtics=%d repeat=%d newcol=%d extrapitems=%d extrapplayers=%d\n",
 			cv_cl_movement.value, cv_cl_movement_maxtics.value, cv_cl_netrepeatinput.value,
-			cv_cl_newcollision.value, cv_cl_movement_extrapitems.value);
+			cv_cl_newcollision.value, cv_cl_movement_extrapitems.value, cv_cl_movement_extrapplayers.value);
 		CONS_Printf("[CL_PRED] seq: sent=%u conf=%u qlen=%u maxq=%u exact_acks=%u missing_acks=%u ack_pkts=%u ovf=%u sv_underrun=%u\n",
 			cl_pred.last_sent_seq, cl_pred.confirmed_seq,
 			cl_pred.queue_len, cl_pred.max_in_flight,
 			cl_pred.exact_ack_ticks, cl_pred.missing_ack_ticks,
 			cl_pred.ack_packets_recv, cl_pred.queue_overflows, cl_pred.server_underrun_flags);
-		CONS_Printf("[CL_PRED] shadow: valid=%d pred_tics=%u dxy=%d dz=%d dang=%u replays=%u rng_viol=%u att=%u exi=%u\n",
+		CONS_Printf("[CL_PRED] shadow: valid=%d pred_tics=%u dxy=%d dz=%d dang=%u replays=%u rng_viol=%u att=%u exi=%u exp=%u\n",
 			cl_pred.shadow_valid ? 1 : 0, cl_pred.predicted_tics,
 			cl_pred.last_delta_xy >> FRACBITS, cl_pred.last_delta_z >> FRACBITS,
 			(uint32_t)(((uint64_t)cl_pred.last_delta_angle * 360ULL) >> 32),
-			cl_pred.shadow_replays, cl_pred.rng_violations, cl_pred.attached_count, cl_pred.extrap_count);
+			cl_pred.shadow_replays, cl_pred.rng_violations, cl_pred.attached_count, cl_pred.extrap_count, cl_pred.extrap_player_count);
 		CONS_Printf("[CL_PRED] smooth: on=%d rate=%d rec=%u snap=%u errxy=%d maxrec=%d\n",
 			cv_cl_movement_smooth.value, cv_cl_movement_smoothrate.value,
 			cl_pred.smooth_reconciles, cl_pred.smooth_snaps,
@@ -3399,6 +4816,7 @@ void CL_PredRegisterVars(void)
 	CV_RegisterVar(&cv_cl_movement_selftest);
 	CV_RegisterVar(&cv_cl_newcollision);
 	CV_RegisterVar(&cv_cl_movement_extrapitems);
+	CV_RegisterVar(&cv_cl_movement_extrapplayers);
 	COM_AddCommand("cl_movement_status", Command_CLMovementStatus_f);
 	CL_PredResetSession();
 	SV_PredResetAll();

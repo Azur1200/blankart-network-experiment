@@ -33,6 +33,7 @@
 #include "k_collide.h"
 #include "k_items.h"
 #include "k_objects.h"
+#include "cl_predict.h"
 
 dboolean LUA_CallAction(enum actionnum actionnum, mobj_t *actor);
 
@@ -2580,7 +2581,7 @@ void A_Scream(void *thing)
 
 	if (actor->tracer && (actor->tracer->type == MT_SHELL || actor->tracer->type == MT_FIREBALL))
 		S_StartSound(actor, sfx_mario2);
-	else if (actor->info->deathsound)
+	else if (actor->info->deathsound && !CL_PredConsumeSuppressedItemBoxSound(actor))
 		S_StartSound(actor, actor->info->deathsound);
 }
 

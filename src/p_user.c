@@ -3622,6 +3622,28 @@ dboolean P_MoveChaseCamera(player_t *player, camera_t *thiscam, dboolean resetca
 		{
 			dist -= FixedMul(11*dist/16, player->karthud[khud_boostcam]);
 		}
+
+		// Smooth abrupt single-tic positive distance spikes (e.g. predicted Super Ring thrust)
+		if (CL_PredIsSteppingCamera0())
+		{
+			static fixed_t pred_cam_dist = 0;
+			static tic_t pred_cam_tic = 0;
+			if (resetcalled || pred_cam_dist <= 0 || leveltime < pred_cam_tic || leveltime - pred_cam_tic > 4)
+			{
+				pred_cam_dist = dist;
+			}
+			else
+			{
+				fixed_t ddiff = dist - pred_cam_dist;
+				fixed_t max_step = FixedMul(24 * FRACUNIT, mapobjectscale > 0 ? mapobjectscale : FRACUNIT);
+				if (ddiff > max_step)
+					pred_cam_dist += ddiff / 3;
+				else
+					pred_cam_dist = dist;
+			}
+			pred_cam_tic = leveltime;
+			dist = pred_cam_dist;
+		}
 	}
 
 	if (mo->standingslope)
@@ -5068,6 +5090,7 @@ void P_PredPlayerThink(player_t *player)
 	}
 
 	K_KartPlayerThink(player, cmd);
+	K_KartResetPlayerFullbright(player);
 
 	if (player->carry == CR_SLIDING)
 		player->carry = CR_NONE;
