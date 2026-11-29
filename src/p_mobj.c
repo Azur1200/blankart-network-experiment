@@ -9506,7 +9506,7 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 		P_SetThingPosition(mobj);
 		return false;
 	case MT_MINEEXPLOSIONSOUND:
-		if (mobj->health == 100)
+		if (mobj->health == 100 && !CL_PredConsumeSuppressedMineExplosionSound(mobj))
 			S_StartSound(mobj, sfx_s3k4e);
 		mobj->health--;
 		break;
@@ -9631,6 +9631,7 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 		if (mobj->state == &states[S_BOOSTSMOKESPAWNER] || mobj->extravalue2)
 		{
 			mobj_t *smoke = P_SpawnMobj(mobj->x, mobj->y, mobj->z+(8<<FRACBITS), MT_BOOSTSMOKE);
+			P_SetTarget(&smoke->target, mobj->target);
 
 			P_SetScale(smoke, mobj->target->scale/2);
 			smoke->destscale = 3*mobj->target->scale/2;
@@ -9953,6 +9954,7 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 						(player->mo->x - player->mo->momx) + P_ReturnThrustX(NULL, a, mobj->radius - (5*scale)),
 						(player->mo->y - player->mo->momy) + P_ReturnThrustY(NULL, a, mobj->radius - (5*scale)),
 						(player->mo->z - player->mo->momz), MT_THOK);
+					P_SetTarget(&wave->target, player->mo);
 
 					wave->colorized = true;
 					wave->color = SKINCOLOR_BLUE;

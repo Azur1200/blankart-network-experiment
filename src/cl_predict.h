@@ -103,6 +103,7 @@ void P_PredCheckFinishLine(player_t *player, fixed_t prev_x, fixed_t prev_y);
 // ---- New Minecraft-style soft kart-to-kart overlap collision (cl_newcollision) ----
 void K_RunNewKartCollision(void);
 void K_PredApplyNewKartCollision(player_t *player, uint32_t pred_step);
+void CL_PredNoteShadowKartOverlap(int32_t rival_idx, fixed_t mid_x, fixed_t mid_y, fixed_t mid_z, dboolean bubble_sfx);
 
 // ---- Turn-rate, visual pose, chase camera, attached VFX/items, HUD & sound ----
 const player_t *CL_PredGetTurnPlayer(void);
@@ -137,10 +138,13 @@ mobj_t *CL_PredGetExtrapItemMobj(uint32_t idx, struct sector_t **out_sec);
 // Early sound/VFX cue suppression (plays early on shadow kart, suppresses delayed confirmed duplicate)
 dboolean CL_PredConsumeSuppressedDriftSound(const player_t *player, uint8_t newstage);
 dboolean CL_PredConsumeSuppressedWallBump(const mobj_t *mo);
+dboolean CL_PredConsumeSuppressedBumpSound(const mobj_t *mobj1, const mobj_t *mobj2);
 dboolean CL_PredShouldHideMobj(const mobj_t *mobj);
 dboolean CL_PredConsumeSuppressedSneakerSound(const player_t *player);
 dboolean CL_PredConsumeSuppressedLapSound(const player_t *player, uint8_t new_laps);
 dboolean CL_PredConsumeSuppressedItemHitSound(const mobj_t *mo);
+dboolean CL_PredConsumeSuppressedMineExplosionSound(const mobj_t *mo);
+dboolean CL_PredConsumeSuppressedSelfItemSound(const player_t *player, sfxenum_t sfx);
 
 dboolean CL_PredStepChaseCamera(player_t *player, struct camera_t *thiscam, dboolean resetcalled);
 

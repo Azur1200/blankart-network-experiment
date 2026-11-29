@@ -4512,7 +4512,7 @@ dboolean R_ThingRendersOnTop (mobj_t *thing)
 
 dboolean R_ThingWithinDist (mobj_t *thing, fixed_t limit_dist)
 {
-	if (CL_PredShouldRenderMobj(thing) || CL_PredShouldAttachMobj(thing))
+	if (CL_PredShouldRenderMobj(thing) || CL_PredShouldAttachMobj(thing) || CL_PredShouldExtrapItem(thing))
 		return true;
 
 	const fixed_t dist = R_PointToDist(thing->x, thing->y);

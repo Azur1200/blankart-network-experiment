@@ -45,6 +45,7 @@
 #include "k_collide.h"
 
 #include "radio_feed.h"
+#include "cl_predict.h"
 
 #include <tracy/tracy/TracyC.h>
 
@@ -3095,7 +3096,8 @@ void K_UseItem_Grow(player_t *player, dboolean itemjustdown, dboolean onground, 
 
 			K_DoGrowShrink(player, false);
 
-			S_StartSound(player->mo, sfx_kc5a);
+			if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_kc5a))
+				S_StartSound(player->mo, sfx_kc5a);
 		}
 
 		K_BotResetItemConfirm(player, false);
@@ -3126,7 +3128,8 @@ void K_UseItem_Mini(player_t *player, dboolean itemjustdown, dboolean onground, 
 	if (nohyudoro)
 	{
 		K_DoGrowShrink(player, true);
-		S_StartSound(player->mo, sfx_kc46);
+		if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_kc46))
+			S_StartSound(player->mo, sfx_kc46);
 		K_DecrementAndCheckCurrentItem(player);
 		K_PlayPowerGloatSound(player->mo);
 		K_BotResetItemConfirm(player, false);
@@ -3214,6 +3217,7 @@ void K_HoldUseItem_AttractionShield(player_t *player, dboolean itemjustdown, dbo
 		fixed_t y = player->mo->y + (P_RandomRange(PR_ITEM_ATTRACT, r, -r)<<FRACBITS);
 		fixed_t z = player->mo->z + (P_RandomKey(PR_ITEM_ATTRACT, player->mo->height>>FRACBITS)<<FRACBITS);
 		mobj_t *spark = P_SpawnMobj(x, y, z, MT_WATERZAP);
+		P_SetTarget(&spark->target, player->mo);
 		S_StartSound(spark, sfx_beelec);
 		spark->color = SKINCOLOR_YELLOW;
 		spark->colorized = true;
@@ -3333,7 +3337,8 @@ void K_HoldUseItem_FlameShield(player_t *player, dboolean itemjustdown, dboolean
 		{
 			if (player->flamestore == 0)
 			{
-				S_StartSound(player->mo, sfx_s3k9b);
+				if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_s3k9b))
+					S_StartSound(player->mo, sfx_s3k9b);
 				K_PlayBoostTaunt(player->mo);
 
 				if (player->karthud[khud_flamecamtime] == 0)
@@ -3424,9 +3429,12 @@ void K_UseItem_SuperRing(player_t *player, dboolean itemjustdown, dboolean ongro
 		}
 
 		// LOUDER!
-		S_StartSound(player->mo, sfx_turhit);
-		S_StartSound(player->mo, sfx_turhit);
-		S_StartSound(player->mo, sfx_s23c);
+		if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_turhit))
+		{
+			S_StartSound(player->mo, sfx_turhit);
+			S_StartSound(player->mo, sfx_turhit);
+			S_StartSound(player->mo, sfx_s23c);
+		}
 
 		K_SpawnDashDustRelease(player, true);
 
@@ -3566,7 +3574,8 @@ void K_ItemThink_BubbleShield(player_t *player)
 				// If you're on the ground, you're going to
 				// immediately feel the effects of this boost.
 				// Play a sound to let everyone know!
-				S_StartSoundAtVolume(player->mo, sfx_cdfm57, 170);
+				if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_cdfm57))
+					S_StartSoundAtVolume(player->mo, sfx_cdfm57, 170);
 				K_PlayBoostTaunt(player->mo);
 			}
 

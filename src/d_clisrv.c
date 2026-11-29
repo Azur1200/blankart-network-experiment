@@ -6577,8 +6577,9 @@ void SPrintConsistancy(char *out, consistancy_t *c)
 		 c->mobjframe);
 }
 
+#ifdef MOBJCONSISTANCY
 // I'm losing my sanity fast, just do this.
-/*inline static void ConsistancyXOR(consistancy_t *c, int32_t value)
+static inline void ConsistancyXOR(consistancy_t *c, int32_t value)
 {
 	c->playerpos[0] ^= value;
 	c->playerpos[1] ^= value;
@@ -6593,7 +6594,7 @@ void SPrintConsistancy(char *out, consistancy_t *c)
 	c->momentum[1] ^= value;
 	c->momentum[2] ^= value;
 
-	c->rngseed ^= value;
+	c->seed_checksum ^= value;
 
 	// Object data checksum
 	c->mobjtype ^= value;
@@ -6605,7 +6606,8 @@ void SPrintConsistancy(char *out, consistancy_t *c)
 	c->mobjtics ^= value;
 	c->mobjsprite ^= value;
 	c->mobjframe ^= value;
-}*/
+}
+#endif
 
 //
 // NetUpdate

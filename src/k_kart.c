@@ -1376,6 +1376,8 @@ static dboolean K_ComputeNewKartPush(
 	return true;
 }
 
+static uint32_t newcol_overlap_mask[MAXPLAYERS];
+
 void K_RunNewKartCollision(void)
 {
 	typedef struct newcol_snap_s
@@ -1387,16 +1389,25 @@ void K_RunNewKartCollision(void)
 	newcol_snap_t snap[MAXPLAYERS];
 	fixed_t dvx[MAXPLAYERS];
 	fixed_t dvy[MAXPLAYERS];
+	uint32_t cur_mask[MAXPLAYERS];
 	int32_t i, j;
 
 	if (!cv_cl_newcollision.value || P_IsPredicting())
+	{
+		if (!P_IsPredicting())
+			memset(newcol_overlap_mask, 0, sizeof(newcol_overlap_mask));
 		return;
-	if (leveltime < starttime + antibumptime)
+	}
+	if (leveltime <= 1 || leveltime < starttime + antibumptime)
+	{
+		memset(newcol_overlap_mask, 0, sizeof(newcol_overlap_mask));
 		return;
+	}
 
 	memset(snap, 0, sizeof(snap));
 	memset(dvx, 0, sizeof(dvx));
 	memset(dvy, 0, sizeof(dvy));
+	memset(cur_mask, 0, sizeof(cur_mask));
 
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
@@ -1431,9 +1442,40 @@ void K_RunNewKartCollision(void)
 				dvy[i] += py1;
 				dvx[j] += px2;
 				dvy[j] += py2;
+
+				cur_mask[i] |= (1u << (uint32_t)j);
+				cur_mask[j] |= (1u << (uint32_t)i);
+
+				// Contact-entry only bump sound + midpoint MT_BUMP starburst
+				if (!(newcol_overlap_mask[i] & (1u << (uint32_t)j)))
+				{
+					mobj_t *mobj1 = players[i].mo;
+					mobj_t *mobj2 = players[j].mo;
+					mobj_t *fx;
+
+					if (!CL_PredConsumeSuppressedBumpSound(mobj1, mobj2))
+					{
+						if (players[i].itemtype == KITEM_BUBBLESHIELD || players[j].itemtype == KITEM_BUBBLESHIELD)
+							S_StartSound(mobj1, sfx_s3k44);
+						else if (!K_CheckMobjFlippedOver(mobj1, mobj2))
+							S_StartSound(mobj1, sfx_s3k49);
+					}
+
+					fx = P_SpawnMobj(mobj1->x/2 + mobj2->x/2, mobj1->y/2 + mobj2->y/2, mobj1->z/2 + mobj2->z/2, MT_BUMP);
+					if (fx)
+					{
+						if (mobj1->eflags & MFE_VERTICALFLIP)
+							fx->eflags |= MFE_VERTICALFLIP;
+						else
+							fx->eflags &= ~MFE_VERTICALFLIP;
+						P_SetScale(fx, mobj1->scale);
+					}
+				}
 			}
 		}
 	}
+
+	memcpy(newcol_overlap_mask, cur_mask, sizeof(newcol_overlap_mask));
 
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
@@ -1485,8 +1527,14 @@ void K_PredApplyNewKartCollision(player_t *player, uint32_t pred_step)
 			ox, oy, oz, omo->radius, omo->height, omo->scale, ow, j,
 			&px1, &py1, NULL, NULL))
 		{
+			fixed_t mid_x = (player->mo->x >> 1) + (ox >> 1);
+			fixed_t mid_y = (player->mo->y >> 1) + (oy >> 1);
+			fixed_t mid_z = (player->mo->z >> 1) + (oz >> 1) + (player->mo->height >> 1);
+			dboolean bubble_sfx = (player->itemtype == KITEM_BUBBLESHIELD || other->itemtype == KITEM_BUBBLESHIELD);
+
 			player->mo->momx += px1;
 			player->mo->momy += py1;
+			CL_PredNoteShadowKartOverlap(j, mid_x, mid_y, mid_z, bubble_sfx);
 		}
 	}
 }
@@ -6412,6 +6460,7 @@ static void K_FlameDashLeftoverSmoke(mobj_t *src)
 	for (i = 0; i < 2; i++)
 	{
 		mobj_t *smoke = P_SpawnMobj(src->x, src->y, src->z+(8<<FRACBITS), MT_BOOSTSMOKE);
+		P_SetTarget(&smoke->target, src);
 
 		P_SetScale(smoke, src->scale);
 		smoke->destscale = 3*src->scale/2;
@@ -6634,8 +6683,12 @@ void K_DoPogoSpring(mobj_t *mo, fixed_t vertispeed, uint8_t sound)
 	if (mo->eflags & MFE_UNDERWATER)
 		mo->momz = (117 * mo->momz) / 200;
 
-	if (sound)
-		S_StartSound(mo, sound == 1 ? (airdropbounce ? sfx_sprong : sfx_kc2f) : sfx_kpogos);
+	if (sound && !P_IsPredicting())
+	{
+		sfxenum_t sfx = (sound == 1) ? (airdropbounce ? sfx_sprong : sfx_kc2f) : sfx_kpogos;
+		if (!(sound == 2 && mo->player && CL_PredConsumeSuppressedSelfItemSound(mo->player, sfx_kpogos)))
+			S_StartSound(mo, sfx);
+	}
 }
 
 void K_ResetPogoSpring(player_t *player)
@@ -14258,28 +14311,306 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 	}
 	else if (P_IsPredicting() && player && player->mo && player->mo->health > 0 && !player->spectator && !P_PlayerInPain(player) && player->respawn == 0 && !(player->exiting || mapreset))
 	{
-		// Read-only instant prediction for self-contained Sneaker / active Rocket Sneaker boosts
+		// Read-only instant prediction for all deterministic self-physics items
 		if (!(player->itemflags & IF_USERINGS) && player->itemusecooldown == 0
-			&& !player->eggmanexplode && player->growshrinktimer <= 0 && !K_SMonitorSlotHogging(player)
-			&& ATTACK_IS_DOWN && NO_HYUDORO && onground)
+			&& !player->eggmanexplode && player->growshrinktimer <= 0 && !K_SMonitorSlotHogging(player))
 		{
-			if (player->equippeditem == KITEM_ROCKETSNEAKER && player->rocketsneakertimer > 0)
+			const dboolean attack_held = ((buttons & BT_ATTACK) != 0);
+			const dboolean attack_released = ((player->oldcmd.buttons & BT_ATTACK) && !(buttons & BT_ATTACK));
+			kartitemtype_e active_type = (player->equippeditem != KITEM_NONE) ? player->equippeditem : player->itemtype;
+
+			// 1. Bubble Shield continuous hold-to-blowup / overcharge boost (mirrors K_ItemThink_BubbleShield)
+			if (active_type == KITEM_BUBBLESHIELD && player->equippeditem == KITEM_BUBBLESHIELD)
 			{
-				K_DoSneaker(player, SNEAKERTYPE_ROCKETSNEAKER);
-				if (player->rocketsneakertimer <= 2*TICRATE)
-					player->rocketsneakertimer = 1;
-				else
-					player->rocketsneakertimer -= 2*TICRATE;
-			}
-			else if (player->equippeditem == KITEM_NONE && player->itemtype == KITEM_SNEAKER && player->itemamount > 0)
-			{
-				K_DoSneaker(player, SNEAKERTYPE_SNEAKER);
-				player->itemamount--;
-				if (player->itemamount <= 0)
+				if ((attack_held && (player->itemflags & IF_HOLDREADY))
+					|| (player->bubbleblowup > 0 && player->bubblecool <= bubbletime/2))
 				{
-					player->itemamount = 0;
-					player->itemtype = KITEM_NONE;
-					player->itemflags &= ~IF_ITEMOUT;
+					if (player->bubblecool < bubbletime && player->bubblehealth > 0)
+					{
+						player->bubbleblowup += 3;
+						player->bubblehealth--;
+					}
+					else if (player->bubblecool >= bubbletime)
+						player->bubbleblowup++;
+
+					if (++player->bubblecool >= bubbletime + TICRATE/2)
+					{
+						player->bubbleblowup = 0;
+						player->bubblecool = 0;
+						player->bubblehealth = 0;
+						player->equippeditem = KITEM_NONE;
+						if (player->itemamount > 0)
+							player->itemamount--;
+						if (player->itemamount <= 0)
+						{
+							player->itemamount = 0;
+							player->itemtype = KITEM_NONE;
+							player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
+						}
+						if (cv_kartbubble_boost_allow.value)
+							player->bubbleboost = BUBBLEBOOSTTIME;
+						player->flashing = 4*TICRATE/7;
+					}
+				}
+				else
+				{
+					if (player->bubblecool > bubbletime)
+						player->bubblecool = bubbletime;
+					if (player->bubbleblowup > 0)
+					{
+						player->bubbleblowup--;
+						if (player->bubblecool < bubbletime)
+							player->bubblecool++;
+					}
+					if (player->bubbleblowup == 0 && player->bubblecool > 0)
+					{
+						player->bubblecool--;
+						if (player->bubblecool == 0 && player->bubblehealth <= 0)
+						{
+							player->equippeditem = KITEM_NONE;
+							if (player->itemamount > 0)
+								player->itemamount--;
+							if (player->itemamount <= 0)
+							{
+								player->itemamount = 0;
+								player->itemtype = KITEM_NONE;
+								player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
+							}
+						}
+					}
+				}
+
+				if (player->bubblecool > 0 && !attack_held)
+					player->itemflags &= ~IF_HOLDREADY;
+				else if (player->bubblecool <= 0 && !attack_held)
+					player->itemflags |= IF_HOLDREADY;
+			}
+			// 2. Flame Shield equip + hold-to-dash + release ready flag (mirrors K_Use/Hold/Release FlameShield)
+			else if (active_type == KITEM_FLAMESHIELD)
+			{
+				if (ATTACK_IS_DOWN && NO_HYUDORO && player->equippeditem == KITEM_NONE && player->itemamount > 0)
+				{
+					player->itemamount--;
+					if (player->itemamount <= 0)
+					{
+						player->itemamount = 0;
+						player->itemtype = KITEM_NONE;
+						player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
+					}
+					player->flametimer = flametime;
+					player->flamedash = 0;
+					player->equippeditem = KITEM_FLAMESHIELD;
+					player->itemflags &= ~IF_HOLDREADY;
+				}
+				else if (attack_held && !ATTACK_IS_DOWN && player->equippeditem == KITEM_FLAMESHIELD && (player->itemflags & IF_HOLDREADY))
+				{
+					int8_t incr = (gametypes[gametype]->rules & GTR_CLOSERPLAYERS) ? 3 : 2;
+					int8_t metincr = (gametypes[gametype]->rules & GTR_CLOSERPLAYERS) ? 4 : 3;
+					int8_t comincr = (gametypes[gametype]->rules & GTR_CLOSERPLAYERS) ? 10 : 4;
+
+					if (cv_kartflame_fastfuel.value && !player->flameburnstop)
+					{
+						incr *= 2;
+						comincr *= 2;
+						metincr = (metincr * 3) / 2;
+					}
+					if (player->flameburnstop)
+						metincr = 0;
+
+					if (onground)
+					{
+						if (player->flamestore == 0 && player->karthud[khud_flamecamtime] == 0)
+							player->karthud[khud_flamecamtime] = TICRATE/2;
+						player->flamedash += incr;
+					}
+
+					player->flamestore = min(player->flamestore + metincr, FLAMESTOREMAX);
+					player->flametimer -= comincr;
+					if (player->flametimer <= 0)
+					{
+						player->flametimer = 0;
+						player->flamestore = 0;
+						player->equippeditem = KITEM_NONE;
+					}
+				}
+
+				if (attack_released && !(player->itemflags & IF_HOLDREADY))
+					player->itemflags |= IF_HOLDREADY;
+			}
+			// 3. Single-press self-physics items
+			else if (ATTACK_IS_DOWN && NO_HYUDORO)
+			{
+				// Active Rocket Sneaker boost
+				if (player->equippeditem == KITEM_ROCKETSNEAKER && player->rocketsneakertimer > 0 && onground)
+				{
+					K_DoSneaker(player, SNEAKERTYPE_ROCKETSNEAKER);
+					if (player->rocketsneakertimer <= 2*TICRATE)
+						player->rocketsneakertimer = 1;
+					else
+						player->rocketsneakertimer -= 2*TICRATE;
+				}
+				else if (player->equippeditem == KITEM_NONE && player->itemamount > 0)
+				{
+					switch (player->itemtype)
+					{
+						case KITEM_SNEAKER:
+							if (onground)
+							{
+								K_DoSneaker(player, SNEAKERTYPE_SNEAKER);
+								player->itemamount--;
+								if (player->itemamount <= 0)
+								{
+									player->itemamount = 0;
+									player->itemtype = KITEM_NONE;
+									player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
+								}
+							}
+							break;
+
+						case KITEM_ROCKETSNEAKER:
+							if (onground && player->rocketsneakertimer == 0)
+							{
+								player->rocketsneakertimer = (itemtime * 3);
+								player->itemamount--;
+								if (player->itemamount <= 0)
+								{
+									player->itemamount = 0;
+									player->itemtype = KITEM_NONE;
+									player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
+								}
+								player->equippeditem = KITEM_ROCKETSNEAKER;
+							}
+							break;
+
+						case KITEM_POGOSPRING:
+							if (onground && player->pogospring == 0)
+							{
+								player->itemamount--;
+								if (player->itemamount <= 0)
+								{
+									player->itemamount = 0;
+									player->itemtype = KITEM_NONE;
+									player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
+								}
+								K_DoPogoSpring(player->mo, 32<<FRACBITS, 0);
+								player->pogospring = 1;
+							}
+							break;
+
+						case KITEM_SUPERRING:
+						{
+							dboolean offroad = (player->offroad && K_ApplyOffroad(player));
+							int32_t thrustspeed = 12 * player->mo->scale;
+							uint8_t modifier = 32 / (player->kartspeed + player->kartweight + 2);
+
+							player->superringdrag = max(K_GetKartSpeed(player, true, false), player->speed);
+
+							if (onground && !offroad)
+							{
+								P_Thrust(player->mo, player->mo->angle, thrustspeed);
+								P_Thrust(player->mo, K_MomentumAngle(player->mo), thrustspeed);
+							}
+							else
+							{
+								thrustspeed = 6 * player->mo->scale;
+								if (player->pogospring > 0)
+									thrustspeed /= 4;
+								if (offroad)
+									P_Thrust(player->mo, player->mo->angle, thrustspeed);
+								P_Thrust(player->mo, K_MomentumAngle(player->mo), thrustspeed);
+							}
+
+							player->ringboost += (TICRATE/6) + modifier;
+							if (onground)
+								player->outruntime += (TICRATE/6) + modifier;
+							player->superringleeway = 5;
+
+							player->rmomx = player->mo->momx - player->cmomx;
+							player->rmomy = player->mo->momy - player->cmomy;
+
+							player->itemamount--;
+							if (player->itemamount <= 0)
+							{
+								player->itemamount = 0;
+								player->itemtype = KITEM_NONE;
+								player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
+							}
+							K_AwardScaledPlayerRings(player, ASR_SUPERRING);
+							break;
+						}
+
+						case KITEM_INVINCIBILITY:
+							if (K_IsKartItemAlternate(KITEM_INVINCIBILITY))
+							{
+								if (K_SMonitorGradient(player->smonitortimer) < (FRACUNIT/2))
+									player->smonitortimer = max(player->smonitortimer, (tic_t)SMONITORTIME);
+								player->maxsmonitortime = player->smonitortimer;
+								player->smonitorexpiring = 0;
+								player->smonitorwarning = 0;
+							}
+							else
+							{
+								player->invincibilitytimer = INVINTIME;
+							}
+							player->itemamount--;
+							if (player->itemamount <= 0)
+							{
+								player->itemamount = 0;
+								player->itemtype = KITEM_NONE;
+								player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
+							}
+							break;
+
+						case KITEM_GROW:
+							player->itemamount--;
+							if (player->itemamount <= 0)
+							{
+								player->itemamount = 0;
+								player->itemtype = KITEM_NONE;
+								player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
+							}
+							if (player->growshrinktimer < 0 && !K_IsKartItemAlternate(KITEM_SHRINK))
+							{
+								player->mo->scalespeed = mapobjectscale / TICRATE;
+								player->mo->destscale = mapobjectscale;
+								if (K_PlayerShrinkCheat(player))
+									player->mo->destscale = FixedMul(player->mo->destscale, SHRINK_SCALE);
+								player->growshrinktimer = 0;
+							}
+							else
+							{
+								player->mo->scalespeed = mapobjectscale / TICRATE;
+								player->mo->destscale = FixedMul(mapobjectscale, GROW_SCALE);
+								if (K_PlayerShrinkCheat(player))
+									player->mo->destscale = FixedMul(player->mo->destscale, SHRINK_SCALE);
+								player->growshrinktimer = (gametypes[gametype]->rules & GTR_CLOSERPLAYERS ? 8 : 12) * TICRATE;
+							}
+							break;
+
+						case KITEM_SHRINK:
+							if (K_IsKartItemAlternate(KITEM_SHRINK))
+							{
+								player->mo->scalespeed = mapobjectscale / TICRATE;
+								player->mo->destscale = FixedMul(mapobjectscale, SHRINK_SCALE);
+								if (K_PlayerShrinkCheat(player))
+									player->mo->destscale = FixedMul(player->mo->destscale, SHRINK_SCALE);
+								if (ALTSHRINKTIME > 0)
+									player->growshrinktimer = (int16_t)(ALTSHRINKTIME * -TICRATE);
+								else
+									player->growshrinktimer = (int16_t)((gametypes[gametype]->rules & GTR_CLOSERPLAYERS ? 8 : 12) * -TICRATE);
+								player->itemamount--;
+								if (player->itemamount <= 0)
+								{
+									player->itemamount = 0;
+									player->itemtype = KITEM_NONE;
+									player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
+								}
+							}
+							break;
+
+						default:
+							break;
+					}
 				}
 			}
 		}
@@ -15274,6 +15605,7 @@ void K_KartAttractHomingAttack(player_t *player)
 		}
 
 		mo = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_THOK);
+		P_SetTarget(&mo->tracer, player->mo);
 		P_SetMobjState(mo, S_KSPARK1);
 		mo->renderflags |= RF_ADD|RF_FULLBRIGHT|RF_TRANS30;
 		mo->color = SKINCOLOR_YELLOW;
