@@ -54,7 +54,8 @@ applications may follow different packet versions.
 #define DEFAULTDESCSTRING "Welcome to my BlanKart server!\n"
 
 // Sends over info via packets to client players.
-void ServerInfoUpdateSend(void);
+void ServerInfoUpdateAll(void);
+void ServerInfoUpdateNode(int8_t node);
 
 // Networking and tick handling related.
 #define BACKUPTICS 512 // more than enough for most timeouts....

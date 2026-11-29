@@ -4810,7 +4810,6 @@ static void HandleConnect(int8_t node)
 				return; // restart the while
 			}
 
-			ServerInfoUpdateSend();
 			//if (gamestate != GS_LEVEL) // GS_INTERMISSION, etc?
 			//	SV_SendPlayerConfigs(node); // send bare minimum player info
 			G_SetGamestate(backupstate);
@@ -4827,6 +4826,9 @@ static void HandleConnect(int8_t node)
 				names[2], lastReceivedKey[node][2], names[3], lastReceivedKey[node][3]);
 			joindelay += cv_joindelay.value * TICRATE;
 			player_joining = true;
+
+			// Send node server info.
+			ServerInfoUpdateNode(node);
 		}
 	}
 }
@@ -4846,7 +4848,7 @@ static void HandleShutdown(int8_t node)
 	M_StartMessage2("Server Shutdown", M_GetText("Server has shutdown\n"), MB_NONE, MM_NOTHING, "Press any key", NULL);
 }
 
-void ServerInfoUpdateSend(void)
+void ServerInfoUpdateAll(void)
 {
 	uint32_t n;
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
@@ -4864,6 +4866,22 @@ void ServerInfoUpdateSend(void)
 		netbuffer->packettype = PT_SERVERINFOUPDATE;
 		HSendPacket(n, true, 0, sizeof(netbuffer->u.serverinfoupdate));
 	}
+}
+
+void ServerInfoUpdateNode(int8_t node)
+{
+	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
+
+	if (!nodeingame[node])
+		return;
+
+	strncpy(netbuffer->u.serverinfoupdate.servermotd, connectedservermotd, MAXSERVERMOTD);
+	CopyCaretColors(netbuffer->u.serverinfoupdate.servername, cv_servername.string, MAXSERVERNAME);
+	CopyCaretColors(netbuffer->u.serverinfoupdate.servercontact, cv_server_contact.string, MAXSERVERCONTACT);
+	strncpy(netbuffer->u.serverinfoupdate.serverdescription, connectedserverdescription, MAXSERVERDESCRIPTION);
+
+	netbuffer->packettype = PT_SERVERINFOUPDATE;
+	HSendPacket(node, true, 0, sizeof(netbuffer->u.serverinfoupdate));
 }
 
 static void PT_ServerInfoUpdate(int8_t node)
