@@ -5567,6 +5567,8 @@ static void PT_Login(int8_t node)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
+	I_OutputMsg("got PT_Login packet\n");
+
 	if (client)
 	{
 		I_OutputMsg("[PT_Login] node isn't server!\n");
@@ -5580,6 +5582,9 @@ static void PT_Login(int8_t node)
 	adminsalt[node][8] = '\0'; // convenience
 	netbuffer->packettype = PT_LOGINCHALLENGE;
 	memcpy(netbuffer->u.salt, adminsalt[node], sizeof(adminsalt[node]));
+
+	I_OutputMsg("sending PT_LoginChallenge packet to node %d\n", node);
+
 	HSendPacket(node, true, 0, sizeof(adminsalt[node]));
 }
 
@@ -5588,6 +5593,9 @@ static void PT_LoginAuth(int8_t node, int32_t netconsole)
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 	uint8_t finalsha256[32];/* Well, it's the cool thing to do? */
 	uint32_t i;
+
+	I_OutputMsg("got PT_LoginAuth packet\n");
+
 	if (client)
 	{
 		I_OutputMsg("[PT_LoginAuth] node isn't server!\n");
@@ -5962,6 +5970,8 @@ static void PT_LoginChallenge(int8_t node)
 	char salt[9];
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
+	I_OutputMsg("got PT_LoginChallenge packet\n");
+
 	if (node != servernode)
 	{
 		I_OutputMsg("[PT_LoginChallenge] node isn't server!\n");
@@ -5984,6 +5994,8 @@ static void PT_LoginChallenge(int8_t node)
 	D_SHA256PasswordPass((const uint8_t *)reqpass, strlen(reqpass), salt, netbuffer->u.sha256sum);
 	Z_Free(reqpass);
 	reqpass = NULL;
+
+	I_OutputMsg("sending PT_LoginAuth packet to server\n");
 
 	netbuffer->packettype = PT_LOGINAUTH;
 	HSendPacket(servernode, true, 0, sizeof(netbuffer->u.sha256sum));
