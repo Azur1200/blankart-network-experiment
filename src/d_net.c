@@ -850,6 +850,7 @@ static const char *packettypename[NUMPACKETTYPE] =
 	"PING",
 
 	"SERVERINFOUPDATE",
+	"ADMINSERVERINFOUPDATE",
 
 	"SAY",
 

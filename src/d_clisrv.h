@@ -142,6 +142,7 @@ typedef enum
 	PT_PING,          // Packet sent to tell clients the other client's latency to server.
 
 	PT_SERVERINFOUPDATE, // Update server info for clients.
+	PT_ADMINSERVERINFOUPDATE, // An admin requested server info update for clients.
 
 	PT_SAY,				// "Hey server, please send this chat message to everyone via XD_SAY"
 	PT_REQMAPQUEUE,		// Client requesting a roundqueue operation
@@ -368,7 +369,13 @@ struct serverinfoupdate_pak
 	char servername[MAXSERVERNAME];
 	char servercontact[MAXSERVERCONTACT];
 	char serverdescription[MAXSERVERDESCRIPTION];
-};
+} ATTRPACK;
+
+struct adminserverinfoupdate_pak
+{
+	char servermotd[MAXSERVERMOTD];
+	char serverdescription[MAXSERVERDESCRIPTION];
+} ATTRPACK;
 
 struct serverrefuse_pak
 {
@@ -486,7 +493,8 @@ struct doomdata_t
 		uint8_t sha256sum[32]; // 32 bytes
 		serverinfo_pak serverinfo; // 1311 bytes
 		serverrefuse_pak serverrefuse; // 255 bytes
-		serverinfoupdate_pak serverinfoupdate; // 1662 bytes
+		serverinfoupdate_pak serverinfoupdate; // 1663 bytes
+		adminserverinfoupdate_pak adminserverinfoupdate; // 1280 bytes
 		askinfo_pak askinfo; // 5 bytes
 		msaskinfo_pak msaskinfo; // 26 bytes
 		plrinfo playerinfo[MAXPLAYERINFO]; // 1056 bytes

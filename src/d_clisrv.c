@@ -4857,47 +4857,47 @@ void ServerInfoUpdateAll(void)
 	if (consoleplayer != serverplayer && !IsPlayerAdmin(consoleplayer))
 		return;
 
-	for (n = 1; n < MAXNETNODES; n++)
+	if (consoleplayer != serverplayer && IsPlayerAdmin(consoleplayer))
 	{
-		if (!nodeingame[n])
-			continue;
+		strncpy(netbuffer->u.adminserverinfoupdate.servermotd, connectedservermotd, MAXSERVERMOTD);
+		strncpy(netbuffer->u.adminserverinfoupdate.serverdescription, connectedserverdescription, MAXSERVERDESCRIPTION);
 
-		strncpy(netbuffer->u.serverinfoupdate.servermotd, connectedservermotd, MAXSERVERMOTD);
-
-		// Admins cannot update the server name or contact since those cvars run client side only.
-		if (consoleplayer == serverplayer)
+		netbuffer->packettype = PT_ADMINSERVERINFOUPDATE;
+		HSendPacket(servernode, true, 0, sizeof(netbuffer->u.adminserverinfoupdate));
+	}
+	else
+	{
+		for (n = 1; n < MAXNETNODES; n++)
 		{
+			if (!nodeingame[n])
+				continue;
+
+			strncpy(netbuffer->u.serverinfoupdate.servermotd, connectedservermotd, MAXSERVERMOTD);
 			CopyCaretColors(netbuffer->u.serverinfoupdate.servername, cv_servername.string, MAXSERVERNAME);
 			CopyCaretColors(netbuffer->u.serverinfoupdate.servercontact, cv_server_contact.string, MAXSERVERCONTACT);
+			strncpy(netbuffer->u.serverinfoupdate.serverdescription, connectedserverdescription, MAXSERVERDESCRIPTION);
+
+			netbuffer->packettype = PT_SERVERINFOUPDATE;
+			HSendPacket(n, true, 0, sizeof(netbuffer->u.serverinfoupdate));
 		}
-
-		strncpy(netbuffer->u.serverinfoupdate.serverdescription, connectedserverdescription, MAXSERVERDESCRIPTION);
-
-		netbuffer->packettype = PT_SERVERINFOUPDATE;
-		HSendPacket(n, true, 0, sizeof(netbuffer->u.serverinfoupdate));
 	}
 }
 
+// Admins never call this so don't use it in that context.
 void ServerInfoUpdateNode(int8_t node)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
 	// Allow server admins and servers to update server info.
-	if (consoleplayer != serverplayer && !IsPlayerAdmin(consoleplayer))
+	if (consoleplayer != serverplayer)
 		return;
 
 	if (!nodeingame[node])
 		return;
 
 	strncpy(netbuffer->u.serverinfoupdate.servermotd, connectedservermotd, MAXSERVERMOTD);
-
-	// Admins cannot update the server name or contact since those cvars run client side only.
-	if (consoleplayer == serverplayer)
-	{
-		CopyCaretColors(netbuffer->u.serverinfoupdate.servername, cv_servername.string, MAXSERVERNAME);
-		CopyCaretColors(netbuffer->u.serverinfoupdate.servercontact, cv_server_contact.string, MAXSERVERCONTACT);
-	}
-
+	CopyCaretColors(netbuffer->u.serverinfoupdate.servername, cv_servername.string, MAXSERVERNAME);
+	CopyCaretColors(netbuffer->u.serverinfoupdate.servercontact, cv_server_contact.string, MAXSERVERCONTACT);
 	strncpy(netbuffer->u.serverinfoupdate.serverdescription, connectedserverdescription, MAXSERVERDESCRIPTION);
 
 	netbuffer->packettype = PT_SERVERINFOUPDATE;
@@ -4908,25 +4908,42 @@ static void PT_ServerInfoUpdate(int8_t node, int32_t netconsole)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
-	if (node != servernode && netconsole == -1)
+	if (node != servernode)
 		return;
 
 	// Allow server admins and servers to update server info.
-	if (node != servernode && !IsPlayerAdmin(netconsole))
+	if (node != servernode)
 		return;
 
 	if ((size_t)doomcom->datalength < sizeof(netbuffer->u.serverinfoupdate))/* ignore partial sends */
 		return;
 
 	strncpy(connectedservermotd, netbuffer->u.serverinfoupdate.servermotd, MAXSERVERMOTD);
-
-	if (node == servernode)
-	{
-		CopyCaretColors(connectedservername, netbuffer->u.serverinfoupdate.servername, MAXSERVERNAME);
-		CopyCaretColors(connectedservercontact, netbuffer->u.serverinfoupdate.servercontact, MAXSERVERCONTACT);
-	}
-
+	CopyCaretColors(connectedservername, netbuffer->u.serverinfoupdate.servername, MAXSERVERNAME);
+	CopyCaretColors(connectedservercontact, netbuffer->u.serverinfoupdate.servercontact, MAXSERVERCONTACT);
 	strncpy(connectedserverdescription, netbuffer->u.serverinfoupdate.serverdescription, MAXSERVERDESCRIPTION);
+}
+
+static void PT_AdminServerInfoUpdate(int32_t netconsole)
+{
+	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
+
+	if (client)
+		return;
+
+	if (netconsole == -1)
+		return;
+
+	if (!IsPlayerAdmin(netconsole))
+		return;
+
+	if ((size_t)doomcom->datalength < sizeof(netbuffer->u.adminserverinfoupdate))/* ignore partial sends */
+		return;
+
+	strncpy(connectedservermotd, netbuffer->u.adminserverinfoupdate.servermotd, MAXSERVERMOTD);
+	strncpy(connectedserverdescription, netbuffer->u.adminserverinfoupdate.serverdescription, MAXSERVERDESCRIPTION);
+
+	ServerInfoUpdateAll();
 }
 
 /** Called when a PT_NODETIMEOUT packet is received
@@ -6409,6 +6426,7 @@ static void HandlePacketFromPlayer(int8_t node)
 		case PT_FILERECEIVED       : PT_FileReceived       (node            ); break;
 		case PT_LOGINCHALLENGE     : PT_LoginChallenge     (node            ); break;
 		case PT_SERVERINFOUPDATE   : PT_ServerInfoUpdate   (node, netconsole); break;
+		case PT_ADMINSERVERINFOUPDATE   : PT_AdminServerInfoUpdate   (netconsole); break;
 		case PT_WILLRESENDGAMESTATE: PT_WillResendGamestate(node            ); break;
 		case PT_WILLDIAGNOSERNG    : PT_WillDiagnoseRNG    (node, netconsole); break;
 		case PT_SENDINGLUAFILE     : PT_SendingLuaFile     (node            ); break;
