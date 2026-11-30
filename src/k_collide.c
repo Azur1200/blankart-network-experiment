@@ -363,7 +363,8 @@ dboolean K_EggItemCollide(mobj_t *t1, mobj_t *t2)
 		else
 		{
 			mobj_t *poof = P_SpawnMobj(t1->x, t1->y, t1->z, MT_EXPLODE);
-			S_StartSound(poof, t1->info->deathsound);
+			if (!CL_PredConsumeSuppressedItemBoxSound(t1))
+				S_StartSound(poof, t1->info->deathsound);
 
 #if 0
 			// Eggbox snipe!

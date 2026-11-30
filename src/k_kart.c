@@ -14527,7 +14527,6 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 
 							player->rmomx = player->mo->momx - player->cmomx;
 							player->rmomy = player->mo->momy - player->cmomy;
-							player->speed = R_PointToDist2(0, 0, player->rmomx, player->rmomy);
 
 							player->itemamount--;
 							if (player->itemamount <= 0)

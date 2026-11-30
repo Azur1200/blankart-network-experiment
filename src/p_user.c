@@ -3635,9 +3635,9 @@ dboolean P_MoveChaseCamera(player_t *player, camera_t *thiscam, dboolean resetca
 			else
 			{
 				fixed_t ddiff = dist - pred_cam_dist;
-				fixed_t max_step = FixedMul(24 * FRACUNIT, mapobjectscale > 0 ? mapobjectscale : FRACUNIT);
+				fixed_t max_step = FixedMul(10 * FRACUNIT, mapobjectscale > 0 ? mapobjectscale : FRACUNIT);
 				if (ddiff > max_step)
-					pred_cam_dist += ddiff / 3;
+					pred_cam_dist += max(max_step / 2, ddiff / 5);
 				else
 					pred_cam_dist = dist;
 			}
