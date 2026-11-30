@@ -1120,6 +1120,8 @@ consvar_t cv_neospringrightz = CVAR_INIT ("srz", "0", 0, CV_Signed, NULL);
 // NOTE: this should be in hw_main.c, but we can't put it there as it breaks dedicated build
 consvar_t cv_glallowshaders = CVAR_INIT ("gr_allowclientshaders", "On", CV_NETVAR, CV_OnOff, NULL);
 
+consvar_t cv_randomizeplayerstarts = CVAR_INIT ("randomizeplayerstarts", "Off", CV_NETVAR, CV_OnOff, NULL);
+
 char timedemo_name[256];
 dboolean timedemo_csv;
 char timedemo_csv_id[256];
@@ -1372,6 +1374,7 @@ void D_RegisterServerCommands(void)
 	CV_RegisterVar(&cv_forceskin);
 	CV_RegisterVar(&cv_downloading);
 	CV_RegisterVar(&cv_votemaxrows);
+	CV_RegisterVar(&cv_randomizeplayerstarts);
 
 	CV_RegisterVar(&cv_rngpeek);
 
