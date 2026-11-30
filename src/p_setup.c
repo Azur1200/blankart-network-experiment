@@ -9693,7 +9693,6 @@ void P_LoadSoundsRange(uint16_t wadnum, uint16_t first, uint16_t num)
 		// normal sfx
 		for (j = 1; j < sfxfree; j++)
 		{
-			if (!S_sfx[j].name) continue;
 			if (S_sfx[j].namehash != namehash) continue;
 
 			if (fasticmp(S_sfx[j].name, lumpinfo->name + 2))
@@ -9711,7 +9710,6 @@ void P_LoadSoundsRange(uint16_t wadnum, uint16_t first, uint16_t num)
 		// skin sfx
 		for (j = sfx_skinsoundslot0; j < skinsfxfree; j++)
 		{
-			if (!S_sfx[j].name) continue;
 			if (S_sfx[j].namehash != namehash) continue;
 
 			if (fasticmp(S_sfx[j].name, lumpinfo->name + 2))
@@ -9942,7 +9940,6 @@ static dboolean P_CheckSoundReplacements(char *name, size_t i)
 			// normal sfx
 			for (i = 1; i < sfxfree; i++)
 			{
-				if (!S_sfx[i].name) continue;
 				if (S_sfx[i].namehash != namehash) continue;
 
 				if (fasticmp(S_sfx[i].name, name + 2))
@@ -9962,7 +9959,6 @@ static dboolean P_CheckSoundReplacements(char *name, size_t i)
 			//skin sfx
 			for (i = sfx_skinsoundslot0; i < skinsfxfree; i++)
 			{
-				if (!S_sfx[i].name) continue;
 				if (S_sfx[i].namehash != namehash) continue;
 
 				if (fasticmp(S_sfx[i].name, name + 2))
