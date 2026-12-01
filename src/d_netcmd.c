@@ -43,6 +43,7 @@
 #include "p_spec.h"
 #include "m_cheat.h"
 #include "d_clisrv.h"
+#include "cl_predict.h"
 #include "d_net.h"
 #include "screen.h"
 #include "v_video.h"
@@ -4626,6 +4627,15 @@ static void Got_Mapcmd(uint8_t **cp, int32_t playernum)
 	// clear this demo before recording a new one
 	if (demo.recording && !modeattacking)
 		G_CheckDemoStatus();
+
+	// Reset prediction & server input queues cleanly on map change so pre-map inputs never bleed over
+	if (netgame)
+	{
+		if (client)
+			CL_PredResetState();
+		else
+			SV_PredFlushAllQueues();
+	}
 
 	G_InitNew(pencoremode, mapnumber, presetplayer, skipprecutscene);
 

@@ -151,6 +151,7 @@ dboolean receivedplayerinfo = false;
 tic_t servermaxping = 20; // server's max delay, in frames. Defaults to 20
 static tic_t nettics[MAXNETNODES]; // what tic the client have received
 static tic_t supposedtics[MAXNETNODES]; // nettics prevision for smaller packet
+static dboolean nodemissed[MAXNETNODES]; // explicit PT_CLIENTMIS/PT_NODEKEEPALIVEMIS resend request pending
 static uint8_t nodewaiting[MAXNETNODES];
 static tic_t firstticstosend; // min of the nettics
 static tic_t tictoclear = 0; // optimize d_clearticcmd
@@ -569,12 +570,9 @@ static dboolean ExtraDataTicker(void)
 
 static void D_Clearticcmd(tic_t tic)
 {
-	int32_t i;
-
 	D_FreeTextcmd(tic);
 
-	for (i = 0; i < MAXPLAYERS; i++)
-		netcmds[tic%BACKUPTICS][i].flags = 0;
+	memset(netcmds[tic%BACKUPTICS], 0, sizeof(netcmds[0]));
 
 	DEBFILE(va("clear tic %5u (%2u)\n", tic, tic%BACKUPTICS));
 }
@@ -3908,6 +3906,7 @@ static void ResetNode(int32_t node)
 
 	nettics[node] = gametic;
 	supposedtics[node] = gametic;
+	nodemissed[node] = false;
 
 	nodetoplayer[node] = -1;
 	nodetoplayer2[node] = -1;
@@ -4084,6 +4083,7 @@ static inline void SV_AddNode(int32_t node)
 {
 	nettics[node] = gametic;
 	supposedtics[node] = gametic;
+	nodemissed[node] = false;
 	// little hack because the server connects to itself and puts
 	// nodeingame when connected not here
 	if (node)
@@ -5148,11 +5148,6 @@ static dboolean CheckCmdForSpeedHacks(uint8_t p, const ticcmd_t *cmd)
 	return false;
 }
 
-static dboolean CheckForSpeedHacks(uint8_t p)
-{
-	return CheckCmdForSpeedHacks(p, &netcmds[maketic%BACKUPTICS][p]);
-}
-
 static void PT_Say(int node)
 {
 	if (client)
@@ -5213,7 +5208,7 @@ static void PT_Say(int node)
 	DoSayCommand(say.message, say.target, say.flags, say.source);
 }
 
-static void SV_CheckClientConsistancy(int8_t node, int32_t netconsole, tic_t realstart, consistancy_t clientconsistancy)
+static void SV_CheckClientConsistancy(int8_t node, int32_t netconsole, tic_t realstart, int16_t client_checksum)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
@@ -5223,54 +5218,50 @@ static void SV_CheckClientConsistancy(int8_t node, int32_t netconsole, tic_t rea
 		{
 			I_OutputMsg("------------\n");
 			I_OutputMsg(M_GetText("Testing consistency of player %d (%s)...\n"), netconsole+1, player_names[netconsole]);
-			I_OutputMsg("Synching: %s\n", (consistancy[realstart%BACKUPTICS].checksum != LSBF_SHORT(clientconsistancy.checksum)) ? "false" : "true");
+			I_OutputMsg("Synching: %s\n", (consistancy[realstart%BACKUPTICS].checksum != client_checksum) ? "false" : "true");
 			I_OutputMsg("Checksum (Server): %d\n", consistancy[realstart%BACKUPTICS].checksum);
-			I_OutputMsg("Checksum (Player %d): %d\n", netconsole+1, LSBF_SHORT(clientconsistancy.checksum));
+			I_OutputMsg("Checksum (Player %d): %d\n", netconsole+1, client_checksum);
 			I_OutputMsg("------------\n");
 		}
 	}
 
 	// Check player consistancy during the level
 	if (realstart <= gametic && realstart + BACKUPTICS - 1 > gametic && gamestate == GS_LEVEL
-		&& consistancy[realstart%BACKUPTICS].checksum != LSBF_SHORT(clientconsistancy.checksum)
+		&& consistancy[realstart%BACKUPTICS].checksum != client_checksum
 		&& !resendingsavegame[node] && savegameresendcooldown[node] <= I_GetTime()
 		&& !SV_ResendingSavegameToAnyone())
 	{
+		dboolean sent_diag = false;
+
 		if (cv_blamecfail.value)
 		{
 			netbuffer->packettype = PT_WILLDIAGNOSERNG;
 
-			// Free up some space for the RNG diagnosis
+			// Request on-demand full RNG seeds + consistancy_t breakdown for this exact tic
 			memset(&netbuffer->u.rngdiagnosis, 0, sizeof(netbuffer->u.rngdiagnosis));
 
-			// Copy over OUR seeds...
-			int32_t _seed = 0;
-			for (_seed = 0; _seed < PRNUMCLASS; _seed++)
+			for (int32_t _seed = 0; _seed < PRNUMCLASS; _seed++)
 			{
-				netbuffer->u.rngdiagnosis.server_seeds[_seed] = P_GetRandSeed(_seed);
+				netbuffer->u.rngdiagnosis.server_seeds[_seed] = serverseedarchive[realstart % BACKUPTICS][_seed];
 			}
 
-			// ...and our current checksum...
 			netbuffer->u.rngdiagnosis.checksums[0] = consistancy[realstart%BACKUPTICS].seed_checksum;
-
-			// ...and where we remember the client being...
-			netbuffer->u.rngdiagnosis.client_id = netconsole;
+			netbuffer->u.rngdiagnosis.client_id = (uint16_t)netconsole;
+			netbuffer->u.rngdiagnosis.client_node = (uint8_t)node;
+			netbuffer->u.rngdiagnosis.ticmemory = realstart;
 
 			if (cv_resynchattempts.value)
 			{
-				// Tell the client we are about to resend them the gamestate
 				netbuffer->u.rngdiagnosis.nextpacket = PT_WILLRESENDGAMESTATE;
 			}
 
-			// ...and send that over to the client
 			HSendPacket(node, true, 0, sizeof(netbuffer->u.rngdiagnosis));
+			sent_diag = true;
 		}
 
 		if (cv_resynchattempts.value)
 		{
-			// Tell the client we are about to resend them the gamestate
-
-			if (netbuffer->packettype != PT_WILLDIAGNOSERNG)
+			if (!sent_diag)
 			{
 				netbuffer->packettype = PT_WILLRESENDGAMESTATE;
 				HSendPacket(node, true, 0, 0);
@@ -5280,49 +5271,31 @@ static void SV_CheckClientConsistancy(int8_t node, int32_t netconsole, tic_t rea
 
 			if (cv_blamecfail.value)
 			{
-				char cfailrecieved[CONSISTANCYDBGSIZE]; // This one's huge!
-				char cfailexpected[CONSISTANCYDBGSIZE];
-
-				SPrintConsistancy(&cfailrecieved[0], &clientconsistancy);
-				SPrintConsistancy(&cfailexpected[0], &consistancy[realstart%BACKUPTICS]);
-
-				CONS_Printf(M_GetText("Synch failure for player %d (%s); expected %hd, got %hd\n"),
+				CONS_Printf(M_GetText("Synch failure for player %d (%s) at tic %u; expected %hd, got %hd (requesting diagnostic...)\n"),
 					netconsole+1, player_names[netconsole],
+					realstart,
 					consistancy[realstart%BACKUPTICS].checksum,
-					LSBF_SHORT(clientconsistancy.checksum));
-
-				// Extremely elaborate debug!
-				CONS_Printf(M_GetText("EXPECTED\n%s"), cfailexpected);
-				CONS_Printf(M_GetText("RECEIVED\n%s"), cfailrecieved);
+					client_checksum);
 			}
-			DEBFILE(va("Restoring player %d (synch failure) [%update] %d!=%d\n",
+			DEBFILE(va("Restoring player %d (synch failure) [%u] %d!=%d\n",
 				netconsole, realstart, consistancy[realstart%BACKUPTICS].checksum,
-			LSBF_SHORT(clientconsistancy.checksum)));
+				client_checksum));
 			return;
 		}
 		else
 		{
 			if (cv_blamecfail.value)
 			{
-				char cfailrecieved[CONSISTANCYDBGSIZE]; // This one's huge!
-				char cfailexpected[CONSISTANCYDBGSIZE];
-
-				SPrintConsistancy(&cfailrecieved[0], &clientconsistancy);
-				SPrintConsistancy(&cfailexpected[0], &consistancy[realstart%BACKUPTICS]);
-
-				CONS_Printf(M_GetText("Kicking desynching player %d (%s); expected %hd, got %hd\n"),
+				CONS_Printf(M_GetText("Kicking desynching player %d (%s) at tic %u; expected %hd, got %hd\n"),
 					netconsole+1, player_names[netconsole],
+					realstart,
 					consistancy[realstart%BACKUPTICS].checksum,
-					LSBF_SHORT(clientconsistancy.checksum));
-
-				// Extremely elaborate debug!
-				CONS_Printf(M_GetText("EXPECTED\n%s"), cfailexpected);
-				CONS_Printf(M_GetText("RECEIVED\n%s"), cfailrecieved);
+					client_checksum);
 			}
 			SendKick(netconsole, KICK_MSG_CON_FAIL);
 			DEBFILE(va("player %d kicked (synch failure) [%u] %d!=%d\n",
-						netconsole, realstart, consistancy[realstart%BACKUPTICS].checksum,
-						LSBF_SHORT(clientconsistancy.checksum)));
+				netconsole, realstart, consistancy[realstart%BACKUPTICS].checksum,
+				client_checksum));
 			return;
 		}
 	}
@@ -5332,145 +5305,126 @@ static void PT_ClientCmd(int8_t node, int32_t netconsole)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 	tic_t realend, realstart;
+	dboolean is_mis;
 
 	if (client)
 		return;
 
-	// To save bytes, only the low byte of tic numbers are sent
-	// Use ExpandTics to figure out what the rest of the bytes are
-
-	realstart = ExpandTics(netbuffer->u.clientpak.client_tic, nettics[node]);
-	realend = ExpandTics(netbuffer->u.clientpak.resendfrom, nettics[node]);
-
-	if (   netbuffer->packettype == PT_CLIENTMIS  || netbuffer->packettype == PT_CLIENT2MIS
-		|| netbuffer->packettype == PT_CLIENT3MIS || netbuffer->packettype == PT_CLIENT4MIS
-		|| netbuffer->packettype == PT_NODEKEEPALIVEMIS
-		|| supposedtics[node] < realend)
-	{
-		supposedtics[node] = realend;
-	}
-	// Discard out of order packet
-	if (nettics[node] > realend)
-	{
-		DEBFILE(va("out of order ticcmd discarded nettics = %u\n", nettics[node]));
-		return;
-	}
-
-	// Update the nettics
-	nettics[node] = realend;
-
-	// This should probably still timeout though, as the node should always have a player 1 number
-	if (netconsole == -1)
-		return;
-
-	// As long as clients send valid ticcmds, the server can keep running, so reset the timeout
-	/// \todo Use a separate cvar for that kind of timeout?
-	freezetimeout[node] = I_GetTime() + connectiontimeout;
-
-	// Don't do anything for packets of type NODEKEEPALIVE?
-	// Sryder 2018/07/01: Update the freezetimeout still!
 	if (netbuffer->packettype == PT_NODEKEEPALIVE
 		|| netbuffer->packettype == PT_NODEKEEPALIVEMIS)
-		return;
-
-	SV_PredOnVanillaCmd(node);
-
-	// store it in an internal buffer so the last packet takes precedence, which minimizes input lag
-	G_MoveTiccmd(&playercmds[netconsole], &netbuffer->u.clientpak.cmd, 1);
-
-	// Check ticcmd for "speed hacks"
-	if (CheckForSpeedHacks((uint8_t)netconsole))
-		return;
-
-	// Splitscreen cmd
-	if ((nodetoplayer2[node] >= 0) &&
-		  ((netbuffer->packettype == PT_CLIENT2CMD || netbuffer->packettype == PT_CLIENT2MIS)
-		|| (netbuffer->packettype == PT_CLIENT3CMD || netbuffer->packettype == PT_CLIENT3MIS)
-		|| (netbuffer->packettype == PT_CLIENT4CMD || netbuffer->packettype == PT_CLIENT4MIS)))
 	{
-		G_MoveTiccmd(&playercmds[(uint8_t)nodetoplayer2[node]], &netbuffer->u.client2pak.cmd2, 1);
-
-		if (CheckForSpeedHacks((uint8_t)nodetoplayer2[node]))
+		if ((size_t)doomcom->datalength < BASEPACKETSIZE + sizeof(nodekeepalive_pak))
 			return;
-	}
 
-	if ((nodetoplayer3[node] >= 0) &&
-		  ((netbuffer->packettype == PT_CLIENT3CMD || netbuffer->packettype == PT_CLIENT3MIS)
-		|| (netbuffer->packettype == PT_CLIENT4CMD || netbuffer->packettype == PT_CLIENT4MIS)))
-	{
-		G_MoveTiccmd(&playercmds[(uint8_t)nodetoplayer3[node]], &netbuffer->u.client3pak.cmd3, 1);
+		realstart = (tic_t)LSBF_LONG(netbuffer->u.keepalivepak.client_tic);
+		realend = (tic_t)LSBF_LONG(netbuffer->u.keepalivepak.resendfrom);
+		is_mis = (netbuffer->packettype == PT_NODEKEEPALIVEMIS);
 
-		if (CheckForSpeedHacks((uint8_t)nodetoplayer3[node]))
+		if (is_mis)
+		{
+			nodemissed[node] = true;
+			supposedtics[node] = realend;
+		}
+		else if (supposedtics[node] < realend)
+		{
+			supposedtics[node] = realend;
+		}
+
+		if (nettics[node] > realend)
+		{
+			DEBFILE(va("out of order keepalive discarded nettics = %u\n", nettics[node]));
 			return;
+		}
+
+		nettics[node] = realend;
+		if (netconsole != -1)
+			freezetimeout[node] = I_GetTime() + connectiontimeout;
+		return;
 	}
 
-	if ((nodetoplayer4[node] >= 0) &&
-		(netbuffer->packettype == PT_CLIENT4CMD || netbuffer->packettype == PT_CLIENT4MIS))
-	{
-		G_MoveTiccmd(&playercmds[(uint8_t)nodetoplayer4[node]], &netbuffer->u.client4pak.cmd4, 1);
+	// Unified 32-bit PT_CLIENTCMD / PT_CLIENTMIS
+	if ((size_t)doomcom->datalength < BASEPACKETSIZE + BASECLIENTCMDSIZE)
+		return;
 
-		if (CheckForSpeedHacks((uint8_t)nodetoplayer4[node]))
+	{
+		const clientcmd_pak *pak = &netbuffer->u.clientpak;
+		const uint8_t *in = pak->data;
+		const uint8_t *end = (const uint8_t *)netbuffer + doomcom->datalength;
+		uint8_t num_players = pak->num_players;
+		uint8_t cmd_count = pak->cmd_count;
+		int16_t client_checksum = LSBF_SHORT(pak->checksum);
+		uint32_t seq = LSBF_LONG(pak->seq);
+		ticcmd_t cmds[MAXSPLITSCREENPLAYERS][CLPRED_MAX_CMDS];
+		int32_t pslots[MAXSPLITSCREENPLAYERS];
+		uint8_t p, k;
+
+		if (num_players == 0 || num_players > MAXSPLITSCREENPLAYERS)
 			return;
-	}
-
-	SV_CheckClientConsistancy(node, netconsole, realstart, netbuffer->u.clientpak.consistancy);
-}
-
-static void PT_ClientCmdPred(int8_t node, int32_t netconsole)
-{
-	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
-	tic_t realend, realstart;
-	uint32_t seq;
-	uint8_t count, k;
-	size_t needed;
-	ticcmd_t cmds[CLPRED_MAX_CMDS];
-	consistancy_t clientconsistancy;
-
-	if (client)
-		return;
-
-	if ((size_t)doomcom->datalength < BASEPACKETSIZE + offsetof(clientcmd_pred_pak, cmds))
-		return;
-
-	count = netbuffer->u.clientpredpak.count;
-	if (count == 0 || count > CLPRED_MAX_CMDS)
-		return;
-
-	needed = BASEPACKETSIZE + offsetof(clientcmd_pred_pak, cmds) + (size_t)count * sizeof(ticcmd_t);
-	if ((size_t)doomcom->datalength < needed)
-		return;
-
-	realstart = ExpandTics(netbuffer->u.clientpredpak.client_tic, nettics[node]);
-	realend = ExpandTics(netbuffer->u.clientpredpak.resendfrom, nettics[node]);
-
-	if (netbuffer->packettype == PT_CLIENTMIS_PRED || supposedtics[node] < realend)
-		supposedtics[node] = realend;
-
-	if (nettics[node] > realend)
-	{
-		DEBFILE(va("out of order pred ticcmd discarded nettics = %u\n", nettics[node]));
-		return;
-	}
-
-	nettics[node] = realend;
-
-	if (netconsole == -1)
-		return;
-
-	freezetimeout[node] = I_GetTime() + connectiontimeout;
-
-	seq = LSBF_LONG(netbuffer->u.clientpredpak.seq);
-	clientconsistancy = netbuffer->u.clientpredpak.consistancy;
-
-	for (k = 0; k < count; k++)
-	{
-		G_MoveTiccmd(&cmds[k], &netbuffer->u.clientpredpak.cmds[k], 1);
-		if (CheckCmdForSpeedHacks((uint8_t)netconsole, &cmds[k]))
+		if (cmd_count == 0 || cmd_count > CLPRED_MAX_CMDS)
 			return;
-	}
 
-	SV_PredReceiveCmds(node, seq, count, cmds);
-	SV_CheckClientConsistancy(node, netconsole, realstart, clientconsistancy);
+		realstart = (tic_t)LSBF_LONG(pak->client_tic);
+		realend = (tic_t)LSBF_LONG(pak->resendfrom);
+		is_mis = (netbuffer->packettype == PT_CLIENTMIS);
+
+		if (is_mis)
+		{
+			nodemissed[node] = true;
+			supposedtics[node] = realend;
+		}
+		else if (supposedtics[node] < realend)
+		{
+			supposedtics[node] = realend;
+		}
+
+		if (nettics[node] > realend)
+		{
+			DEBFILE(va("out of order ticcmd discarded nettics = %u\n", nettics[node]));
+			return;
+		}
+
+		nettics[node] = realend;
+
+		if (netconsole == -1)
+			return;
+
+		freezetimeout[node] = I_GetTime() + connectiontimeout;
+
+		pslots[0] = netconsole;
+		pslots[1] = nodetoplayer2[node];
+		pslots[2] = nodetoplayer3[node];
+		pslots[3] = nodetoplayer4[node];
+
+		for (p = 0; p < num_players; p++)
+		{
+			for (k = 0; k < cmd_count; k++)
+			{
+				if (!CL_DecodeTiccmdDelta(&cmds[p][k], (k == 0) ? NULL : &cmds[p][k - 1], &in, end))
+					return;
+				if (pslots[p] >= 0 && pslots[p] < MAXPLAYERS
+					&& CheckCmdForSpeedHacks((uint8_t)pslots[p], &cmds[p][k]))
+				{
+					return;
+				}
+			}
+		}
+
+		if (node > 0 && num_players == 1 && seq != 0)
+		{
+			SV_PredReceiveCmds(node, seq, cmd_count, cmds[0]);
+		}
+		else
+		{
+			SV_PredOnVanillaCmd(node);
+			for (p = 0; p < num_players; p++)
+			{
+				if (pslots[p] >= 0 && pslots[p] < MAXPLAYERS)
+					G_MoveTiccmd(&playercmds[(uint8_t)pslots[p]], &cmds[p][0], 1);
+			}
+		}
+
+		SV_CheckClientConsistancy(node, netconsole, realstart, client_checksum);
+	}
 }
 
 static void PT_BasicKeepAlive(int8_t node, int32_t netconsole)
@@ -5543,9 +5497,16 @@ static void PT_TextCmd(int8_t node, int32_t netconsole)
 
 		// check if tic that we are making isn't too large else we cannot send it :(
 		// doomcom->numslots+1 "+1" since doomcom->numslots can change within this time and sent time
-		j = software_MAXPACKETLENGTH
-		- (incoming_size + 3 + BASESERVERTICSSIZE
-		+ (doomcom->numslots+1)*sizeof(ticcmd_t));
+		{
+			const size_t overhead = incoming_size + 3 + BASESERVERTICSSIZE
+				+ (size_t)(doomcom->numslots + 1) * (sizeof(ticcmd_t) + 2) + 8;
+			if (software_MAXPACKETLENGTH > overhead)
+				j = software_MAXPACKETLENGTH - overhead;
+			else if (MAXPACKETLENGTH > overhead)
+				j = MAXPACKETLENGTH - overhead;
+			else
+				j = 0;
+		}
 
 		// search a tic that have enougth space in the ticcmd
 		while ((textcmd = D_GetExistingTextcmd(tic, netconsole)),
@@ -5725,9 +5686,11 @@ static void PT_ReceivedGamestate(int8_t node)
 static void PT_ServerTics(int8_t node, int32_t netconsole)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
-
-	uint8_t *pak, *txtpak, numtxtpak;
-	tic_t realend, realstart;
+	const servertics_pak *pak = &netbuffer->u.serverpak;
+	const uint8_t *in, *end;
+	tic_t realstart, realend, capped_end;
+	uint8_t numtics, numslots, flags, ack_flags;
+	uint32_t active_mask;
 
 	if (!nodeingame[node])
 	{
@@ -5746,73 +5709,116 @@ static void PT_ServerTics(int8_t node, int32_t netconsole)
 		CONS_Alert(CONS_WARNING, M_GetText("%s received from non-host %d\n"), "PT_SERVERTICS", node);
 		if (server)
 			SendKick(netconsole, KICK_MSG_CON_FAIL);
-		return;;
+		return;
 	}
 
-	realstart = ExpandTics(netbuffer->u.serverpak.starttic, maketic);
-	realend = realstart + netbuffer->u.serverpak.numtics;
+	if ((size_t)doomcom->datalength < BASESERVERTICSSIZE)
+		return;
 
-	txtpak = (uint8_t *)&netbuffer->u.serverpak.cmds[netbuffer->u.serverpak.numslots
-	* netbuffer->u.serverpak.numtics];
+	realstart = (tic_t)LSBF_LONG(pak->starttic);
+	numtics = pak->numtics;
+	numslots = pak->numslots;
+	flags = pak->flags;
+	ack_flags = pak->ack_flags;
+	active_mask = LSBF_LONG(pak->active_mask);
 
-	if (realend > gametic + CLIENTBACKUPTICS)
-		realend = gametic + CLIENTBACKUPTICS;
-	cl_packetmissed = realstart > neededtic;
+	if (numtics == 0 || numslots > MAXPLAYERS)
+		return;
 
-	if (realstart <= neededtic && realend > neededtic)
+	realend = realstart + numtics;
+	capped_end = realend;
+	if (capped_end > gametic + CLIENTBACKUPTICS)
+		capped_end = gametic + CLIENTBACKUPTICS;
+
+	cl_packetmissed = (realstart > neededtic);
+
+	if (realstart <= neededtic && capped_end > neededtic)
 	{
-		tic_t i, j;
-		pak = (uint8_t *)&netbuffer->u.serverpak.cmds;
+		ticcmd_t cur_cmds[MAXPLAYERS];
+		tic_t i;
+		uint8_t k, p, j, numtxtpak;
 
-		for (i = realstart; i < realend; i++)
+		memset(cur_cmds, 0, sizeof(cur_cmds));
+		in = pak->data;
+		end = (const uint8_t *)netbuffer + doomcom->datalength;
+
+		for (k = 0; k < numtics; k++)
 		{
-			// clear first
-			D_Clearticcmd(i);
+			uint32_t ack_seq = 0;
+			i = realstart + k;
+			if (i >= capped_end)
+				break;
 
-			// copy the tics
-			pak = G_ScpyTiccmd(netcmds[i%BACKUPTICS], pak,
-							   netbuffer->u.serverpak.numslots*sizeof (ticcmd_t));
+			// Decode delta-compressed ticcmds for all active slots
+			for (p = 0; p < numslots; p++)
+			{
+				if (!(active_mask & (1u << p)))
+					continue;
+				if (!CL_DecodeTiccmdDelta(&cur_cmds[p], (k == 0) ? NULL : &cur_cmds[p], &in, end))
+					return;
+			}
 
-			// copy the textcmds
-			numtxtpak = *txtpak++;
+			// Read textcmds for this tic
+			if (in >= end)
+				return;
+			numtxtpak = READUINT8(in);
+
+			if (i >= neededtic)
+			{
+				D_Clearticcmd(i);
+				for (p = 0; p < numslots; p++)
+				{
+					if (active_mask & (1u << p))
+						netcmds[i % BACKUPTICS][p] = cur_cmds[p];
+				}
+			}
+
 			for (j = 0; j < numtxtpak; j++)
 			{
-				int32_t k = *txtpak++; // playernum
-				const size_t txtsize = ((uint16_t*)txtpak)[0]+2;
+				int32_t target_p;
+				uint16_t txtpayload;
+				size_t txtsize;
 
-				if (k < 0 || k >= MAXPLAYERS)
+				if ((size_t)(end - in) < 3)
+					return;
+				target_p = *in++;
+				txtpayload = (uint16_t)(((uint16_t)in[0]) | ((uint16_t)in[1] << 8));
+				txtsize = (size_t)txtpayload + 2;
+
+				if (target_p < 0 || target_p >= MAXPLAYERS)
 				{
-					CONS_Alert(CONS_WARNING, "Got bogus NetXCmd packet targetting player %d\n", k);
+					CONS_Alert(CONS_WARNING, "Got bogus NetXCmd packet targetting player %d\n", target_p);
 					return;
 				}
+				if ((size_t)(end - in) < txtsize || txtpayload > MAXTEXTCMD)
+					return;
 
-				if (i >= gametic) // Don't copy old net commands
-					memcpy(D_GetTextcmd(i, k), txtpak, txtsize);
-				txtpak += txtsize;
+				if (i >= neededtic && i >= gametic) // Don't copy old net commands
+					memcpy(D_GetTextcmd(i, target_p), in, txtsize);
+				in += txtsize;
 			}
-		}
 
-		// Read optional inline prediction input ACKs appended at the tail of PT_SERVERTICS
-		if (realend == realstart + netbuffer->u.serverpak.numtics)
-		{
-			const uint8_t *endptr = (const uint8_t *)netbuffer + doomcom->datalength;
-			if (txtpak < endptr)
+			// Read optional inline prediction input ACK for this tic
+			if (flags & SVTICS_FLAG_HAS_ACKS)
 			{
-				CL_PredReadInlineAcks(realstart, netbuffer->u.serverpak.numtics,
-					txtpak, (size_t)(endptr - txtpak));
+				if ((size_t)(end - in) < 4)
+					return;
+				ack_seq = READUINT32(in);
+				if (i >= gametic)
+					CL_PredRecordInlineAckTic(i, ack_seq);
 			}
 		}
 
-		neededtic = realend;
+		if (flags & SVTICS_FLAG_HAS_ACKS)
+		{
+			CL_PredRecordInlineAckFlags(ack_flags);
+		}
+
+		neededtic = capped_end;
 	}
 	else
 	{
-		DEBFILE(va("frame not in bound: %u\n", neededtic));
-		/*if (realend < neededtic - 2 * TICRATE || neededtic + 2 * TICRATE < realstart)
-		 *	I_Error("Received an out of order PT_SERVERTICS packet!\n"
-		 *			"Got tics %d-%d, needed tic %d\n\n"
-		 *			"Please report this crash on the Master Board,\n"
-		 *			"IRC or Discord so it can be fixed.\n", (int32_t)realstart, (int32_t)realend, (int32_t)neededtic);*/
+		DEBFILE(va("frame not in bound: %u (got %u..%u)\n", neededtic, realstart, realend));
 	}
 }
 
@@ -5860,22 +5866,30 @@ static void PT_WillDiagnoseRNG(int8_t node, int32_t netconsole)
 	if (node != servernode)
 		return; // Not the server, so we don't care.
 
-	// Gather our seeds and send that to the server again.
+	// Gather our archived seeds and consistancy breakdown for the mismatched tic
+	tic_t fail_tic = netbuffer->u.rngdiagnosis.ticmemory;
+	dboolean have_archive = (fail_tic <= gametic && fail_tic + BACKUPTICS > gametic);
 
-	int32_t _seed = 0;
-	for (_seed = 0; _seed < PRNUMCLASS; _seed++)
+	netbuffer->u.rngdiagnosis.checksums[1] = 0;
+	for (int32_t _seed = 0; _seed < PRNUMCLASS; _seed++)
 	{
-		netbuffer->u.rngdiagnosis.client_seeds[_seed] = P_GetRandSeed(_seed);
+		uint32_t s = have_archive ? serverseedarchive[fail_tic % BACKUPTICS][_seed] : P_GetRandSeed(_seed);
+		netbuffer->u.rngdiagnosis.client_seeds[_seed] = s;
 
 		if (_seed & 1)
 		{
-			netbuffer->u.rngdiagnosis.checksums[1] -= netbuffer->u.rngdiagnosis.client_seeds[_seed];
+			netbuffer->u.rngdiagnosis.checksums[1] -= s;
 		}
 		else
 		{
-			netbuffer->u.rngdiagnosis.checksums[1] += netbuffer->u.rngdiagnosis.client_seeds[_seed];
+			netbuffer->u.rngdiagnosis.checksums[1] += s;
 		}
 	}
+
+	if (have_archive)
+		netbuffer->u.rngdiagnosis.client_consistancy = consistancy[fail_tic % BACKUPTICS];
+	else
+		netbuffer->u.rngdiagnosis.client_consistancy = consistancy[gametic % BACKUPTICS];
 
 	netbuffer->packettype = PT_RNGDIAGNOSIS;
 
@@ -5926,6 +5940,21 @@ static void PT_RNGDiagnosis(int8_t node)
 		{
 			CONS_Printf("No RNG seed mismatches found.\n");
 		}
+	}
+
+	{
+		tic_t fail_tic = netbuffer->u.rngdiagnosis.ticmemory;
+		char cfailrecieved[CONSISTANCYDBGSIZE];
+		char cfailexpected[CONSISTANCYDBGSIZE];
+		consistancy_t client_c = netbuffer->u.rngdiagnosis.client_consistancy;
+
+		SPrintConsistancy(cfailrecieved, &client_c);
+		if (fail_tic <= gametic && fail_tic + BACKUPTICS > gametic)
+		{
+			SPrintConsistancy(cfailexpected, &consistancy[fail_tic % BACKUPTICS]);
+			CONS_Printf(M_GetText("EXPECTED (tic %u)\n%s"), fail_tic, cfailexpected);
+		}
+		CONS_Printf(M_GetText("RECEIVED\n%s"), cfailrecieved);
 	}
 	CONS_Printf("------------\n");
 
@@ -6386,13 +6415,7 @@ static void HandlePacketFromPlayer(int8_t node)
 	{
 		// SERVER RECEIVE
 		case PT_CLIENTCMD          : PT_ClientCmd          (node, netconsole); break;
-		case PT_CLIENT2CMD         : PT_ClientCmd          (node, netconsole); break;
-		case PT_CLIENT3CMD         : PT_ClientCmd          (node, netconsole); break;
-		case PT_CLIENT4CMD         : PT_ClientCmd          (node, netconsole); break;
 		case PT_CLIENTMIS          : PT_ClientCmd          (node, netconsole); break;
-		case PT_CLIENT2MIS         : PT_ClientCmd          (node, netconsole); break;
-		case PT_CLIENT3MIS         : PT_ClientCmd          (node, netconsole); break;
-		case PT_CLIENT4MIS         : PT_ClientCmd          (node, netconsole); break;
 		case PT_NODEKEEPALIVE      : PT_ClientCmd          (node, netconsole); break;
 		case PT_NODEKEEPALIVEMIS   : PT_ClientCmd          (node, netconsole); break;
 		case PT_BASICKEEPALIVE     : PT_BasicKeepAlive     (node, netconsole); break;
@@ -6423,9 +6446,6 @@ static void HandlePacketFromPlayer(int8_t node)
 		case PT_WILLDIAGNOSERNG    : PT_WillDiagnoseRNG    (node, netconsole); break;
 		case PT_SENDINGLUAFILE     : PT_SendingLuaFile     (node            ); break;
 		case PT_SERVERCFG          :                                           break;
-		// CLIENT-SIDE PREDICTION (native protocol)
-		case PT_CLIENTCMD_PRED     : PT_ClientCmdPred      (node, netconsole); break;
-		case PT_CLIENTMIS_PRED     : PT_ClientCmdPred      (node, netconsole); break;
 		// CHALLENGE
 		//case PT_CHALLENGEALL       : PT_ChallengeAll       (node            ); break;
 		//case PT_RESPONSEALL        : PT_ResponseAll        (node            ); break;
@@ -6864,30 +6884,27 @@ static void CL_SendClientCmd(void)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 	size_t packetsize = 0;
-	dboolean mis = false;
-
-	netbuffer->packettype = PT_CLIENTCMD;
-
-	if (cl_packetmissed)
-	{
-		netbuffer->packettype = PT_CLIENTMIS;
-		mis = true;
-	}
-
-	netbuffer->u.clientpak.resendfrom = (uint8_t)(neededtic & UINT8_MAX);
-	netbuffer->u.clientpak.client_tic = (uint8_t)(gametic & UINT8_MAX);
+	dboolean mis = cl_packetmissed;
 
 	if (gamestate == GS_WAITINGPLAYERS)
 	{
-		// Send PT_NODEKEEPALIVE packet
+		// Lightweight 8-byte 32-bit keepalive (zero consistancy bloat)
 		netbuffer->packettype = (mis ? PT_NODEKEEPALIVEMIS : PT_NODEKEEPALIVE);
-		packetsize = sizeof (clientcmd_pak) - sizeof (ticcmd_t) - sizeof (int16_t);
-		HSendPacket(servernode, false, 0, packetsize);
+		netbuffer->u.keepalivepak.client_tic = LSBF_LONG(gametic);
+		netbuffer->u.keepalivepak.resendfrom = LSBF_LONG(neededtic);
+		HSendPacket(servernode, false, 0, sizeof(nodekeepalive_pak));
 	}
 	else if (gamestate != GS_NULL && (addedtogame || dedicated))
 	{
+		clientcmd_pak *pak = &netbuffer->u.clientpak;
 		uint8_t lagDelay = 0;
-		dboolean sent_pred = false;
+		uint8_t num_players = (uint8_t)(splitscreen + 1);
+		uint8_t cmd_count = 1;
+		uint32_t head_seq = 0;
+		ticcmd_t cmds[MAXSPLITSCREENPLAYERS][CLPRED_MAX_CMDS];
+		uint8_t *out = pak->data;
+		const uint8_t *end = pak->data + sizeof(pak->data);
+		uint8_t p, k;
 
 		if (lowest_lag > 0)
 		{
@@ -6895,54 +6912,61 @@ static void CL_SendClientCmd(void)
 			lagDelay = min(lowest_lag, MAXGENTLEMENDELAY);
 		}
 
+		if (num_players > MAXSPLITSCREENPLAYERS)
+			num_players = MAXSPLITSCREENPLAYERS;
+
 		if (client && netgame && !demo.playback)
 		{
 			CL_PredRecordOutgoingCmd(&localcmds[0][lagDelay]);
 			if (splitscreen)
 			{
 				CL_PredOnSplitscreenFallback();
+				for (p = 0; p < num_players; p++)
+					cmds[p][0] = localcmds[p][lagDelay];
 			}
 			else if (CL_PredUseEnhancedCmd())
 			{
-				CL_PredBuildCmdPacket(mis, (uint8_t)(gametic & UINT8_MAX),
-					(uint8_t)(neededtic & UINT8_MAX),
-					&consistancy[gametic % BACKUPTICS], &packetsize);
-				HSendPacket(servernode, false, 0, packetsize);
-				sent_pred = true;
-			}
-		}
-
-		if (!sent_pred)
-		{
-			packetsize = sizeof (clientcmd_pak);
-			G_MoveTiccmd(&netbuffer->u.clientpak.cmd, &localcmds[0][lagDelay], 1);
-
-			CloneConsistancy(netbuffer->u.clientpak.consistancy,
-					 consistancy[gametic % BACKUPTICS]);
-
-			if (splitscreen) // Send a special packet with 2 cmd for splitscreen
-			{
-				netbuffer->packettype = (mis ? PT_CLIENT2MIS : PT_CLIENT2CMD);
-				packetsize = sizeof (client2cmd_pak);
-				G_MoveTiccmd(&netbuffer->u.client2pak.cmd2, &localcmds[1][lagDelay], 1);
-
-				if (splitscreen > 1)
+				cmd_count = CL_PredGetTxHistory(&head_seq, cmds[0], CLPRED_MAX_CMDS);
+				if (cmd_count == 0)
 				{
-					netbuffer->packettype = (mis ? PT_CLIENT3MIS : PT_CLIENT3CMD);
-					packetsize = sizeof (client3cmd_pak);
-					G_MoveTiccmd(&netbuffer->u.client3pak.cmd3, &localcmds[2][lagDelay], 1);
-
-					if (splitscreen > 2)
-					{
-						netbuffer->packettype = (mis ? PT_CLIENT4MIS : PT_CLIENT4CMD);
-						packetsize = sizeof (client4cmd_pak);
-						G_MoveTiccmd(&netbuffer->u.client4pak.cmd4, &localcmds[3][lagDelay], 1);
-					}
+					cmds[0][0] = localcmds[0][lagDelay];
+					cmd_count = 1;
 				}
 			}
-
-			HSendPacket(servernode, false, 0, packetsize);
+			else
+			{
+				cmds[0][0] = localcmds[0][lagDelay];
+			}
 		}
+		else
+		{
+			for (p = 0; p < num_players; p++)
+				cmds[p][0] = localcmds[p][lagDelay];
+		}
+
+		netbuffer->packettype = (mis ? PT_CLIENTMIS : PT_CLIENTCMD);
+		pak->client_tic = LSBF_LONG(gametic);
+		pak->resendfrom = LSBF_LONG(neededtic);
+		pak->checksum = LSBF_SHORT(consistancy[gametic % BACKUPTICS].checksum);
+		pak->seq = LSBF_LONG(head_seq);
+		pak->num_players = num_players;
+		pak->cmd_count = cmd_count;
+
+		for (p = 0; p < num_players; p++)
+		{
+			for (k = 0; k < cmd_count; k++)
+			{
+				uint8_t *next = CL_EncodeTiccmdDelta(&cmds[p][k], (k == 0) ? NULL : &cmds[p][k - 1], out, end);
+				if (!next)
+				{
+					I_Error("CL_SendClientCmd: clientcmd_pak overflow (players=%u cmds=%u)", num_players, cmd_count);
+				}
+				out = next;
+			}
+		}
+
+		packetsize = (size_t)(out - (uint8_t *)&netbuffer->u);
+		HSendPacket(servernode, false, 0, packetsize);
 	}
 
 	if (cl_mode == CL_CONNECTED || dedicated)
@@ -6978,131 +7002,206 @@ static void CL_SendClientCmd(void)
 	}
 }
 
+static dboolean SV_TiccmdIsNonZero(const ticcmd_t *cmd)
+{
+	return (cmd->forwardmove != 0 || cmd->sidemove != 0 || cmd->turning != 0
+		|| cmd->angle != 0 || cmd->throwdir != 0 || cmd->aiming != 0
+		|| cmd->buttons != 0 || cmd->latency != 0 || cmd->flags != 0);
+}
+
 // send the server packet
 // send tic from firstticstosend to maketic-1
 static void SV_SendTics(void)
 {
 	tic_t realfirsttic, lasttictosend, i;
 	uint32_t n;
-	int32_t j;
+	int32_t j, p, pkt_iter;
 	size_t packsize;
 	uint8_t *bufpos;
-	uint8_t *ntextcmd;
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
 	// send to all client but not to me
-	// for each node create a packet with x tics and send it
-	// x is computed using supposedtics[n], max packet size and maketic
+	// for each node create a compressed 32-bit packet (up to 2 packets/tic during catch-up)
 	for (n = 1; n < MAXNETNODES; n++)
 	{
 		if (!nodeingame[n])
 			continue;
 
-		// assert supposedtics[n]>=nettics[n]
-		realfirsttic = supposedtics[n];
-		lasttictosend = min(maketic, nettics[n] + CLIENTBACKUPTICS);
-
-		if (realfirsttic >= lasttictosend)
+		for (pkt_iter = 0; pkt_iter < 2; pkt_iter++)
 		{
-			// well we have sent all tics we will so use extrabandwidth
-			// to resent packet that are supposed lost (this is necessary since lost
-			// packet detection work when we have received packet with firsttic > neededtic
-			// (getpacket servertics case)
-			DEBFILE(va("Nothing to send node %u mak=%u sup=%u net=%u \n",
-					   n, lasttictosend, supposedtics[n], nettics[n]));
-			realfirsttic = nettics[n];
-			if (realfirsttic >= lasttictosend || (I_GetTime() + n)&3)
-				// all tic are ok
-				continue;
-			DEBFILE(va("Sent %d anyway\n", realfirsttic));
-		}
+			servertics_pak *pak = &netbuffer->u.serverpak;
+			dboolean has_acks = SV_PredNodeUsesPredCmd(n);
+			uint32_t active_mask = 0;
+			uint8_t numslots = (uint8_t)min((int32_t)doomcom->numslots, MAXPLAYERS);
+			const uint8_t *soft_end = (const uint8_t *)netbuffer
+				+ min((size_t)software_MAXPACKETLENGTH, (size_t)MAXPACKETLENGTH);
+			const uint8_t *hard_end = (const uint8_t *)netbuffer + MAXPACKETLENGTH;
+			ticcmd_t prev_cmds[MAXPLAYERS];
 
-		realfirsttic = max(realfirsttic, firstticstosend);
+			realfirsttic = supposedtics[n];
+			lasttictosend = min(maketic, nettics[n] + CLIENTBACKUPTICS);
 
-		// compute the length of the packet and cut it if too large
-		packsize = BASESERVERTICSSIZE + (SV_PredNodeUsesPredCmd(n) ? 1 : 0);
-
-		for (i = realfirsttic; i < lasttictosend; i++)
-		{
-			packsize += sizeof (ticcmd_t) * doomcom->numslots;
-			packsize += TotalTextCmdPerTic(i);
-			if (SV_PredNodeUsesPredCmd(n))
-				packsize += sizeof (uint32_t);
-
-			if (packsize > software_MAXPACKETLENGTH)
+			if (realfirsttic >= lasttictosend)
 			{
-				DEBFILE(va("packet too large (%s) at tic %d (should be from %d to %d)\n",
-						   sizeu1(packsize), i, realfirsttic, lasttictosend));
-				lasttictosend = i;
+				if (pkt_iter > 0)
+					break;
+				DEBFILE(va("Nothing to send node %u mak=%u sup=%u net=%u \n",
+					n, lasttictosend, supposedtics[n], nettics[n]));
+				realfirsttic = nettics[n];
+				if (realfirsttic >= lasttictosend)
+					break;
+				// Resend immediately when client explicitly flagged missed tics; otherwise gentle periodic probe
+				if (!nodemissed[n] && ((I_GetTime() + n) & 3))
+					break;
+				DEBFILE(va("Sent %d anyway\n", realfirsttic));
+			}
 
-				// too bad: too much player have send extradata and there is too
-				//          much data in one tic.
-				// To avoid it put the data on the next tic. (see getpacket
-				// textcmd case) but when numplayer changes the computation can be different
-				if (lasttictosend == realfirsttic)
+			realfirsttic = max(realfirsttic, firstticstosend);
+			if (realfirsttic >= lasttictosend)
+				break;
+
+			// Cap single packet tic count to uint8_t max (255)
+			if (lasttictosend - realfirsttic > UINT8_MAX)
+				lasttictosend = realfirsttic + UINT8_MAX;
+
+			// Determine active/non-zero player slots across candidate tics
+			for (p = 0; p < numslots; p++)
+			{
+				if (playeringame[p])
 				{
-					if (packsize > MAXPACKETLENGTH)
-						I_Error("Too many players: can't send %s data for %d players to node %d\n"
-						"Well sorry nobody is perfect....\n",
-						sizeu1(packsize), doomcom->numslots, n);
-					else
+					active_mask |= (1u << (uint32_t)p);
+					continue;
+				}
+				for (i = realfirsttic; i < lasttictosend; i++)
+				{
+					if (SV_TiccmdIsNonZero(&netcmds[i % BACKUPTICS][p]))
 					{
-						lasttictosend++; // send it anyway!
-						DEBFILE("sending it anyway\n");
+						active_mask |= (1u << (uint32_t)p);
+						break;
 					}
 				}
-				break;
 			}
-		}
 
+			netbuffer->packettype = PT_SERVERTICS;
+			pak->starttic = LSBF_LONG(realfirsttic);
+			pak->numslots = numslots;
+			pak->flags = has_acks ? SVTICS_FLAG_HAS_ACKS : 0;
+			pak->ack_flags = has_acks ? SV_PredGetAckFlags(n) : 0;
+			pak->active_mask = LSBF_LONG(active_mask);
 
-		// Send the tics
-		netbuffer->packettype = PT_SERVERTICS;
-		netbuffer->u.serverpak.starttic = (uint8_t)realfirsttic;
-		netbuffer->u.serverpak.numtics = (uint8_t)(lasttictosend - realfirsttic);
-		netbuffer->u.serverpak.numslots = (uint8_t)LSBF_SHORT(doomcom->numslots);
-		bufpos = (uint8_t *)&netbuffer->u.serverpak.cmds;
+			bufpos = pak->data;
+			memset(prev_cmds, 0, sizeof(prev_cmds));
 
-		for (i = realfirsttic; i < lasttictosend; i++)
-		{
-			bufpos = G_DcpyTiccmd(bufpos, netcmds[i%BACKUPTICS], doomcom->numslots * sizeof (ticcmd_t));
-		}
-
-		// add textcmds
-		for (i = realfirsttic; i < lasttictosend; i++)
-		{
-			ntextcmd = bufpos++;
-			*ntextcmd = 0;
-			for (j = 0; j < MAXPLAYERS; j++)
+			for (i = realfirsttic; i < lasttictosend; i++)
 			{
-				uint8_t *textcmd = D_GetExistingTextcmd(i, j);
-				int32_t size = textcmd ? ((uint16_t*)textcmd)[0] : 0;
+				uint8_t *tic_start = bufpos;
+				const uint8_t *limit = (i == realfirsttic) ? hard_end : soft_end;
+				uint8_t *ntextcmd;
+				dboolean fit_ok = true;
 
-				if ((!j || playeringame[j]) && size)
+				// 1. Encode lossless delta ticcmds for all active slots
+				for (p = 0; p < numslots; p++)
 				{
-					(*ntextcmd)++;
-					WRITEUINT8(bufpos, j);
-					WRITEUINT16(bufpos, ((uint16_t*)textcmd)[0]);
-					WRITEMEM(bufpos, &textcmd[2], size);
+					uint8_t *next;
+					if (!(active_mask & (1u << (uint32_t)p)))
+						continue;
+					next = CL_EncodeTiccmdDelta(&netcmds[i % BACKUPTICS][p],
+						(i == realfirsttic) ? NULL : &prev_cmds[p], bufpos, limit);
+					if (!next)
+					{
+						fit_ok = false;
+						break;
+					}
+					bufpos = next;
+				}
+
+				// 2. Encode textcmds for this tic
+				if (fit_ok)
+				{
+					if (bufpos >= limit)
+					{
+						fit_ok = false;
+					}
+					else
+					{
+						ntextcmd = bufpos++;
+						*ntextcmd = 0;
+						for (j = 0; j < MAXPLAYERS; j++)
+						{
+							uint8_t *textcmd = D_GetExistingTextcmd(i, j);
+							int32_t size = textcmd ? ((uint16_t*)textcmd)[0] : 0;
+
+							if ((!j || playeringame[j]) && size > 0)
+							{
+								if ((size_t)(limit - bufpos) < (size_t)size + 3)
+								{
+									fit_ok = false;
+									break;
+								}
+								(*ntextcmd)++;
+								WRITEUINT8(bufpos, j);
+								WRITEUINT16(bufpos, ((uint16_t*)textcmd)[0]);
+								WRITEMEM(bufpos, &textcmd[2], size);
+							}
+						}
+					}
+				}
+
+				// 3. Encode optional inline prediction ACK seq for this tic
+				if (fit_ok && has_acks)
+				{
+					if ((size_t)(limit - bufpos) < 4)
+					{
+						fit_ok = false;
+					}
+					else
+					{
+						WRITEUINT32(bufpos, SV_PredGetAckSeqForTic(n, i));
+					}
+				}
+
+				if (!fit_ok)
+				{
+					if (i == realfirsttic)
+					{
+						I_Error("Too many players: can't fit tic %u for %d players to node %d\n",
+							i, doomcom->numslots, n);
+					}
+					bufpos = tic_start;
+					lasttictosend = i;
+					break;
+				}
+
+				for (p = 0; p < numslots; p++)
+				{
+					if (active_mask & (1u << (uint32_t)p))
+						prev_cmds[p] = netcmds[i % BACKUPTICS][p];
 				}
 			}
+
+			pak->numtics = (uint8_t)(lasttictosend - realfirsttic);
+			packsize = (size_t)(bufpos - (uint8_t *)&(netbuffer->u));
+
+			HSendPacket(n, false, 0, packsize);
+			nodemissed[n] = false;
+
+			// Only apply extratics redundancy overlap when caught up to live edge (lasttictosend == maketic).
+			// While catching up behind maketic, advance supposedtics with zero overlap for maximum recovery speed.
+			if (lasttictosend == maketic)
+			{
+				if (doomcom->extratics > 0 && lasttictosend > (tic_t)doomcom->extratics)
+					supposedtics[n] = lasttictosend - (tic_t)doomcom->extratics;
+				else
+					supposedtics[n] = lasttictosend;
+
+				supposedtics[n] = max(supposedtics[n], nettics[n]);
+				break; // caught up
+			}
+			else
+			{
+				supposedtics[n] = max(lasttictosend, nettics[n]);
+			}
 		}
-
-		// Piggyback per-tic executed client input ACKs atomically at the tail of PT_SERVERTICS
-		if (SV_PredNodeUsesPredCmd(n))
-		{
-			bufpos = SV_PredWriteInlineAcks(n, realfirsttic, lasttictosend, bufpos);
-		}
-		packsize = bufpos - (uint8_t *)&(netbuffer->u);
-
-		HSendPacket(n, false, 0, packsize);
-		// when tic are too large, only one tic is sent so don't go backward!
-		if (lasttictosend-doomcom->extratics > realfirsttic)
-			supposedtics[n] = lasttictosend-doomcom->extratics;
-		else
-			supposedtics[n] = lasttictosend;
-
-		supposedtics[n] = max(supposedtics[n], nettics[n]);
 	}
 	// node 0 is me!
 	supposedtics[0] = maketic;
@@ -7966,6 +8065,11 @@ tic_t GetLag(int32_t node)
 	if (nettics[node] > gametic)
 		return 0;
 	return gametic - nettics[node];
+}
+
+dboolean CL_ServerHasStartedNextTics(void)
+{
+	return (client && netgame && !demo.playback && neededtic > gametic + 2);
 }
 
 #define REWIND_POINT_INTERVAL 4*TICRATE + 16

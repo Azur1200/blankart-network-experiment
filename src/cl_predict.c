@@ -107,6 +107,140 @@ static inline dboolean SeqAtLeast(uint32_t a, uint32_t b)
 }
 
 // =========================================================================
+// Shared lossless delta ticcmd codec (used by PT_SERVERTICS & PT_CLIENTCMD)
+// =========================================================================
+
+#define TCMD_MASK_FORWARD  0x01u
+#define TCMD_MASK_TURNING  0x02u
+#define TCMD_MASK_ANGLE    0x04u
+#define TCMD_MASK_BUTTONS  0x08u
+#define TCMD_MASK_LATENCY  0x10u
+#define TCMD_MASK_FLAGS    0x20u
+#define TCMD_MASK_SIDEMOVE 0x40u
+#define TCMD_MASK_EXT      0x80u
+
+#define TCMD_EXT_THROWDIR  0x01u
+#define TCMD_EXT_AIMING    0x02u
+
+uint8_t *CL_EncodeTiccmdDelta(const ticcmd_t *cmd, const ticcmd_t *base, uint8_t *out, const uint8_t *end)
+{
+	static const ticcmd_t zero_cmd = {0};
+	const ticcmd_t *ref = base ? base : &zero_cmd;
+	uint8_t mask = 0;
+	uint8_t ext = 0;
+	size_t need = 1;
+
+	if (!cmd || !out || !end || out >= end)
+		return NULL;
+
+	if (cmd->forwardmove != ref->forwardmove) { mask |= TCMD_MASK_FORWARD;  need += 1; }
+	if (cmd->turning     != ref->turning)     { mask |= TCMD_MASK_TURNING;  need += 2; }
+	if (cmd->angle       != ref->angle)       { mask |= TCMD_MASK_ANGLE;    need += 2; }
+	if (cmd->buttons     != ref->buttons)     { mask |= TCMD_MASK_BUTTONS;  need += 2; }
+	if (cmd->latency     != ref->latency)     { mask |= TCMD_MASK_LATENCY;  need += 1; }
+	if (cmd->flags       != ref->flags)       { mask |= TCMD_MASK_FLAGS;    need += 1; }
+	if (cmd->sidemove    != ref->sidemove)    { mask |= TCMD_MASK_SIDEMOVE; need += 1; }
+	if (cmd->throwdir    != ref->throwdir)    { ext  |= TCMD_EXT_THROWDIR;  need += 2; }
+	if (cmd->aiming      != ref->aiming)      { ext  |= TCMD_EXT_AIMING;    need += 2; }
+	if (ext != 0)                             { mask |= TCMD_MASK_EXT;      need += 1; }
+
+	if ((size_t)(end - out) < need)
+		return NULL;
+
+	WRITEUINT8(out, mask);
+	if (mask & TCMD_MASK_FORWARD)  WRITEINT8(out, cmd->forwardmove);
+	if (mask & TCMD_MASK_TURNING)  WRITEINT16(out, cmd->turning);
+	if (mask & TCMD_MASK_ANGLE)    WRITEINT16(out, cmd->angle);
+	if (mask & TCMD_MASK_BUTTONS)  WRITEUINT16(out, cmd->buttons);
+	if (mask & TCMD_MASK_LATENCY)  WRITEUINT8(out, cmd->latency);
+	if (mask & TCMD_MASK_FLAGS)    WRITEUINT8(out, cmd->flags);
+	if (mask & TCMD_MASK_SIDEMOVE) WRITEINT8(out, cmd->sidemove);
+	if (mask & TCMD_MASK_EXT)
+	{
+		WRITEUINT8(out, ext);
+		if (ext & TCMD_EXT_THROWDIR) WRITEINT16(out, cmd->throwdir);
+		if (ext & TCMD_EXT_AIMING)   WRITEINT16(out, cmd->aiming);
+	}
+
+	return out;
+}
+
+dboolean CL_DecodeTiccmdDelta(ticcmd_t *out_cmd, const ticcmd_t *base, const uint8_t **in, const uint8_t *end)
+{
+	const uint8_t *p;
+	uint8_t mask;
+
+	if (!out_cmd || !in || !*in || !end)
+		return false;
+
+	p = *in;
+	if (p >= end)
+		return false;
+
+	if (base)
+		*out_cmd = *base;
+	else
+		memset(out_cmd, 0, sizeof(*out_cmd));
+
+	mask = READUINT8(p);
+
+	if (mask & TCMD_MASK_FORWARD)
+	{
+		if ((size_t)(end - p) < 1) return false;
+		out_cmd->forwardmove = READINT8(p);
+	}
+	if (mask & TCMD_MASK_TURNING)
+	{
+		if ((size_t)(end - p) < 2) return false;
+		out_cmd->turning = READINT16(p);
+	}
+	if (mask & TCMD_MASK_ANGLE)
+	{
+		if ((size_t)(end - p) < 2) return false;
+		out_cmd->angle = READINT16(p);
+	}
+	if (mask & TCMD_MASK_BUTTONS)
+	{
+		if ((size_t)(end - p) < 2) return false;
+		out_cmd->buttons = READUINT16(p);
+	}
+	if (mask & TCMD_MASK_LATENCY)
+	{
+		if ((size_t)(end - p) < 1) return false;
+		out_cmd->latency = READUINT8(p);
+	}
+	if (mask & TCMD_MASK_FLAGS)
+	{
+		if ((size_t)(end - p) < 1) return false;
+		out_cmd->flags = READUINT8(p);
+	}
+	if (mask & TCMD_MASK_SIDEMOVE)
+	{
+		if ((size_t)(end - p) < 1) return false;
+		out_cmd->sidemove = READINT8(p);
+	}
+	if (mask & TCMD_MASK_EXT)
+	{
+		uint8_t ext;
+		if ((size_t)(end - p) < 1) return false;
+		ext = READUINT8(p);
+		if (ext & TCMD_EXT_THROWDIR)
+		{
+			if ((size_t)(end - p) < 2) return false;
+			out_cmd->throwdir = READINT16(p);
+		}
+		if (ext & TCMD_EXT_AIMING)
+		{
+			if ((size_t)(end - p) < 2) return false;
+			out_cmd->aiming = READINT16(p);
+		}
+	}
+
+	*in = p;
+	return true;
+}
+
+// =========================================================================
 // Server-side per-node native input queue & ACK state
 // =========================================================================
 
@@ -157,6 +291,19 @@ void SV_PredResetNode(int32_t node)
 void SV_PredResetAll(void)
 {
 	memset(sv_pred, 0, sizeof(sv_pred));
+}
+
+void SV_PredFlushAllQueues(void)
+{
+	int32_t n;
+
+	// Flush stale queued pre-map commands while preserving monotonic seq/ACK state across map changes.
+	for (n = 0; n < MAXNETNODES; n++)
+	{
+		sv_pred[n].queue_len = 0;
+		sv_pred[n].high_queue_tics = 0;
+		sv_pred[n].last_underrun = false;
+	}
 }
 
 dboolean SV_PredNodeEnabled(int32_t node)
@@ -334,36 +481,32 @@ void SV_PredPopPlayerCmd(int32_t node, tic_t tic, ticcmd_t *out_cmd)
 	}
 }
 
-uint8_t *SV_PredWriteInlineAcks(int32_t node, tic_t realfirsttic, tic_t lasttictosend, uint8_t *bufpos)
+uint8_t SV_PredGetAckFlags(int32_t node)
+{
+	if (node <= 0 || node >= MAXNETNODES)
+		return 0;
+	if (!sv_pred[node].enabled || !sv_pred[node].used_pred_cmd)
+		return 0;
+	return sv_pred[node].last_underrun ? CLPRED_ACKF_UNDERRUN : 0;
+}
+
+uint32_t SV_PredGetAckSeqForTic(int32_t node, tic_t tic)
 {
 	sv_pred_node_t *pn;
-	tic_t t;
-	uint8_t flags;
+	uint32_t slot;
 
-	if (node <= 0 || node >= MAXNETNODES || lasttictosend <= realfirsttic || !bufpos)
-		return bufpos;
+	if (node <= 0 || node >= MAXNETNODES)
+		return 0;
 
 	pn = &sv_pred[node];
 	if (!pn->enabled || !pn->used_pred_cmd)
-		return bufpos;
+		return 0;
 
-	flags = pn->last_underrun ? CLPRED_ACKF_UNDERRUN : 0;
-	WRITEUINT8(bufpos, flags);
+	slot = tic % BACKUPTICS;
+	if (pn->tic_ack_valid[slot] && pn->tic_ack_tic[slot] == tic)
+		return pn->tic_ack_seq[slot];
 
-	for (t = realfirsttic; t < lasttictosend; t++)
-	{
-		uint32_t slot = t % BACKUPTICS;
-		uint32_t seq;
-
-		if (pn->tic_ack_valid[slot] && pn->tic_ack_tic[slot] == t)
-			seq = pn->tic_ack_seq[slot];
-		else
-			seq = pn->last_exec_seq;
-
-		WRITEUINT32(bufpos, seq);
-	}
-
-	return bufpos;
+	return pn->last_exec_seq;
 }
 
 // =========================================================================
@@ -489,9 +632,19 @@ typedef struct cl_pred_state_s
 	fixed_t bump_fx_z;
 	fixed_t bump_fx_scale;
 
-	// Instant sneaker / dash-panel boost sound cue state
+	// Instant sneaker / dash-panel boost sound & client visual flare cue state
 	tic_t prev_shadow_sneakertimer;
 	tic_t sneaker_sound_suppress_until;
+	uint8_t boost_flare_tics;
+	uint8_t boost_flare_age;
+	uint8_t boost_dust_tics;
+	tic_t boost_dust_suppress_until;
+	fixed_t boost_dust_x[2];
+	fixed_t boost_dust_y[2];
+	fixed_t boost_dust_z[2];
+	fixed_t boost_dust_mx[2];
+	fixed_t boost_dust_my[2];
+	fixed_t boost_dust_scale;
 
 	// Instant self-physics item audio & client-only Super Ring VFX (5A)
 	uint8_t prev_shadow_pogospring;
@@ -673,6 +826,10 @@ static void CL_PredResetVisualState(void)
 	cl_pred.bump_fx_tics = 0;
 	cl_pred.prev_shadow_sneakertimer = 0;
 	cl_pred.sneaker_sound_suppress_until = 0;
+	cl_pred.boost_flare_tics = 0;
+	cl_pred.boost_flare_age = 0;
+	cl_pred.boost_dust_tics = 0;
+	cl_pred.boost_dust_suppress_until = 0;
 	cl_pred.prev_shadow_pogospring = 0;
 	cl_pred.prev_shadow_ringboost = 0;
 	cl_pred.prev_shadow_flamestore = 0;
@@ -719,28 +876,23 @@ void CL_PredResetState(void)
 	CL_PredResetVisualState();
 }
 
-void CL_PredReadInlineAcks(tic_t starttic, uint32_t numtics, const uint8_t *data, size_t avail_bytes)
+void CL_PredRecordInlineAckTic(tic_t tic, uint32_t seq)
 {
-	uint8_t flags;
-	uint32_t k;
-	const uint8_t *p = data;
+	uint32_t slot;
 
-	if (!client || !data || numtics == 0)
+	if (!client)
 		return;
 
-	if (avail_bytes < 1 + (size_t)numtics * sizeof(uint32_t))
+	slot = tic % BACKUPTICS;
+	cl_pred.tic_ack_tic[slot] = tic;
+	cl_pred.tic_ack_seq[slot] = seq;
+	cl_pred.tic_ack_valid[slot] = true;
+}
+
+void CL_PredRecordInlineAckFlags(uint8_t flags)
+{
+	if (!client)
 		return;
-
-	flags = READUINT8(p);
-
-	for (k = 0; k < numtics; k++)
-	{
-		tic_t t = starttic + k;
-		uint32_t slot = t % BACKUPTICS;
-		cl_pred.tic_ack_tic[slot] = t;
-		cl_pred.tic_ack_seq[slot] = READUINT32(p);
-		cl_pred.tic_ack_valid[slot] = true;
-	}
 
 	cl_pred.ack_packets_recv++;
 	if (flags & CLPRED_ACKF_UNDERRUN)
@@ -810,54 +962,50 @@ dboolean CL_PredUseEnhancedCmd(void)
 	return (!splitscreen && cl_pred.tx_count > 0);
 }
 
-void CL_PredBuildCmdPacket(dboolean mis, uint8_t client_tic, uint8_t resendfrom,
-	const consistancy_t *cons, size_t *out_packetsize)
+uint8_t CL_PredGetTxHistory(uint32_t *out_head_seq, ticcmd_t *out_cmds, uint8_t max_cmds)
 {
-	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
-	uint8_t want_repeat, max_cmds, count, k;
+	uint8_t want_repeat, want_count, count, k;
 	uint32_t head_seq;
 
-	netbuffer->packettype = (mis ? PT_CLIENTMIS_PRED : PT_CLIENTCMD_PRED);
-	netbuffer->u.clientpredpak.client_tic = client_tic;
-	netbuffer->u.clientpredpak.resendfrom = resendfrom;
-	if (cons)
-		netbuffer->u.clientpredpak.consistancy = *cons;
-	else
-		memset(&netbuffer->u.clientpredpak.consistancy, 0, sizeof(consistancy_t));
+	if (!out_cmds || max_cmds == 0 || cl_pred.tx_count == 0)
+	{
+		if (out_head_seq)
+			*out_head_seq = 0;
+		return 0;
+	}
 
 	want_repeat = (uint8_t)CLAMP(cv_cl_netrepeatinput.value, 0, (int32_t)CLPRED_MAX_REPEAT);
-	max_cmds = 1 + want_repeat;
-	if (max_cmds > cl_pred.tx_count)
-		max_cmds = cl_pred.tx_count;
-	if (max_cmds > CLPRED_MAX_CMDS)
-		max_cmds = CLPRED_MAX_CMDS;
+	want_count = 1 + want_repeat;
+	if (want_count > cl_pred.tx_count)
+		want_count = cl_pred.tx_count;
+	if (want_count > CLPRED_MAX_CMDS)
+		want_count = CLPRED_MAX_CMDS;
+	if (want_count > max_cmds)
+		want_count = max_cmds;
 
 	head_seq = cl_pred.tx_history[0].seq;
 	count = 0;
 
-	for (k = 0; k < max_cmds; k++)
+	for (k = 0; k < want_count; k++)
 	{
 		uint32_t expected_seq = SeqPrev(head_seq, k);
 		if (cl_pred.tx_history[k].seq != expected_seq)
 			break;
 		if (cl_pred.proto_start_seq != 0 && !SeqAtLeast(expected_seq, cl_pred.proto_start_seq))
 			break;
-		G_MoveTiccmd(&netbuffer->u.clientpredpak.cmds[k], &cl_pred.tx_history[k].cmd, 1);
-		count++;
+		out_cmds[count++] = cl_pred.tx_history[k].cmd;
 	}
 
 	if (count == 0)
 	{
-		G_MoveTiccmd(&netbuffer->u.clientpredpak.cmds[0], &cl_pred.tx_history[0].cmd, 1);
+		out_cmds[0] = cl_pred.tx_history[0].cmd;
 		count = 1;
 	}
 
-	netbuffer->u.clientpredpak.seq = LSBF_LONG(head_seq);
-	netbuffer->u.clientpredpak.count = count;
-	netbuffer->u.clientpredpak.reserved = 0;
+	if (out_head_seq)
+		*out_head_seq = head_seq;
 
-	if (out_packetsize)
-		*out_packetsize = offsetof(clientcmd_pred_pak, cmds) + (size_t)count * sizeof(ticcmd_t);
+	return count;
 }
 
 static void CL_PredPruneUpToSeq(uint32_t ack_seq)
@@ -1548,10 +1696,11 @@ dboolean CL_PredShouldHideMobj(const mobj_t *mobj)
 		return (R_PointToDist2(mobj->x, mobj->y, pmo->x, pmo->y) < FixedMul(160 * FRACUNIT, pmo->scale));
 	}
 
-	// Hide delayed confirmed Super Ring dash-dust duplicate for its full lifetime after instant client dust
+	// Hide delayed confirmed Super Ring / Sneaker dash-dust duplicate after instant client dust
 	if (mobj->type == MT_FASTDUST)
 	{
-		if (leveltime <= cl_pred.superring_fx_suppress_until && mobj->target == pmo && mobj->mobjlifetime <= 14)
+		if ((leveltime <= cl_pred.superring_fx_suppress_until || leveltime <= cl_pred.boost_dust_suppress_until)
+			&& mobj->target == pmo && mobj->mobjlifetime <= 14)
 			return true;
 		return false;
 	}
@@ -1569,21 +1718,43 @@ dboolean CL_PredShouldHideMobj(const mobj_t *mobj)
 	return false;
 }
 
-// Instant Sneaker / dash-panel boost sound cue (suppresses delayed confirmed duplicate)
+// Instant Sneaker / dash-panel boost sound & client-visual flame/exhaust cue
 static void CL_PredUpdateSneakerFeedback(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
+	const mobj_t *smo = &cl_pred.shadow_mo;
 	tic_t cur_snk;
+
+	if (cl_pred.boost_flare_tics > 0)
+	{
+		cl_pred.boost_flare_tics--;
+		cl_pred.boost_flare_age++;
+	}
+	if (cl_pred.boost_dust_tics > 0)
+	{
+		int32_t d;
+		cl_pred.boost_dust_tics--;
+		for (d = 0; d < 2; d++)
+		{
+			cl_pred.boost_dust_x[d] += cl_pred.boost_dust_mx[d];
+			cl_pred.boost_dust_y[d] += cl_pred.boost_dust_my[d];
+		}
+	}
 
 	if (!cl_pred.shadow_valid || !cv_cl_movement.value || dedicated || rendermode == render_none)
 	{
 		cl_pred.prev_shadow_sneakertimer = 0;
+		cl_pred.boost_flare_tics = 0;
+		cl_pred.boost_dust_tics = 0;
 		return;
 	}
 
 	cur_snk = sp->sneakertimer;
 	if (cur_snk > cl_pred.prev_shadow_sneakertimer + 2)
 	{
+		angle_t travelangle = smo->angle;
+		int32_t d;
+
 		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
 		{
 			sfxenum_t sfx = sfx_cdfm01;
@@ -1595,6 +1766,28 @@ static void CL_PredUpdateSneakerFeedback(void)
 			S_StartSound(players[consoleplayer].mo, sfx);
 		}
 		cl_pred.sneaker_sound_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
+
+		// Instant client-only boost flame burst & twin dash-dust exhaust (yields automatically once confirmed)
+		cl_pred.boost_flare_tics = 12;
+		cl_pred.boost_flare_age = 0;
+
+		if (sp->drift || (sp->pflags & PF_DRIFTEND))
+			travelangle -= (ANGLE_45 / 5) * sp->drift;
+		for (d = 0; d < 2; d++)
+		{
+			angle_t side_ang = travelangle + ((d & 1) ? -1 : 1) * ANGLE_90;
+			fixed_t off = FixedMul(48 * FRACUNIT, smo->scale);
+			cl_pred.boost_dust_x[d] = smo->x + cl_pred.smooth_err_x
+				+ FixedMul(off, FINECOSINE((side_ang >> ANGLETOFINESHIFT) & FINEMASK));
+			cl_pred.boost_dust_y[d] = smo->y + cl_pred.smooth_err_y
+				+ FixedMul(off, FINESINE((side_ang >> ANGLETOFINESHIFT) & FINEMASK));
+			cl_pred.boost_dust_z[d] = smo->z + cl_pred.smooth_err_z;
+			cl_pred.boost_dust_mx[d] = (3 * smo->momx) / 5;
+			cl_pred.boost_dust_my[d] = (3 * smo->momy) / 5;
+		}
+		cl_pred.boost_dust_scale = smo->scale;
+		cl_pred.boost_dust_tics = 10;
+		cl_pred.boost_dust_suppress_until = cl_pred.sneaker_sound_suppress_until;
 	}
 
 	cl_pred.prev_shadow_sneakertimer = cur_snk;
@@ -4827,6 +5020,33 @@ void CL_PredDrawHUDFeedback(void)
 		CL_PredDrawTrackedMobjSprite(MT_BUMP, frame_idx,
 			cl_pred.bump_fx_x, cl_pred.bump_fx_y, cl_pred.bump_fx_z,
 			cl_pred.bump_fx_scale, 0);
+	}
+
+	// Instant client-only boost flame & twin exhaust clouds on predicted Sneaker / Dash Panel activation
+	if (cl_pred.boost_dust_tics > 0)
+	{
+		uint32_t elapsed = 10 - cl_pred.boost_dust_tics;
+		uint32_t dust_frame = elapsed / 2;
+		int32_t dust_flags = (elapsed >= 6) ? V_TRANSLUCENT : V_30TRANS;
+		int32_t d;
+		for (d = 0; d < 2; d++)
+		{
+			CL_PredDrawTrackedMobjSprite(MT_FASTDUST, dust_frame,
+				cl_pred.boost_dust_x[d], cl_pred.boost_dust_y[d], cl_pred.boost_dust_z[d],
+				cl_pred.boost_dust_scale, dust_flags);
+		}
+	}
+
+	if (cl_pred.boost_flare_tics > 0 && cl_pred.pose_new.valid
+		&& players[consoleplayer].sneakertimer == 0 && players[consoleplayer].mo)
+	{
+		fixed_t frac = R_GetTimeFrac(RTF_LEVEL);
+		fixed_t kx, ky, kz;
+		if (CL_PredGetInterpolatedMobjPos(players[consoleplayer].mo, frac, &kx, &ky, &kz))
+		{
+			CL_PredDrawTrackedMobjSprite(MT_BOOSTFLAME, cl_pred.boost_flare_age % 6,
+				kx, ky, kz, cl_pred.pose_new.scale, 0);
+		}
 	}
 
 	// 5A: Instant client-only twin MT_FASTDUST clouds + orbiting gold MT_RING preview on predicted Super Ring

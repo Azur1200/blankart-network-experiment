@@ -930,6 +930,11 @@ void D_WipeLoop(wipelooptype_t type, uint8_t wipetype, dboolean drawMenu)
 			renderisnewtic = false;
 		}
 
+		// On network clients, end the pre-level title card immediately once the server
+		// starts ticking the new level so slower graphics loads don't accumulate lag.
+		if (type == WIPELOOP_TITLECARD && CL_ServerHasStartedNextTics())
+			break;
+
 		// draw loop
 		R_SetTimeFrac(g_time.timefrac);
 		renderdeltatics = FLOAT_TO_FIXED(delta);

@@ -16,7 +16,7 @@
 #include "d_ticcmd.h"
 #include "d_net.h"
 #include "d_netcmd.h"
-#include "d_net.h"
+#include "i_net.h"
 #include "doomdef.h"
 #include "tables.h"
 #include "d_player.h"
@@ -36,7 +36,7 @@ The 'packet version' is used to distinguish packet formats.
 This version is independent of VERSION and SUBVERSION. Different
 applications may follow different packet versions.
 */
-#define PACKETVERSION 2
+#define PACKETVERSION 3
 
 // Network play related stuff.
 // There is a data struct that stores network
@@ -58,7 +58,7 @@ void ServerInfoUpdateSend(void);
 
 // Networking and tick handling related.
 #define BACKUPTICS 512 // more than enough for most timeouts....
-#define CLIENTBACKUPTICS 32
+#define CLIENTBACKUPTICS 128
 #define MAXTEXTCMD 512
 
 // No. of tics your controls can be delayed by.
@@ -177,7 +177,6 @@ typedef struct consistancy_s
 
 	int32_t itemsum; // Player item checksum
 
-	uint32_t rngseed[PRNUMCLASS];
 	int32_t seed_checksum; // Sum of all RNG seeds
 
 	// Object data checksum
@@ -190,7 +189,7 @@ typedef struct consistancy_s
 	int32_t mobjtics;
 	int32_t mobjsprite;
 	int32_t mobjframe;
-} consistancy_t;
+} ATTRPACK consistancy_t;
 
 void SPrintConsistancy(char *out, consistancy_t *c);
 
@@ -200,43 +199,29 @@ void Command_Droprate(void);
 #endif
 void Command_Numnodes(void);
 
-// Client to server packet
+// Client-side movement prediction (native input ACK & repeat protocol)
+#define CLPRED_MAX_REPEAT     3u
+#define CLPRED_MAX_CMDS       (1u + CLPRED_MAX_REPEAT)
+#define CLPRED_ACKF_UNDERRUN  0x01u
+
+// Lightweight keepalive during GS_WAITINGPLAYERS (full 32-bit tics, no consistancy bloat)
+struct nodekeepalive_pak
+{
+	tic_t client_tic;
+	tic_t resendfrom;
+} ATTRPACK;
+
+// Unified native client->server input packet (1P..4P splitscreen + delta-packed repeat history + 32-bit tics)
+#define CLIENTCMD_MAX_DATA (MAXSPLITSCREENPLAYERS * CLPRED_MAX_CMDS * (2 + sizeof(ticcmd_t)))
 struct clientcmd_pak
 {
-	uint8_t client_tic;
-	uint8_t resendfrom;
-	consistancy_t consistancy;
-	ticcmd_t cmd;
-} ATTRPACK;
-
-// Splitscreen packet
-// WARNING: must have the same format of clientcmd_pak, for more easy use
-struct client2cmd_pak
-{
-	uint8_t client_tic;
-	uint8_t resendfrom;
-	consistancy_t consistancy;
-	ticcmd_t cmd, cmd2;
-} ATTRPACK;
-
-// 3P Splitscreen packet
-// WARNING: must have the same format of clientcmd_pak, for more easy use
-struct client3cmd_pak
-{
-	uint8_t client_tic;
-	uint8_t resendfrom;
-	consistancy_t consistancy;
-	ticcmd_t cmd, cmd2, cmd3;
-} ATTRPACK;
-
-// 4P Splitscreen packet
-// WARNING: must have the same format of clientcmd_pak, for more easy use
-struct client4cmd_pak
-{
-	uint8_t client_tic;
-	uint8_t resendfrom;
-	consistancy_t consistancy;
-	ticcmd_t cmd, cmd2, cmd3, cmd4;
+	tic_t    client_tic;   // Full 32-bit gametic on client
+	tic_t    resendfrom;   // Full 32-bit neededtic on client
+	int16_t  checksum;     // 2-byte consistency checksum (full consistancy_t sent on-demand via PT_RNGDIAGNOSIS)
+	uint32_t seq;          // Monotonic input sequence number (0 if host/non-sequenced)
+	uint8_t  num_players;  // 1..MAXSPLITSCREENPLAYERS
+	uint8_t  cmd_count;    // 1..CLPRED_MAX_CMDS (newest at k=0, redundant repeats at k=1..cmd_count-1)
+	uint8_t  data[CLIENTCMD_MAX_DATA]; // Delta-encoded ticcmds (variable length)
 } ATTRPACK;
 
 struct rngdiagnosis_pak
@@ -248,16 +233,21 @@ struct rngdiagnosis_pak
 	uint8_t client_node;
 	tic_t ticmemory;
 	packettype_t nextpacket;
+	consistancy_t client_consistancy;
 } ATTRPACK;
 
-// Server to client packet
-// this packet is too large
+// Server to client packet: full 32-bit starttic + lossless sparse/delta ticcmd stream
+#define SVTICS_FLAG_HAS_ACKS  0x01u
+#define SERVERTICS_MAX_DATA   (MAXPACKETLENGTH - 24)
 struct servertics_pak
 {
-	uint8_t starttic;
-	uint8_t numtics;
-	uint8_t numslots; // "Slots filled": Highest player number in use plus one.
-	ticcmd_t cmds[45]; // Normally [BACKUPTIC][MAXPLAYERS] but too large
+	tic_t    starttic;    // Full 32-bit first tic in packet
+	uint8_t  numtics;     // Number of tics in packet
+	uint8_t  numslots;    // "Slots filled": Highest player number in use plus one.
+	uint8_t  flags;       // SVTICS_FLAG_*
+	uint8_t  ack_flags;   // Prediction ACK/pacing flags (valid when SVTICS_FLAG_HAS_ACKS)
+	uint32_t active_mask; // Bitmask of active/non-zero player slots (0..31) encoded in this packet
+	uint8_t  data[SERVERTICS_MAX_DATA]; // Interleaved per-tic delta cmds + textcmds + optional 4B ack_seq
 } ATTRPACK;
 
 struct serverconfig_pak
@@ -459,22 +449,6 @@ struct say_pak
 	uint8_t source;
 } ATTRPACK;
 
-// Client-side movement prediction (native input ACK & repeat protocol)
-#define CLPRED_MAX_REPEAT     3u
-#define CLPRED_MAX_CMDS       (1u + CLPRED_MAX_REPEAT)
-#define CLPRED_ACKF_UNDERRUN  0x01u
-
-struct clientcmd_pred_pak
-{
-	uint8_t client_tic;
-	uint8_t resendfrom;
-	consistancy_t consistancy;
-	uint32_t seq;
-	uint8_t  count;
-	uint8_t  reserved;
-	ticcmd_t cmds[CLPRED_MAX_CMDS];
-} ATTRPACK;
-
 //
 // Network packet data
 //
@@ -489,12 +463,10 @@ struct doomdata_t
 	union
 	{
 		// NOTICE: UPDATE THE COMMENT SIZES WHEN YOU CHANGE STUFF.
-		clientcmd_pak clientpak; // 96 bytes
-		client2cmd_pak client2pak; // 110 bytes
-		client3cmd_pak client3pak; // 124 bytes
-		client4cmd_pak client4pak; // 138 bytes
-		servertics_pak serverpak; // 633 bytes
-		rngdiagnosis_pak rngdiagnosis; // 412 bytes
+		nodekeepalive_pak keepalivepak; // 8 bytes
+		clientcmd_pak clientpak; // variable (typically 34-55 bytes, max 304 bytes)
+		servertics_pak serverpak; // variable (compressed stream, max 1661 bytes)
+		rngdiagnosis_pak rngdiagnosis; // ~467 bytes
 		serverconfig_pak servercfg; // 33 bytes
 		uint8_t textcmd[MAXTEXTCMD+2]; // 257 bytes
 		char filetxpak[sizeof (filetx_pak)]; // 12 bytes
@@ -516,7 +488,6 @@ struct doomdata_t
 		reqmapqueue_pak reqmapqueue;			// 6 bytes. Formerly XD_REQMAPQUEUE
 		clientkey_pak clientkey;				// 32 bytes
 		serverchallenge_pak serverchallenge;	// 256 bytes
-		clientcmd_pred_pak clientpredpak;		// ~200 bytes
 		//challengeall_pak challengeall;			// 256 bytes
 		//responseall_pak responseall;			// 256 bytes
 		//resultsall_pak resultsall;				// 1024 bytes (2048 bytes in 32P)
@@ -550,7 +521,8 @@ extern consvar_t cv_serverinfoscreen;
 
 #define BASEPACKETSIZE      offsetof(doomdata_t, u)
 #define FILETXHEADER        offsetof(filetx_pak, data)
-#define BASESERVERTICSSIZE  offsetof(doomdata_t, u.serverpak.cmds[0])
+#define BASESERVERTICSSIZE  offsetof(doomdata_t, u.serverpak.data[0])
+#define BASECLIENTCMDSIZE   offsetof(clientcmd_pak, data[0])
 
 #define KICK_MSG_GO_AWAY     1
 #define KICK_MSG_CON_FAIL    2
@@ -635,6 +607,7 @@ extern consvar_t cv_discordinvites;
 
 // Used in d_net, the only dependence
 tic_t ExpandTics(int32_t low, tic_t basetic);
+dboolean CL_ServerHasStartedNextTics(void);
 void D_ClientServerInit(void);
 
 void GenerateChallenge(uint8_t *buf);

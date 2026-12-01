@@ -54,25 +54,31 @@ extern consvar_t cv_cl_movement_extrapplayers;
 // Registration (called from D_ClientServerInit)
 void CL_PredRegisterVars(void);
 
+// ---- Shared lossless delta ticcmd codec (used by PT_SERVERTICS and PT_CLIENTCMD) ----
+uint8_t *CL_EncodeTiccmdDelta(const ticcmd_t *cmd, const ticcmd_t *base, uint8_t *out, const uint8_t *end);
+dboolean CL_DecodeTiccmdDelta(ticcmd_t *out_cmd, const ticcmd_t *base, const uint8_t **in, const uint8_t *end);
+
 // ---- Server-side native input queue & ACK helpers ----
 void SV_PredResetAll(void);
 void SV_PredResetNode(int32_t node);
+void SV_PredFlushAllQueues(void);
 dboolean SV_PredNodeEnabled(int32_t node);
 dboolean SV_PredNodeUsesPredCmd(int32_t node);
 void SV_PredOnVanillaCmd(int8_t node);
 void SV_PredReceiveCmds(int8_t node, uint32_t seq, uint8_t count, const ticcmd_t *cmds);
 void SV_PredPopPlayerCmd(int32_t node, tic_t tic, ticcmd_t *out_cmd);
-uint8_t *SV_PredWriteInlineAcks(int32_t node, tic_t realfirsttic, tic_t lasttictosend, uint8_t *bufpos);
+uint8_t SV_PredGetAckFlags(int32_t node);
+uint32_t SV_PredGetAckSeqForTic(int32_t node, tic_t tic);
 
 // ---- Client-side native protocol helpers ----
 void CL_PredResetSession(void);
 void CL_PredResetState(void);
-void CL_PredReadInlineAcks(tic_t starttic, uint32_t numtics, const uint8_t *data, size_t avail_bytes);
+void CL_PredRecordInlineAckTic(tic_t tic, uint32_t seq);
+void CL_PredRecordInlineAckFlags(uint8_t flags);
 void CL_PredOnSplitscreenFallback(void);
 uint32_t CL_PredRecordOutgoingCmd(const ticcmd_t *cmd);
 dboolean CL_PredUseEnhancedCmd(void);
-void CL_PredBuildCmdPacket(dboolean mis, uint8_t client_tic, uint8_t resendfrom,
-	const consistancy_t *cons, size_t *out_packetsize);
+uint8_t CL_PredGetTxHistory(uint32_t *out_head_seq, ticcmd_t *out_cmds, uint8_t max_cmds);
 void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd);
 void CL_PredOnLocalTic(tic_t realtics);
 

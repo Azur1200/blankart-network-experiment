@@ -54,10 +54,8 @@ TYPEDEF (keepstuff_t);
 TYPEDEF (playermagnet_t);
 
 // d_clisrv.h
+TYPEDEF (nodekeepalive_pak);
 TYPEDEF (clientcmd_pak);
-TYPEDEF (client2cmd_pak);
-TYPEDEF (client3cmd_pak);
-TYPEDEF (client4cmd_pak);
 TYPEDEF (rngdiagnosis_pak);
 TYPEDEF (servertics_pak);
 TYPEDEF (serverconfig_pak);
@@ -83,7 +81,6 @@ TYPEDEF (serverchallenge_pak);
 TYPEDEF (challengeall_pak);
 TYPEDEF (responseall_pak);
 TYPEDEF (resultsall_pak);
-TYPEDEF (clientcmd_pred_pak);
 
 // d_event.h
 TYPEDEF (event_t);

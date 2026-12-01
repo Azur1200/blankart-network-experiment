@@ -890,43 +890,26 @@ static void DebugPrintpacket(const char *header)
 		case PT_SERVERTICS:
 		{
 			servertics_pak *serverpak = &netbuffer->u.serverpak;
-			uint8_t *cmd = (uint8_t *)(&serverpak->cmds[serverpak->numslots * serverpak->numtics]);
-			size_t ntxtcmd = &((uint8_t *)netbuffer)[doomcom->datalength] - cmd;
-
-			fprintf(debugfile, "    firsttic %u ply %d tics %d ntxtcmd %s\n    ",
-				(uint32_t)serverpak->starttic, serverpak->numslots, serverpak->numtics, sizeu1(ntxtcmd));
-			/// \todo Display more readable information about net commands
-			fprintfstringnewline((char *)cmd, ntxtcmd);
-			/*fprintfstring((char *)cmd, 3);
-			if (ntxtcmd > 4)
-			{
-				fprintf(debugfile, "[%s]", netxcmdnames[*((cmd) + 3) - 1]);
-				fprintfstring(((char *)cmd) + 4, ntxtcmd - 4);
-			}
-			fprintf(debugfile, "\n");*/
+			fprintf(debugfile, "    firsttic %u ply %d tics %d flags 0x%02x mask 0x%08x len %d\n",
+				(uint32_t)LSBF_LONG(serverpak->starttic), serverpak->numslots, serverpak->numtics,
+				(uint32_t)serverpak->flags, (uint32_t)LSBF_LONG(serverpak->active_mask),
+				(int)doomcom->datalength);
 			break;
 		}
 		case PT_CLIENTCMD:
-		case PT_CLIENT2CMD:
-		case PT_CLIENT3CMD:
-		case PT_CLIENT4CMD:
 		case PT_CLIENTMIS:
-		case PT_CLIENT2MIS:
-		case PT_CLIENT3MIS:
-		case PT_CLIENT4MIS:
+			fprintf(debugfile, "    tic %4u resendfrom %u seq %u ply %u cmds %u\n",
+				(uint32_t)LSBF_LONG(netbuffer->u.clientpak.client_tic),
+				(uint32_t)LSBF_LONG(netbuffer->u.clientpak.resendfrom),
+				(uint32_t)LSBF_LONG(netbuffer->u.clientpak.seq),
+				(uint32_t)netbuffer->u.clientpak.num_players,
+				(uint32_t)netbuffer->u.clientpak.cmd_count);
+			break;
 		case PT_NODEKEEPALIVE:
 		case PT_NODEKEEPALIVEMIS:
-			fprintf(debugfile, "    tic %4u resendfrom %u\n",
-				(uint32_t)netbuffer->u.clientpak.client_tic,
-				(uint32_t)netbuffer->u.clientpak.resendfrom);
-			break;
-		case PT_CLIENTCMD_PRED:
-		case PT_CLIENTMIS_PRED:
-			fprintf(debugfile, "    tic %4u resendfrom %u seq %u count %u\n",
-				(uint32_t)netbuffer->u.clientpredpak.client_tic,
-				(uint32_t)netbuffer->u.clientpredpak.resendfrom,
-				(uint32_t)LSBF_LONG(netbuffer->u.clientpredpak.seq),
-				(uint32_t)netbuffer->u.clientpredpak.count);
+			fprintf(debugfile, "    keepalive tic %4u resendfrom %u\n",
+				(uint32_t)LSBF_LONG(netbuffer->u.keepalivepak.client_tic),
+				(uint32_t)LSBF_LONG(netbuffer->u.keepalivepak.resendfrom));
 			break;
 		case PT_BASICKEEPALIVE:
 			fprintf(debugfile, "    keep alive\n");
@@ -1408,9 +1391,8 @@ dboolean D_CheckNetGame(void)
 #if 0
 	software_MAXPACKETLENGTH = hardware_MAXPACKETLENGTH;
 #else
-	// MTU, IPV4, UDP header.
-	// 1500 - 20 - 8;
-	software_MAXPACKETLENGTH = 1000;
+	// Safe Internet UDP payload budget (fits well below 1450-byte INETPACKETLENGTH / IPv6 MTU)
+	software_MAXPACKETLENGTH = 1200;
 #endif
 	if (M_CheckParm("-packetsize"))
 	{
