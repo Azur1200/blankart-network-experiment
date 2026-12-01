@@ -8193,7 +8193,11 @@ int32_t K_ChainOrDeincrementTime(player_t *player, int32_t timer, int32_t deincr
 	if (K_BoostChain(player, timer, chainsound))
 	{
 		// Its time to chain.
-		return max(1, timer);
+
+		// People actually had an issue with stalling the timer at the last tick, due to how it messes with timers:
+		// "sneaker timer is stuck at 0.02 instead of = to your mt which increases the duration of the chain and stack"
+		// So: let's just do this and hope for the best...
+		return max(player->chaintimer, timer);
 	}
 
 	// Continue to drain the timer as normal.
