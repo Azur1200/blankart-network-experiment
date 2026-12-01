@@ -3438,7 +3438,7 @@ dboolean P_TryMove(mobj_t *thing, fixed_t x, fixed_t y, dboolean allowdropoff, T
 		{
 			K_UpdateMobjTerrain(thing, g_tm.floorpic);
 
-			if (!P_IsPredicting() && g_tm.floorrover)
+			if (g_tm.floorrover)
 			{
 				sector_t* floorsector = &sectors[g_tm.floorrover->secnum];
 
@@ -3470,7 +3470,7 @@ dboolean P_TryMove(mobj_t *thing, fixed_t x, fixed_t y, dboolean allowdropoff, T
 		{
 			K_UpdateMobjTerrain(thing, g_tm.ceilingpic);
 
-			if (!P_IsPredicting() && g_tm.ceilingrover)
+			if (g_tm.ceilingrover)
 			{
 				sector_t* ceilingsector = &sectors[g_tm.ceilingrover->secnum];
 

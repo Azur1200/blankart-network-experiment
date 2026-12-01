@@ -2766,13 +2766,14 @@ static void K_RespawnChecker(player_t *player)
 
 	if (player->respawn > 1)
 	{
-		K_UpdateKeepstuff(player);
+		if (!P_IsPredicting())
+			K_UpdateKeepstuff(player);
 
 		player->respawn--;
 		player->mo->momz = 0;
 		player->flashing = 2;
 		player->nocontrol = 2;
-		if (leveltime % 8 == 0)
+		if (!P_IsPredicting() && leveltime % 8 == 0)
 		{
 			int32_t i;
 			if (!mapreset)
@@ -2807,7 +2808,8 @@ static void K_RespawnChecker(player_t *player)
 	}
 	else if (player->respawn == 1)
 	{
-		K_UpdateKeepstuff(player);
+		if (!P_IsPredicting())
+			K_UpdateKeepstuff(player);
 
 		if (player->growshrinktimer < 0)
 		{
@@ -2830,7 +2832,12 @@ static void K_RespawnChecker(player_t *player)
 				player->dropdash = 0;
 
 			if (player->dropdash == TICRATE/4)
-				S_StartSound(player->mo, sfx_ddash);
+			{
+				if (P_IsPredicting())
+					CL_PredNoteShadowSpringSound(player, sfx_ddash);
+				else if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_ddash))
+					S_StartSound(player->mo, sfx_ddash);
+			}
 
 			if ((player->dropdash >= TICRATE/4)
 				&& (player->dropdash & 1))
@@ -2844,12 +2851,19 @@ static void K_RespawnChecker(player_t *player)
 
 			if ((buttons & BT_ACCELERATE) && (player->dropdash >= TICRATE/4))
 			{
-				S_StartSound(player->mo, sfx_s23c);
+				if (P_IsPredicting())
+					CL_PredNoteShadowSpringSound(player, sfx_s23c);
+				else if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_s23c))
+					S_StartSound(player->mo, sfx_s23c);
 				player->startboost = 50;
-				K_SpawnDashDustRelease(player, false);
+				if (!P_IsPredicting())
+					K_SpawnDashDustRelease(player, false);
 			}
 
-			P_PlayerRingBurst(player, 2);
+			if (!P_IsPredicting())
+				P_PlayerRingBurst(player, 2);
+			else if (K_GetShieldFromPlayer(player) == KSHIELD_NONE)
+				P_GivePlayerRings(player, -2);
 			player->mo->colorized = false;
 			player->dropdash = 0;
 			player->respawn = 0;
@@ -6681,11 +6695,17 @@ void K_DoPogoSpring(mobj_t *mo, fixed_t vertispeed, uint8_t sound)
 	if (mo->eflags & MFE_UNDERWATER)
 		mo->momz = (117 * mo->momz) / 200;
 
-	if (sound && !P_IsPredicting())
+	if (sound)
 	{
 		sfxenum_t sfx = (sound == 1) ? (airdropbounce ? sfx_sprong : sfx_kc2f) : sfx_kpogos;
-		if (!(sound == 2 && mo->player && CL_PredConsumeSuppressedSelfItemSound(mo->player, sfx_kpogos)))
+		if (P_IsPredicting())
+		{
+			CL_PredNoteShadowSpringSound(mo->player, sfx);
+		}
+		else if (!(mo->player && CL_PredConsumeSuppressedSelfItemSound(mo->player, sfx)))
+		{
 			S_StartSound(mo, sfx);
+		}
 	}
 }
 
@@ -9618,12 +9638,12 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 		}
 	}
 
+	// Respawn Checker (runs in prediction too so respawn aiming, drop-dash & landing have zero lag)
+	if (player->respawn)
+		K_RespawnChecker(player);
+
 	if (!P_IsPredicting())
 	{
-		// Respawn Checker
-		if (player->respawn)
-			K_RespawnChecker(player);
-
 		// Roulette Code
 		K_KartItemRoulette(player, cmd);
 
@@ -11932,7 +11952,7 @@ static void K_KartDrift(player_t *player, dboolean onground)
 			uint8_t newstage = K_GetKartDriftSparkStageForValue(player, player->driftcharge+driftadditive);
 			if (driftstage < newstage)
 			{
-				if (P_IsDisplayPlayer(player) && !CL_PredConsumeSuppressedDriftSound(player, newstage)) // UGHGHGH...
+				if (!P_IsPredicting() && P_IsDisplayPlayer(player) && !CL_PredConsumeSuppressedDriftSound(player, newstage)) // UGHGHGH...
 					S_StartSoundAtVolume(player->mo, sfx_s3ka2, 192); // Ugh...
 
 				player->driftlevel = driftstage; // for rumble
@@ -14492,7 +14512,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 									player->itemtype = KITEM_NONE;
 									player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
 								}
-								K_DoPogoSpring(player->mo, 32<<FRACBITS, 0);
+								K_DoPogoSpring(player->mo, 32<<FRACBITS, 2);
 								player->pogospring = 1;
 							}
 							break;

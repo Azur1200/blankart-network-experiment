@@ -47,6 +47,7 @@
 #include "k_itemlist.hpp"
 
 #include "radio_feed.h"
+#include "cl_predict.h"
 
 // CTF player names
 #define CTFTEAMCODE(pl) pl->ctfteam ? (pl->ctfteam == 1 ? "\x85" : "\x84") : ""
@@ -940,7 +941,8 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, dboolean heightcheck)
 		}
 	}
 
-	S_StartSound(toucher, special->info->deathsound); // was NULL, but changed to player so you could hear others pick up rings
+	if (!(player == &players[consoleplayer] && CL_PredConsumeSuppressedItemBoxSound(special)))
+		S_StartSound(toucher, special->info->deathsound); // was NULL, but changed to player so you could hear others pick up rings
 	P_KillMobj(special, NULL, toucher, DMG_NORMAL);
 	if (!P_MobjWasRemoved(special))
 		special->shadowscale = 0;

@@ -31,6 +31,7 @@
 #include "z_zone.h"
 
 #include "k_kart.h" // on the chopping block...
+#include "cl_predict.h"
 
 #include "blan/b_soc.h"
 
@@ -607,15 +608,27 @@ void K_ProcessSpringTerrainEffect(player_t *player, terrain_t *terrain)
 		// Kill heavy airdrop too so you don't get softlocked.
 		K_KillAirDrop(player, PAF_AIRDROP_HEAVY);
 
-		P_DoSpringRR(player->mo, mapobjectscale,
-					 FixedMul(terrain->springStrength, co),
-					 FixedMul(terrain->springStrength, si),
-					 angle);
+		{
+			const dboolean was_sprung = ((player->mo->eflags & MFE_SPRUNG) != 0);
 
-		sector->soundorg.z = player->mo->z;
+			P_DoSpringRR(player->mo, mapobjectscale,
+						 FixedMul(terrain->springStrength, co),
+						 FixedMul(terrain->springStrength, si),
+						 angle);
 
-		if (terrain->pogoSpring == 0)
-			S_StartSound(&sector->soundorg, sfx_s3kb1); // Don't play two spring sounds at once thx!
+			if (P_IsPredicting())
+			{
+				if (!was_sprung && terrain->pogoSpring == 0)
+					CL_PredNoteShadowSpringSound(player, sfx_s3kb1);
+			}
+			else
+			{
+				sector->soundorg.z = player->mo->z;
+
+				if (terrain->pogoSpring == 0 && !CL_PredConsumeSuppressedSelfItemSound(player, sfx_s3kb1))
+					S_StartSound(&sector->soundorg, sfx_s3kb1); // Don't play two spring sounds at once thx!
+			}
+		}
 	}
 
 	if ((terrain->pogoSpring > 0) && terrain->springStrength) // Hack to allow spring strength to work with pogospring
@@ -648,7 +661,9 @@ void K_ProcessSpringTerrainEffect(player_t *player, terrain_t *terrain)
 
 		if (!terrain->springStrength)
 			K_DoPogoSpring(player->mo, 0, 1);
-		else
+		else if (P_IsPredicting())
+			CL_PredNoteShadowSpringSound(player, sfx_kc2f);
+		else if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_kc2f))
 			S_StartSound(player->mo, sfx_kc2f);
 	}
 }

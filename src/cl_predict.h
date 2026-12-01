@@ -148,6 +148,7 @@ uint32_t CL_PredGetExtrapItemCount(void);
 mobj_t *CL_PredGetExtrapItemMobj(uint32_t idx, struct sector_t **out_sec);
 
 // Early sound/VFX cue suppression (plays early on shadow kart, suppresses delayed confirmed duplicate)
+void CL_PredNoteShadowSpringSound(const player_t *player, sfxenum_t sfx);
 dboolean CL_PredConsumeSuppressedDriftSound(const player_t *player, uint8_t newstage);
 dboolean CL_PredConsumeSuppressedWallBump(const mobj_t *mo);
 dboolean CL_PredConsumeSuppressedBumpSound(const mobj_t *mobj1, const mobj_t *mobj2);

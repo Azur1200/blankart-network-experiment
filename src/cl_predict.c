@@ -658,8 +658,20 @@ typedef struct cl_pred_state_s
 	fixed_t boost_dust_my[2];
 	fixed_t boost_dust_scale;
 
-	// Instant self-physics item audio & client-only Super Ring VFX (exact seq-matched)
-	uint8_t prev_shadow_pogospring;
+	// Instant self-physics item, spring-panel & drop-dash audio + client-only Super Ring VFX (exact seq-matched)
+#define CLPRED_MAX_SPRING_EVENTS 4
+	struct
+	{
+		uint32_t seq;
+		sfxenum_t sfx;
+	} shadow_spring_events[CLPRED_MAX_SPRING_EVENTS];
+	uint32_t shadow_spring_event_count;
+	struct
+	{
+		uint32_t seq;
+		sfxenum_t sfx;
+	} played_spring_cues[CLPRED_MAX_SPRING_EVENTS];
+	uint32_t played_spring_cue_next;
 	uint16_t prev_shadow_ringboost;
 	uint16_t prev_shadow_flamestore;
 	tic_t prev_shadow_bubbleboost;
@@ -839,7 +851,7 @@ static dboolean CL_PredSeqCueMatch(cl_pred_seq_cue_t *slots, uint32_t count,
 {
 	uint32_t i;
 
-	if (cur_seq == 0)
+	if (cur_seq == 0 || P_IsPredicting())
 		return false;
 
 	for (i = 0; i < count; i++)
@@ -934,7 +946,9 @@ static void CL_PredResetVisualState(void)
 	cl_pred.boost_flare_tics = 0;
 	cl_pred.boost_flare_age = 0;
 	cl_pred.boost_dust_tics = 0;
-	cl_pred.prev_shadow_pogospring = 0;
+	cl_pred.shadow_spring_event_count = 0;
+	memset(cl_pred.played_spring_cues, 0, sizeof(cl_pred.played_spring_cues));
+	cl_pred.played_spring_cue_next = 0;
 	cl_pred.prev_shadow_ringboost = 0;
 	cl_pred.prev_shadow_flamestore = 0;
 	cl_pred.prev_shadow_bubbleboost = 0;
@@ -1137,8 +1151,6 @@ static dboolean CL_PredIsPlayerEligible(const player_t *p)
 	if (p->playerstate != PST_LIVE || p->mo->health <= 0)
 		return false;
 	if (p->spectator || p->exiting || mapreset)
-		return false;
-	if (p->respawn != 0)
 		return false;
 	if (p->carry == CR_ZOOMTUBE || p->loop.radius != 0)
 		return false;
@@ -1410,6 +1422,7 @@ static void CL_PredRefreshShadowPhysics(dboolean capture_recon, uint32_t recon_s
 		cl_pred.shadow_kart_overlap_cur = 0;
 		cl_pred.shadow_kart_new_bump = false;
 		cl_pred.shadow_kart_bump_seq = 0;
+		cl_pred.shadow_spring_event_count = 0;
 		cl_pred.predicted_tics = 0;
 		cl_pred.last_delta_xy = 0;
 		cl_pred.last_delta_z = 0;
@@ -1428,6 +1441,7 @@ static void CL_PredRefreshShadowPhysics(dboolean capture_recon, uint32_t recon_s
 	cl_pred.shadow_kart_overlap_cur = 0;
 	cl_pred.shadow_kart_new_bump = false;
 	cl_pred.shadow_kart_bump_seq = 0;
+	cl_pred.shadow_spring_event_count = 0;
 	cl_pred.recording_kart_bump = true;
 	CL_PredReplayOnConsolePlayer(p, p->mo, NULL, 0, leveltime, cmds, cmd_seqs, n, true,
 		recon_steps, capture_recon ? out_recon_pose : NULL,
@@ -1668,7 +1682,7 @@ dboolean CL_PredConsumeSuppressedDriftSound(const player_t *player, uint8_t news
 	}
 
 	return CL_PredSeqCueMatch(cl_pred.drift_cues, CLPRED_SEQ_SLOTS,
-		cl_pred.cur_confirmed_seq, (int32_t)newstage, true, 1, 2, true);
+		cl_pred.cur_confirmed_seq, (int32_t)newstage, true, 2, 2, true);
 }
 
 void CL_PredNoteShadowKartOverlap(int32_t rival_idx, fixed_t mid_x, fixed_t mid_y, fixed_t mid_z, dboolean bubble_sfx)
@@ -1904,13 +1918,31 @@ dboolean CL_PredConsumeSuppressedSneakerSound(const player_t *player)
 		cl_pred.cur_confirmed_seq, 0, false, 1, 2, true);
 }
 
-// Instant self-physics item audio cues & Super Ring VFX (exact seq-matched)
+void CL_PredNoteShadowSpringSound(const player_t *player, sfxenum_t sfx)
+{
+	uint32_t seq;
+
+	if (!cl_pred.recording_kart_bump || !player || player != &players[consoleplayer] || sfx == sfx_None)
+		return;
+	if (cl_pred.shadow_spring_event_count >= CLPRED_MAX_SPRING_EVENTS)
+		return;
+
+	seq = cl_pred.recording_step_seq ? cl_pred.recording_step_seq : cl_pred.last_head_seq;
+	if (seq == 0)
+		return;
+
+	cl_pred.shadow_spring_events[cl_pred.shadow_spring_event_count].seq = seq;
+	cl_pred.shadow_spring_events[cl_pred.shadow_spring_event_count].sfx = sfx;
+	cl_pred.shadow_spring_event_count++;
+}
+
+// Instant self-physics item & spring-panel audio cues + Super Ring VFX (exact seq-matched)
 static void CL_PredUpdateSelfItemFeedback(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
 	mobj_t *pmo;
 	dboolean can_play;
-	uint32_t seq;
+	uint32_t seq, i;
 
 	if (cl_pred.superring_fx_tics > 0)
 	{
@@ -1925,7 +1957,9 @@ static void CL_PredUpdateSelfItemFeedback(void)
 
 	if (!cl_pred.shadow_valid || !cv_cl_movement.value || dedicated || rendermode == render_none)
 	{
-		cl_pred.prev_shadow_pogospring = 0;
+		cl_pred.shadow_spring_event_count = 0;
+		memset(cl_pred.played_spring_cues, 0, sizeof(cl_pred.played_spring_cues));
+		cl_pred.played_spring_cue_next = 0;
 		cl_pred.prev_shadow_ringboost = 0;
 		cl_pred.prev_shadow_flamestore = 0;
 		cl_pred.prev_shadow_bubbleboost = 0;
@@ -1938,13 +1972,38 @@ static void CL_PredUpdateSelfItemFeedback(void)
 	can_play = (pmo != NULL && !P_MobjWasRemoved(pmo) && displayplayers[0] == consoleplayer);
 	seq = cl_pred.last_head_seq;
 
-	if (sp->pogospring == 1 && cl_pred.prev_shadow_pogospring == 0)
+	for (i = 0; i < cl_pred.shadow_spring_event_count; i++)
 	{
+		uint32_t sseq = cl_pred.shadow_spring_events[i].seq;
+		sfxenum_t ssfx = cl_pred.shadow_spring_events[i].sfx;
+		dboolean dup = false;
+		uint32_t j;
+
+		for (j = 0; j < CLPRED_MAX_SPRING_EVENTS; j++)
+		{
+			if (cl_pred.played_spring_cues[j].seq != 0 && cl_pred.played_spring_cues[j].sfx == ssfx)
+			{
+				int32_t sdiff = (int32_t)(sseq - cl_pred.played_spring_cues[j].seq);
+				if (sdiff >= -3 && sdiff <= 3)
+				{
+					dup = true;
+					break;
+				}
+			}
+		}
+
+		if (dup)
+			continue;
+
 		if (can_play)
-			S_StartSound(pmo, sfx_kpogos);
-		CL_PredSeqCueAdd(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS, seq, (int32_t)sfx_kpogos);
+			S_StartSound(pmo, ssfx);
+		CL_PredSeqCueAdd(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS, sseq, (int32_t)ssfx);
+		cl_pred.played_spring_cues[cl_pred.played_spring_cue_next].seq = sseq;
+		cl_pred.played_spring_cues[cl_pred.played_spring_cue_next].sfx = ssfx;
+		cl_pred.played_spring_cue_next = (cl_pred.played_spring_cue_next + 1) % CLPRED_MAX_SPRING_EVENTS;
 	}
-	else if (sp->ringboost > cl_pred.prev_shadow_ringboost + 2)
+
+	if (sp->ringboost > cl_pred.prev_shadow_ringboost + 2)
 	{
 		const mobj_t *smo = &cl_pred.shadow_mo;
 		angle_t travelangle = smo->angle;
@@ -2002,7 +2061,6 @@ static void CL_PredUpdateSelfItemFeedback(void)
 		CL_PredSeqCueAdd(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS, seq, (int32_t)sfx_kc46);
 	}
 
-	cl_pred.prev_shadow_pogospring = sp->pogospring;
 	cl_pred.prev_shadow_ringboost = sp->ringboost;
 	cl_pred.prev_shadow_flamestore = sp->flamestore;
 	cl_pred.prev_shadow_bubbleboost = sp->bubbleboost;
@@ -2019,7 +2077,7 @@ dboolean CL_PredConsumeSuppressedSelfItemSound(const player_t *player, sfxenum_t
 	}
 
 	return CL_PredSeqCueMatch(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS,
-		cl_pred.cur_confirmed_seq, (int32_t)sfx, true, 1, 2, true);
+		cl_pred.cur_confirmed_seq, (int32_t)sfx, true, 2, 2, true);
 }
 
 // Instant lap / finish-line audio cue (exact seq-matched)

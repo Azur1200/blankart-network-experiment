@@ -6026,6 +6026,25 @@ static void P_PredProcessSectorDashPanels(player_t *player, sector_t *sector, se
 			P_ProcessBoostPanel(player, isTouching, SBPT_SNEAKER);
 		if (sector->specialflags & SSF_WATERPANEL)
 			P_ProcessBoostPanel(player, isTouching, SBPT_WATER);
+		if (sector->specialflags & SSF_REDPOGOSPRING)
+			P_ProcessPogoSpring(player, isTouching, SSPT_RED);
+		if (sector->specialflags & SSF_YELLOWPOGOSPRING)
+			P_ProcessPogoSpring(player, isTouching, SSPT_YELLOW);
+	}
+
+	if (mapnamespace == MNS_SRB2KART)
+	{
+		switch (GETSECSPECIAL(sector->special, 3))
+		{
+			case 1: // SRB2kart: Spring Panel
+				if (!(sector->specialflags & SSF_REDPOGOSPRING) && (roversector || isTouching))
+					P_ProcessPogoSpring(player, (roversector || isTouching), SSPT_RED);
+				break;
+			case 3: // SRB2kart: Spring Panel (capped speed)
+				if (!(sector->specialflags & SSF_YELLOWPOGOSPRING) && (roversector || isTouching))
+					P_ProcessPogoSpring(player, (roversector || isTouching), SSPT_YELLOW);
+				break;
+		}
 	}
 
 	if (!udmf && mapnamespace == MNS_SRB2KART)
@@ -6084,7 +6103,7 @@ void P_PredCheckDashPanels(player_t *player)
 	// (mirrors MT_SNEAKERPANEL's own P_TryMove(panel, panel->x, panel->y) thinker in P_RunThinkers)
 	P_PredCheckSneakerPanelsAtPos(player->mo);
 
-	// 1. Terrain-based sneaker / waterrun panels (mirrors K_ProcessTerrainEffect)
+	// 1. Terrain-based sneaker / waterrun / spring panels (mirrors K_ProcessTerrainEffect)
 	if (player->mo->terrain && K_AffectingTerrainActive()
 		&& (panelcoltype == PANELCOL_CENTER || panelcoltype == PANELCOL_GRAZE))
 	{
@@ -6092,6 +6111,7 @@ void P_PredCheckDashPanels(player_t *player)
 			K_DoSneakerPanel(player, false);
 		if (player->mo->terrain->flags & TRF_WATERRUNPANEL)
 			K_DoSneakerPanel(player, true);
+		K_ProcessSpringTerrainEffect(player, player->mo->terrain);
 	}
 
 	originalsector = player->mo->subsector->sector;
@@ -6141,7 +6161,7 @@ void P_PredCheckDashPanels(player_t *player)
 		P_PredProcessSectorDashPanels(player, loopsector, NULL);
 	}
 
-	// 6. Hitbox / Graze dash panels (mirrors K_UpdatePanelGraze for sneaker/water panels only)
+	// 6. Hitbox / Graze dash & spring panels (mirrors K_UpdatePanelGraze)
 	if (player->panelgraze)
 		player->panelgraze--;
 
@@ -6150,7 +6170,7 @@ void P_PredCheckDashPanels(player_t *player)
 		grazespecials_t grazeflags = K_GetTouchingSectorTerrainFlags(
 			player->mo,
 			(TRF_SNEAKERPANEL | TRF_WATERRUNPANEL),
-			(SSF_WATERPANEL | SSF_SNEAKERPANEL));
+			(SSF_WATERPANEL | SSF_SNEAKERPANEL | SSF_REDPOGOSPRING | SSF_YELLOWPOGOSPRING));
 
 		if (grazeflags & GRS_WATERPANEL)
 		{
@@ -6164,6 +6184,30 @@ void P_PredCheckDashPanels(player_t *player)
 		{
 			if (panelcoltype == PANELCOL_HITBOX)
 				K_DoSneakerPanel(player, false);
+			else
+				player->panelgraze = 8;
+		}
+
+		if (grazeflags & GRS_POGOSRINGRED)
+		{
+			if (panelcoltype == PANELCOL_HITBOX)
+				P_ProcessPogoSpring(player, true, SSPT_RED);
+			else
+				player->panelgraze = 8;
+		}
+
+		if (grazeflags & GRS_POGOSRINGYELLOW)
+		{
+			if (panelcoltype == PANELCOL_HITBOX)
+				P_ProcessPogoSpring(player, true, SSPT_YELLOW);
+			else
+				player->panelgraze = 8;
+		}
+
+		if ((grazeflags & GRS_TERRAINSPRING) || (grazeflags & GRS_TERRAINPOGOSPRING))
+		{
+			if (panelcoltype == PANELCOL_HITBOX)
+				K_ProcessSpringTerrainEffect(player, player->mo->terrain);
 			else
 				player->panelgraze = 8;
 		}
