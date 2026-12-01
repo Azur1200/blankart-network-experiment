@@ -1525,15 +1525,13 @@ static void G_DoCameraTurn(ticcmd_t *cmd, int32_t realtics, uint8_t ssplayer, pl
 {
 	uint8_t viewnum = G_PartyPosition(g_localplayers[ssplayer-1]);
 	const player_t *turn_player = player;
+	dboolean spectating = (player->spectator || camera[ssplayer-1].freecam || objectplacing);
 
 	if (ssplayer == 1 && player == &players[consoleplayer])
 	{
 		const player_t *shadow = CL_PredGetTurnPlayer();
 		if (shadow != NULL)
-		{
 			turn_player = shadow;
-			cmd->flags |= TICCMD_PREDTURN;
-		}
 	}
 
 	if (turn_player->mo)
@@ -1544,7 +1542,10 @@ static void G_DoCameraTurn(ticcmd_t *cmd, int32_t realtics, uint8_t ssplayer, pl
 	if (P_CanPlayerTurn(turn_player, cmd))
 		localangle[viewnum] += (cmd->angle<<TICCMD_REDUCE);
 
-	cmd->angle = (int16_t)(localangle[viewnum] >> TICCMD_REDUCE);
+	if (spectating)
+		cmd->angle = (int16_t)(localangle[viewnum] >> TICCMD_REDUCE);
+	else
+		cmd->angle = 0; // Racing karts turn directly from relative cmd->turning (saves wire bytes & never fights bumps)
 }
 
 void G_BuildTiccmd(ticcmd_t *cmd, int32_t realtics, uint8_t ssplayer)
@@ -1778,8 +1779,17 @@ void G_BuildTiccmd(ticcmd_t *cmd, int32_t realtics, uint8_t ssplayer)
 			forward += (value * MAXPLMOVE) / JOYAXISRANGE;
 		}
 
-		if (player->sneakertimer || player->recoverydash)
-			forward = MAXPLMOVE;	// 50
+		{
+			const player_t *boost_p = player;
+			if (ssplayer == 1 && player == &players[consoleplayer])
+			{
+				const player_t *shadow = CL_PredGetTurnPlayer();
+				if (shadow != NULL)
+					boost_p = shadow;
+			}
+			if (boost_p->sneakertimer || boost_p->recoverydash)
+				forward = MAXPLMOVE;	// 50
+		}
 
 		value = G_PlayerInputAnalog(forplayer, gc_brake, false, DEADZONE_BUTTON);
 		if (value != 0)
@@ -1887,7 +1897,14 @@ void G_BuildTiccmd(ticcmd_t *cmd, int32_t realtics, uint8_t ssplayer)
 	*/
 	if (addedtogame && gamestate == GS_LEVEL)
 	{
+		const int16_t pre_lua_turning = cmd->turning;
+		const int16_t pre_lua_angle = cmd->angle;
+
 		LUA_HookTiccmd(player, cmd, HOOK(PlayerCmd));
+
+		// Preserve Blua PlayerCmd hooks that wrote cmd.angle instead of cmd.turning
+		if (!spectating && cmd->angle != pre_lua_angle && cmd->turning == pre_lua_turning)
+			cmd->turning = cmd->angle;
 
 		// Send leveltime when this tic was generated to the server for control lag calculations.
 		// Only do this when in a level. Also do this after the hook, so that it can't overwrite this.

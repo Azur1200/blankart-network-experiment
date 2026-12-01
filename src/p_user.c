@@ -2411,12 +2411,10 @@ static void P_UpdatePlayerAiming(player_t *player)
 //
 static void P_UpdatePlayerAngle(player_t *player)
 {
-	int16_t angle_diff, max_left_turn, max_right_turn;
-	dboolean add_delta = true;
 	ticcmd_t *cmd = &player->cmd;
 	angle_t anglechange = player->angleturn;
 
-	// Kart: store the current turn range for later use
+	// Kart: store the current turn range (used by spectator/Lua absolute-angle path)
 	if (P_CanPlayerTurn(player, cmd))
 	{
 		player->lturn_max[leveltime%MAXPREDICTTICS] = K_GetKartTurnValue(player, KART_FULLTURN)+1;
@@ -2424,52 +2422,55 @@ static void P_UpdatePlayerAngle(player_t *player)
 	} else {
 		player->lturn_max[leveltime%MAXPREDICTTICS] = player->rturn_max[leveltime%MAXPREDICTTICS] = 0;
 	}
-	
+
 	if ((gametypes[gametype]->rules & GTR_NOCOUNTDOWN) || LIKELY(leveltime >= starttime))
 	{
-		// KART: Don't directly apply angleturn! It may have been either A) forged by a malicious client, or B) not be a smooth turn due to a player dropping frames.
-		// Instead, turn the player only up to the amount they're supposed to turn accounting for latency. Allow exactly 1 extra turn unit to try to keep old replays synced.
-		angle_diff = cmd->angle - (player->mo->angle>>16);
-		if (cmd->flags & TICCMD_PREDTURN)
+		if (!player->spectator && !objectplacing && !(cmd->flags & TICCMD_ABSTURN))
 		{
-			// Custom client computed cmd->angle from its predicted local kart state for THIS tic.
-			max_left_turn = player->lturn_max[leveltime % MAXPREDICTTICS];
-			max_right_turn = player->rturn_max[leveltime % MAXPREDICTTICS];
+			// Clean relative steering directly from cmd->turning: identical on predicted shadow & server,
+			// never fights kart bumps, wall bounces, or packet drops with stale compass headings.
+			if (P_CanPlayerTurn(player, cmd))
+			{
+				const int16_t turn = CLAMP(cmd->turning, -KART_FULLTURN, KART_FULLTURN);
+				const int16_t delta = K_GetKartTurnValue(player, turn);
+				anglechange += ((angle_t)(int32_t)delta) << TICCMD_REDUCE;
+			}
 		}
 		else
 		{
-			max_left_turn = player->lturn_max[(leveltime + MAXPREDICTTICS - cmd->latency) % MAXPREDICTTICS];
-			max_right_turn = player->rturn_max[(leveltime + MAXPREDICTTICS - cmd->latency) % MAXPREDICTTICS];
-		}
+			// Spectators (mouse/gyro look) and Lua BotTiccmd absolute-angle overrides
+			int16_t angle_diff = cmd->angle - (player->mo->angle>>16);
+			int16_t max_left_turn = player->lturn_max[(leveltime + MAXPREDICTTICS - cmd->latency) % MAXPREDICTTICS];
+			int16_t max_right_turn = player->rturn_max[(leveltime + MAXPREDICTTICS - cmd->latency) % MAXPREDICTTICS];
+			dboolean add_delta = true;
 
-		//CONS_Printf("----------------\nangle diff: %d - turning options: %d to %d - ", angle_diff, max_left_turn, max_right_turn);
+			if (angle_diff > max_left_turn)
+				angle_diff = max_left_turn;
+			else if (angle_diff < max_right_turn)
+				angle_diff = max_right_turn;
+			else
+			{
+				anglechange = cmd->angle<<TICCMD_REDUCE;
+				add_delta = false;
+			}
 
-		if (angle_diff > max_left_turn)
-			angle_diff = max_left_turn;
-		else if (angle_diff < max_right_turn)
-			angle_diff = max_right_turn;
-		else
-		{
-			// Try to keep normal turning as accurate to 1.0.1 as possible to reduce replay desyncs.
-			anglechange = cmd->angle<<TICCMD_REDUCE;
-			add_delta = false;
-		}
-		//CONS_Printf("applied turn: %d\n", angle_diff);
-
-		if (add_delta) {
-			anglechange += angle_diff<<TICCMD_REDUCE;
-			anglechange &= ~0xFFFF; // Try to keep the turning somewhat similar to how it was before?
-			/*CONS_Printf("leftover turn (%s): %5d or %4d%%\n",
-							player_names[player-players],
-							(int16_t) (cmd->angle - (player->mo->angle>>TICCMD_REDUCE)),
-							(int16_t) (cmd->angle - (player->mo->angle>>TICCMD_REDUCE)) * 100 / (angle_diff ? angle_diff : 1));*/
+			if (add_delta)
+			{
+				anglechange += angle_diff<<TICCMD_REDUCE;
+				anglechange &= ~0xFFFF;
+			}
 		}
 	}
 
-
-	// CONS_Printf("Playerid:%d\n",p);
 	player->angleturn = anglechange;
 	player->mo->angle = player->angleturn;
+
+	// Keep local camera angle aligned when not driven by client-side movement prediction
+	if (!P_IsPredicting() && !player->spectator && P_IsMachineLocalPlayer(player))
+	{
+		if (!(player == &players[consoleplayer] && CL_PredIsDrivingCamera0()))
+			P_ForceLocalAngle(player, player->angleturn, true);
+	}
 
 	P_UpdatePlayerAiming(player);
 }
@@ -3391,6 +3392,12 @@ dboolean P_MoveChaseCamera(player_t *player, camera_t *thiscam, dboolean resetca
 	{
 		focusangle = mo->angle;
 		focusaiming = 0;
+	}
+	else if (CL_PredIsSteppingCamera0())
+	{
+		// Use the exact predicted shadow heading so chase camera tracks bumps & bounces cleanly
+		focusangle = mo->angle;
+		focusaiming = localaiming[num];
 	}
 	else if (P_IsMachineLocalPlayer(player))
 	{

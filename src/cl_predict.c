@@ -15,6 +15,7 @@
 #include "d_net.h"
 #include "i_net.h"
 #include "g_game.h"
+#include "f_finale.h"
 #include "p_tick.h"
 #include "p_local.h"
 #include "p_mobj.h"
@@ -60,7 +61,7 @@ static CV_PossibleValue_t cl_movement_debug_cons_t[] = {{0, "MIN"}, {2, "MAX"}, 
 static CV_PossibleValue_t cl_movement_selftest_cons_t[] = {{0, "MIN"}, {12, "MAX"}, {0, NULL}};
 
 consvar_t cv_cl_movement = CVAR_INIT("cl_movement", "On", CV_SAVE, CV_OnOff, NULL);
-consvar_t cv_cl_movement_maxtics = CVAR_INIT("cl_movement_maxtics", "8", CV_SAVE, cl_movement_maxtics_cons_t, NULL);
+consvar_t cv_cl_movement_maxtics = CVAR_INIT("cl_movement_maxtics", "12", CV_SAVE, cl_movement_maxtics_cons_t, NULL);
 consvar_t cv_cl_movement_smooth = CVAR_INIT("cl_movement_smooth", "On", CV_SAVE, CV_OnOff, NULL);
 consvar_t cv_cl_movement_smoothrate = CVAR_INIT("cl_movement_smoothrate", "35", CV_SAVE, cl_movement_smoothrate_cons_t, NULL);
 consvar_t cv_cl_netrepeatinput = CVAR_INIT("cl_netrepeatinput", "2", CV_SAVE, cl_netrepeatinput_cons_t, NULL);
@@ -244,9 +245,10 @@ dboolean CL_DecodeTiccmdDelta(ticcmd_t *out_cmd, const ticcmd_t *base, const uin
 // Server-side per-node native input queue & ACK state
 // =========================================================================
 
-#define CLPRED_SV_QUEUE_CAP      8
-#define CLPRED_SV_MAX_QUEUE      5
-#define CLPRED_SV_DRAIN_TICS     12
+#define CLPRED_SV_QUEUE_CAP      10
+#define CLPRED_SV_MAX_QUEUE      6
+#define CLPRED_SV_DRAIN_TICS     35
+#define CLPRED_SV_ADAPT_WINDOW   140
 
 typedef struct sv_pred_entry_s
 {
@@ -267,6 +269,15 @@ typedef struct sv_pred_node_s
 	uint8_t queue_len;
 	uint8_t high_queue_tics;
 
+	// Adaptive server-side jitter cushion & pacing target (0=clean/LAN, 1=normal internet, 2=jittery)
+	uint8_t target_qlen;
+	uint16_t window_tics;
+	uint16_t window_underruns;
+	uint32_t window_recov_base;
+	uint8_t window_min_q;
+	uint8_t window_max_q;
+	uint8_t clean_windows;
+
 	tic_t tic_ack_tic[BACKUPTICS];
 	uint32_t tic_ack_seq[BACKUPTICS];
 	dboolean tic_ack_valid[BACKUPTICS];
@@ -286,11 +297,15 @@ void SV_PredResetNode(int32_t node)
 	if (node < 0 || node >= MAXNETNODES)
 		return;
 	memset(&sv_pred[node], 0, sizeof(sv_pred[node]));
+	sv_pred[node].target_qlen = 1;
+	sv_pred[node].window_min_q = 255;
 }
 
 void SV_PredResetAll(void)
 {
-	memset(sv_pred, 0, sizeof(sv_pred));
+	int32_t n;
+	for (n = 0; n < MAXNETNODES; n++)
+		SV_PredResetNode(n);
 }
 
 void SV_PredFlushAllQueues(void)
@@ -303,6 +318,11 @@ void SV_PredFlushAllQueues(void)
 		sv_pred[n].queue_len = 0;
 		sv_pred[n].high_queue_tics = 0;
 		sv_pred[n].last_underrun = false;
+		sv_pred[n].window_tics = 0;
+		sv_pred[n].window_underruns = 0;
+		sv_pred[n].window_recov_base = sv_pred[n].cmds_recovered;
+		sv_pred[n].window_min_q = 255;
+		sv_pred[n].window_max_q = 0;
 	}
 }
 
@@ -419,6 +439,7 @@ void SV_PredPopPlayerCmd(int32_t node, tic_t tic, ticcmd_t *out_cmd)
 {
 	sv_pred_node_t *pn;
 	uint32_t slot;
+	uint8_t pre_q, hard_cap, drain_thresh;
 
 	if (node <= 0 || node >= MAXNETNODES || !out_cmd)
 		return;
@@ -427,18 +448,26 @@ void SV_PredPopPlayerCmd(int32_t node, tic_t tic, ticcmd_t *out_cmd)
 	if (!pn->enabled || !pn->used_pred_cmd)
 		return;
 
+	pre_q = pn->queue_len;
+	if (pre_q < pn->window_min_q)
+		pn->window_min_q = pre_q;
+	if (pre_q > pn->window_max_q)
+		pn->window_max_q = pre_q;
+
+	hard_cap = (uint8_t)(pn->target_qlen + 4);
+	drain_thresh = (uint8_t)(pn->target_qlen + 3);
+
 	if (pn->queue_len > 0)
 	{
-		// Maintain a 1-tic post-pop jitter/loss cushion (queue_len == 2 before pop)
-		// so +-14ms jitter or single dropped packets recovered via cl_netrepeatinput
-		// cause zero underruns and zero reconciliations. Hard ceiling: 2 post-pop tics.
-		while (pn->queue_len > 3)
+		// Smooth client clock pacing normally keeps post-pop queue_len == target_qlen
+		// without ever dropping an input; keep a gentle safety ceiling only for bursts.
+		while (pn->queue_len > hard_cap)
 		{
 			SV_PredQueueShiftOldest(pn);
 			pn->trimmed++;
 		}
 
-		if (pn->queue_len >= 3)
+		if (pn->queue_len >= drain_thresh)
 		{
 			pn->high_queue_tics++;
 			if (pn->high_queue_tics >= CLPRED_SV_DRAIN_TICS)
@@ -466,6 +495,44 @@ void SV_PredPopPlayerCmd(int32_t node, tic_t tic, ticcmd_t *out_cmd)
 		out_cmd->flags &= ~TICCMD_RECEIVED;
 		pn->last_underrun = true;
 		pn->underruns++;
+		pn->window_underruns++;
+	}
+
+	// Adapt target post-pop jitter cushion every ~4s (0=clean/LAN, 1=normal Internet, 2=jittery)
+	pn->window_tics++;
+	if (pn->window_tics >= CLPRED_SV_ADAPT_WINDOW)
+	{
+		uint32_t recov_delta = pn->cmds_recovered - pn->window_recov_base;
+
+		if (pn->window_underruns >= 2)
+		{
+			if (pn->target_qlen < 2)
+				pn->target_qlen++;
+			pn->clean_windows = 0;
+		}
+		else if (pn->window_underruns == 0
+			&& ((pn->target_qlen >= 2 && pn->window_min_q >= 2)
+				|| (pn->target_qlen == 1 && recov_delta == 0
+					&& pn->window_max_q >= pn->window_min_q
+					&& (pn->window_max_q - pn->window_min_q) <= 1)))
+		{
+			pn->clean_windows++;
+			if (pn->clean_windows >= 2 && pn->target_qlen > 0)
+			{
+				pn->target_qlen--;
+				pn->clean_windows = 0;
+			}
+		}
+		else
+		{
+			pn->clean_windows = 0;
+		}
+
+		pn->window_tics = 0;
+		pn->window_underruns = 0;
+		pn->window_recov_base = pn->cmds_recovered;
+		pn->window_min_q = 255;
+		pn->window_max_q = 0;
 	}
 
 	slot = tic % BACKUPTICS;
@@ -475,19 +542,32 @@ void SV_PredPopPlayerCmd(int32_t node, tic_t tic, ticcmd_t *out_cmd)
 
 	if (cv_cl_movement_debug.value >= 2 && (tic % TICRATE) == 0)
 	{
-		CONS_Printf("[SV_PRED] node=%d tic=%u exec_seq=%u recv_seq=%u qlen=%u pkts=%u queued=%u recov=%u under=%u trim=%u\n",
-			node, tic, pn->last_exec_seq, pn->last_recv_seq, pn->queue_len,
+		CONS_Printf("[SV_PRED] node=%d tic=%u exec_seq=%u recv_seq=%u qlen=%u tgt=%u pkts=%u queued=%u recov=%u under=%u trim=%u\n",
+			node, tic, pn->last_exec_seq, pn->last_recv_seq, pn->queue_len, pn->target_qlen,
 			pn->packets_recv, pn->cmds_queued, pn->cmds_recovered, pn->underruns, pn->trimmed);
 	}
 }
 
 uint8_t SV_PredGetAckFlags(int32_t node)
 {
+	const sv_pred_node_t *pn;
+	uint8_t flags, q, tgt;
+
 	if (node <= 0 || node >= MAXNETNODES)
 		return 0;
-	if (!sv_pred[node].enabled || !sv_pred[node].used_pred_cmd)
+	pn = &sv_pred[node];
+	if (!pn->enabled || !pn->used_pred_cmd)
 		return 0;
-	return sv_pred[node].last_underrun ? CLPRED_ACKF_UNDERRUN : 0;
+
+	q = (pn->queue_len > 7) ? 7 : pn->queue_len;
+	tgt = (pn->target_qlen > 3) ? 3 : pn->target_qlen;
+
+	flags = CLPRED_ACKF_PACING;
+	if (pn->last_underrun)
+		flags |= CLPRED_ACKF_UNDERRUN;
+	flags |= (uint8_t)((q << CLPRED_ACKF_QLEN_SHIFT) & CLPRED_ACKF_QLEN_MASK);
+	flags |= (uint8_t)((tgt << CLPRED_ACKF_TGT_SHIFT) & CLPRED_ACKF_TGT_MASK);
+	return flags;
 }
 
 uint32_t SV_PredGetAckSeqForTic(int32_t node, tic_t tic)
@@ -549,6 +629,14 @@ typedef struct cl_pred_pose_s
 	subsector_t *subsector;
 } cl_pred_pose_t;
 
+#define CLPRED_SEQ_SLOTS 4
+
+typedef struct cl_pred_seq_cue_s
+{
+	uint32_t seq;
+	int32_t  tag;
+} cl_pred_seq_cue_t;
+
 typedef struct cl_pred_attached_s
 {
 	mobj_t *mo;
@@ -561,7 +649,16 @@ typedef struct cl_pred_state_s
 	uint32_t proto_start_seq;
 	uint32_t last_sent_seq;
 	uint32_t confirmed_seq;
+	uint32_t cur_confirmed_seq; // exact ack_seq currently executing inside G_Ticker
 	tic_t last_leveltime;
+	dboolean confirmed_dirty;   // true whenever >= 1 confirmed tic ran since last CL_PredOnLocalTic
+	tic_t last_debug_log_tic;
+
+	// Adaptive server-driven input clock pacing
+	dboolean pacing_valid;
+	uint8_t sv_last_qlen;
+	uint8_t sv_target_qlen;
+	double pacing_err_ema;
 
 	// Transmit history (newest at index 0) for redundant input repeat
 	cl_pred_tx_t tx_history[CLPRED_MAX_CMDS];
@@ -571,7 +668,7 @@ typedef struct cl_pred_state_s
 	cl_pred_cmd_t queue[CLPRED_QUEUE_CAP];
 	uint32_t queue_len;
 
-	// Exact server-tic -> ack_seq ring populated by PT_PREDACK
+	// Exact server-tic -> ack_seq ring populated by inline ACKs in PT_SERVERTICS
 	tic_t tic_ack_tic[BACKUPTICS];
 	uint32_t tic_ack_seq[BACKUPTICS];
 	dboolean tic_ack_valid[BACKUPTICS];
@@ -610,35 +707,36 @@ typedef struct cl_pred_state_s
 	uint32_t smooth_snaps;
 	fixed_t max_reconcile_xy;
 
-	// Instant drift spark tier audio cue state
+	// Instant drift spark tier audio cue state (exact seq-matched)
 	uint8_t drift_sound_stage;
-	uint8_t drift_sound_suppress_stage;
-	tic_t drift_sound_suppress_until;
+	cl_pred_seq_cue_t drift_cues[CLPRED_SEQ_SLOTS];
 
-	// Instant wall-bonk & 1B kart-bump audio + 3D visual burst state (suppresses late confirmed MT_BUMP behind kart)
+	// Instant wall-bonk & kart-bump audio + 3D visual burst state (exact seq-matched)
 	uint16_t prev_shadow_bumpunstuck;
 	uint32_t shadow_kart_overlap_cur;
 	uint32_t prev_shadow_kart_overlap;
 	dboolean recording_kart_bump;
+	uint32_t recording_step_seq;
 	dboolean shadow_kart_new_bump;
+	uint32_t shadow_kart_bump_seq;
 	fixed_t shadow_kart_bump_x;
 	fixed_t shadow_kart_bump_y;
 	fixed_t shadow_kart_bump_z;
 	dboolean shadow_kart_bump_bubble;
-	tic_t wall_bump_suppress_until;
+	cl_pred_seq_cue_t bump_sound_cues[CLPRED_SEQ_SLOTS];
+	cl_pred_seq_cue_t bump_vfx_cues[CLPRED_SEQ_SLOTS];
 	uint8_t bump_fx_tics;
 	fixed_t bump_fx_x;
 	fixed_t bump_fx_y;
 	fixed_t bump_fx_z;
 	fixed_t bump_fx_scale;
 
-	// Instant sneaker / dash-panel boost sound & client visual flare cue state
+	// Instant sneaker / dash-panel boost sound & client visual flare cue state (exact seq-matched)
 	tic_t prev_shadow_sneakertimer;
-	tic_t sneaker_sound_suppress_until;
+	cl_pred_seq_cue_t sneaker_cues[CLPRED_SEQ_SLOTS];
 	uint8_t boost_flare_tics;
 	uint8_t boost_flare_age;
 	uint8_t boost_dust_tics;
-	tic_t boost_dust_suppress_until;
 	fixed_t boost_dust_x[2];
 	fixed_t boost_dust_y[2];
 	fixed_t boost_dust_z[2];
@@ -646,16 +744,15 @@ typedef struct cl_pred_state_s
 	fixed_t boost_dust_my[2];
 	fixed_t boost_dust_scale;
 
-	// Instant self-physics item audio & client-only Super Ring VFX (5A)
+	// Instant self-physics item audio & client-only Super Ring VFX (exact seq-matched)
 	uint8_t prev_shadow_pogospring;
 	uint16_t prev_shadow_ringboost;
 	uint16_t prev_shadow_flamestore;
 	tic_t prev_shadow_bubbleboost;
 	int16_t prev_shadow_growshrink;
-	sfxenum_t self_item_suppress_sfx;
-	tic_t self_item_suppress_until;
+	cl_pred_seq_cue_t self_item_cues[CLPRED_SEQ_SLOTS];
+	cl_pred_seq_cue_t dust_vfx_cues[CLPRED_SEQ_SLOTS];
 	uint8_t superring_fx_tics;
-	tic_t superring_fx_suppress_until;
 	fixed_t superring_dust_x[2];
 	fixed_t superring_dust_y[2];
 	fixed_t superring_dust_z[2];
@@ -663,27 +760,28 @@ typedef struct cl_pred_state_s
 	fixed_t superring_dust_my[2];
 	fixed_t superring_dust_scale;
 
-	// Instant lap / finish-line sound cue state
+	// Instant lap / finish-line sound cue state (exact seq-matched)
 	uint8_t prev_shadow_laps;
-	uint8_t lap_sound_suppress_lap;
-	tic_t lap_sound_suppress_until;
+	cl_pred_seq_cue_t lap_cues[CLPRED_SEQ_SLOTS];
 
-	// Extrapolated item, grown-orbi, proximity-mine & item-box pickup cue state
+	// Extrapolated item, grown-orbi, proximity-mine & item-box pickup cue state (exact seq-matched)
 	uint8_t shadow_item_hit;
 	uint8_t prev_shadow_item_hit;
+	uint32_t shadow_item_hit_seq;
 	fixed_t shadow_item_hit_x;
 	fixed_t shadow_item_hit_y;
 	fixed_t shadow_item_hit_z;
-	tic_t item_hit_suppress_until;
-	tic_t mine_sound_suppress_until;
+	cl_pred_seq_cue_t item_hit_cues[CLPRED_SEQ_SLOTS];
+	cl_pred_seq_cue_t mine_cues[CLPRED_SEQ_SLOTS];
 	mobj_t *shadow_itembox_hit;
-	tic_t itembox_sound_suppress_until;
+	uint32_t shadow_itembox_seq;
+	cl_pred_seq_cue_t itembox_cues[CLPRED_SEQ_SLOTS];
 
 #define CLPRED_MAX_BROKEN_BOXES    8
 	struct
 	{
 		const mobj_t *mo;
-		tic_t expire_tic;
+		uint32_t seq;
 	} broken_boxes[CLPRED_MAX_BROKEN_BOXES];
 
 	// Per-frame cache of attached VFX & held/orbiting items for cross-sector rendering
@@ -698,8 +796,8 @@ typedef struct cl_pred_state_s
 #define CLPRED_MAX_LAUNCH_ITEMS    16
 #define CLPRED_MAX_NEAR_BOXES      24
 #define CLPRED_EXTRAP_STEPS        16
-#define CLPRED_MAX_EXTRAP_PLAYERS  8
-#define CLPRED_MAX_RIVAL_ATTACHED  160
+#define CLPRED_MAX_EXTRAP_PLAYERS  12
+#define CLPRED_MAX_RIVAL_ATTACHED  224
 	struct
 	{
 		mobj_t *mo;
@@ -792,17 +890,108 @@ typedef struct cl_pred_state_s
 static cl_pred_state_t cl_pred;
 
 static dboolean CL_PredIsPlayerEligible(const player_t *p);
-static void CL_PredRefreshShadowPhysics(void);
+static void CL_PredRefreshShadowPhysics(dboolean capture_recon, uint32_t recon_steps, cl_pred_pose_t *out_recon_pose);
 static void CL_PredUpdateExtrapItems(void);
-static void CL_PredUpdateExtrapPlayers(void);
-static void CL_PredReconcileExtrapPlayers(void);
+static void CL_PredUpdateExtrapPlayers(dboolean do_reconcile, uint32_t recon_n);
 static uint8_t CL_PredCheckShadowItemImpact(player_t *player, uint32_t step_idx,
 	fixed_t *out_hit_x, fixed_t *out_hit_y, fixed_t *out_hit_z, mobj_t **out_hit_box);
+
+// Exact seq-matched audio/VFX suppression helpers (replaces fuzzy wall-clock timers)
+static void CL_PredSeqCueAdd(cl_pred_seq_cue_t *slots, uint32_t count, uint32_t seq, int32_t tag)
+{
+	uint32_t i, best = 0;
+
+	if (seq == 0)
+		return;
+
+	for (i = 0; i < count; i++)
+	{
+		if (slots[i].seq == 0)
+		{
+			best = i;
+			break;
+		}
+		if (SeqAfter(slots[best].seq, slots[i].seq))
+			best = i;
+	}
+
+	slots[best].seq = seq;
+	slots[best].tag = tag;
+}
+
+static dboolean CL_PredSeqCueMatch(cl_pred_seq_cue_t *slots, uint32_t count,
+	uint32_t cur_seq, int32_t tag, dboolean check_tag,
+	uint32_t before_tol, uint32_t after_tol, dboolean consume)
+{
+	uint32_t i;
+
+	if (cur_seq == 0)
+		return false;
+
+	for (i = 0; i < count; i++)
+	{
+		int32_t diff;
+		if (slots[i].seq == 0)
+			continue;
+
+		diff = (int32_t)(cur_seq - slots[i].seq);
+		if (diff > (int32_t)after_tol)
+		{
+			slots[i].seq = 0;
+			continue;
+		}
+		if (diff >= -(int32_t)before_tol)
+		{
+			if (!check_tag || slots[i].tag == tag)
+			{
+				if (consume)
+					slots[i].seq = 0;
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+
+static dboolean CL_PredSeqCueActiveAtSpawn(cl_pred_seq_cue_t *slots, uint32_t count,
+	uint32_t confirmed_seq, tic_t mobj_age, uint32_t before_tol, uint32_t after_tol, uint32_t max_age)
+{
+	uint32_t i, spawn_seq;
+
+	if (confirmed_seq == 0 || mobj_age > max_age)
+		return false;
+
+	spawn_seq = (confirmed_seq > mobj_age) ? (confirmed_seq - mobj_age) : 0;
+	if (spawn_seq == 0)
+		return false;
+
+	for (i = 0; i < count; i++)
+	{
+		int32_t age_diff, sp_diff;
+		if (slots[i].seq == 0)
+			continue;
+
+		age_diff = (int32_t)(confirmed_seq - slots[i].seq);
+		if (age_diff > (int32_t)(after_tol + max_age + 4))
+		{
+			slots[i].seq = 0;
+			continue;
+		}
+
+		sp_diff = (int32_t)(spawn_seq - slots[i].seq);
+		if (sp_diff >= -(int32_t)before_tol && sp_diff <= (int32_t)after_tol)
+			return true;
+	}
+
+	return false;
+}
 
 static void CL_PredResetVisualState(void)
 {
 	cl_pred.shadow_valid = false;
 	cl_pred.predicted_tics = 0;
+	cl_pred.confirmed_dirty = false;
 	cl_pred.last_delta_xy = 0;
 	cl_pred.last_delta_z = 0;
 	cl_pred.last_delta_angle = 0;
@@ -815,39 +1004,40 @@ static void CL_PredResetVisualState(void)
 	cl_pred.smooth_err_angle = 0;
 	cl_pred.smooth_err_drawangle = 0;
 	cl_pred.drift_sound_stage = 0;
-	cl_pred.drift_sound_suppress_stage = 0;
-	cl_pred.drift_sound_suppress_until = 0;
+	memset(cl_pred.drift_cues, 0, sizeof(cl_pred.drift_cues));
 	cl_pred.prev_shadow_bumpunstuck = 0;
 	cl_pred.shadow_kart_overlap_cur = 0;
 	cl_pred.prev_shadow_kart_overlap = 0;
 	cl_pred.recording_kart_bump = false;
+	cl_pred.recording_step_seq = 0;
 	cl_pred.shadow_kart_new_bump = false;
-	cl_pred.wall_bump_suppress_until = 0;
+	cl_pred.shadow_kart_bump_seq = 0;
+	memset(cl_pred.bump_sound_cues, 0, sizeof(cl_pred.bump_sound_cues));
+	memset(cl_pred.bump_vfx_cues, 0, sizeof(cl_pred.bump_vfx_cues));
 	cl_pred.bump_fx_tics = 0;
 	cl_pred.prev_shadow_sneakertimer = 0;
-	cl_pred.sneaker_sound_suppress_until = 0;
+	memset(cl_pred.sneaker_cues, 0, sizeof(cl_pred.sneaker_cues));
 	cl_pred.boost_flare_tics = 0;
 	cl_pred.boost_flare_age = 0;
 	cl_pred.boost_dust_tics = 0;
-	cl_pred.boost_dust_suppress_until = 0;
 	cl_pred.prev_shadow_pogospring = 0;
 	cl_pred.prev_shadow_ringboost = 0;
 	cl_pred.prev_shadow_flamestore = 0;
 	cl_pred.prev_shadow_bubbleboost = 0;
 	cl_pred.prev_shadow_growshrink = 0;
-	cl_pred.self_item_suppress_sfx = sfx_None;
-	cl_pred.self_item_suppress_until = 0;
+	memset(cl_pred.self_item_cues, 0, sizeof(cl_pred.self_item_cues));
+	memset(cl_pred.dust_vfx_cues, 0, sizeof(cl_pred.dust_vfx_cues));
 	cl_pred.superring_fx_tics = 0;
-	cl_pred.superring_fx_suppress_until = 0;
 	cl_pred.prev_shadow_laps = (playeringame[consoleplayer] ? players[consoleplayer].laps : 0);
-	cl_pred.lap_sound_suppress_lap = 0;
-	cl_pred.lap_sound_suppress_until = 0;
+	memset(cl_pred.lap_cues, 0, sizeof(cl_pred.lap_cues));
 	cl_pred.shadow_item_hit = CLPRED_HIT_NONE;
 	cl_pred.prev_shadow_item_hit = CLPRED_HIT_NONE;
-	cl_pred.item_hit_suppress_until = 0;
-	cl_pred.mine_sound_suppress_until = 0;
+	cl_pred.shadow_item_hit_seq = 0;
+	memset(cl_pred.item_hit_cues, 0, sizeof(cl_pred.item_hit_cues));
+	memset(cl_pred.mine_cues, 0, sizeof(cl_pred.mine_cues));
 	cl_pred.shadow_itembox_hit = NULL;
-	cl_pred.itembox_sound_suppress_until = 0;
+	cl_pred.shadow_itembox_seq = 0;
+	memset(cl_pred.itembox_cues, 0, sizeof(cl_pred.itembox_cues));
 	memset(cl_pred.broken_boxes, 0, sizeof(cl_pred.broken_boxes));
 	cl_pred.attached_count = 0;
 	cl_pred.extrap_count = 0;
@@ -873,6 +1063,8 @@ void CL_PredResetState(void)
 {
 	cl_pred.queue_len = 0;
 	cl_pred.last_leveltime = 0;
+	cl_pred.pacing_valid = false;
+	cl_pred.pacing_err_ema = 0.0;
 	CL_PredResetVisualState();
 }
 
@@ -897,6 +1089,53 @@ void CL_PredRecordInlineAckFlags(uint8_t flags)
 	cl_pred.ack_packets_recv++;
 	if (flags & CLPRED_ACKF_UNDERRUN)
 		cl_pred.server_underrun_flags++;
+
+	if (flags & CLPRED_ACKF_PACING)
+	{
+		uint8_t sv_q = (uint8_t)((flags & CLPRED_ACKF_QLEN_MASK) >> CLPRED_ACKF_QLEN_SHIFT);
+		uint8_t sv_tgt = (uint8_t)((flags & CLPRED_ACKF_TGT_MASK) >> CLPRED_ACKF_TGT_SHIFT);
+		double err = (double)sv_q - (double)sv_tgt;
+
+		if (flags & CLPRED_ACKF_UNDERRUN)
+			err = min(err, -1.0);
+
+		cl_pred.sv_last_qlen = sv_q;
+		cl_pred.sv_target_qlen = sv_tgt;
+		if (!cl_pred.pacing_valid)
+			cl_pred.pacing_err_ema = err;
+		else
+			cl_pred.pacing_err_ema = (0.85 * cl_pred.pacing_err_ema) + (0.15 * err);
+		cl_pred.pacing_valid = true;
+	}
+}
+
+fixed_t CL_PredGetPacingTimescale(fixed_t base_timescale)
+{
+	double adj = 0.0;
+
+	if (!client || !netgame || demo.playback || splitscreen
+		|| gamestate != GS_LEVEL || WipeInAction
+		|| !cv_cl_movement.value || !cl_pred.pacing_valid || leveltime < 5)
+	{
+		return base_timescale;
+	}
+
+	if (cl_pred.pacing_err_ema > 0.35)
+	{
+		// Inputs arriving slightly early: gently slow tick cadence (-0.8%..-2.0%) so server never drops inputs
+		adj = -min(0.020, 0.008 + (cl_pred.pacing_err_ema - 0.35) * 0.010);
+	}
+	else if (cl_pred.pacing_err_ema < -0.25)
+	{
+		// Inputs running lean/underrunning: gently speed tick cadence (+0.8%..+2.0%) to rebuild target cushion
+		adj = min(0.020, 0.008 + (-0.25 - cl_pred.pacing_err_ema) * 0.012);
+	}
+	else
+	{
+		return base_timescale;
+	}
+
+	return (fixed_t)llround((double)base_timescale * (1.0 + adj));
 }
 
 void CL_PredOnSplitscreenFallback(void)
@@ -930,10 +1169,7 @@ uint32_t CL_PredRecordOutgoingCmd(const ticcmd_t *cmd)
 	if (cl_pred.tx_count < CLPRED_MAX_CMDS)
 		cl_pred.tx_count++;
 
-	// Push into prediction queue during active gameplay.
-	// Only refresh shadow physics here (NOT visual pose_old/pose_new or camera[0]),
-	// so mid-frame NetUpdate() calls (e.g. inside HWR_RenderPlayerView) never jitter rendering,
-	// while G_DoCameraTurn always reads the latest shadow state even across multi-tic catch-up.
+	// Queue unconfirmed command; shadow replay runs once per frame inside CL_PredOnLocalTic()
 	if (gamestate == GS_LEVEL && addedtogame && playeringame[consoleplayer] && leveltime >= 1)
 	{
 		if (cl_pred.queue_len >= CLPRED_QUEUE_CAP)
@@ -950,8 +1186,6 @@ uint32_t CL_PredRecordOutgoingCmd(const ticcmd_t *cmd)
 
 		if (cl_pred.queue_len > cl_pred.max_in_flight)
 			cl_pred.max_in_flight = cl_pred.queue_len;
-
-		CL_PredRefreshShadowPhysics();
 	}
 
 	return seq;
@@ -1070,6 +1304,8 @@ static void CL_PredDetachShadowMobj(mobj_t *mo, player_t *owner)
 	mo->player = owner;
 }
 
+static void CL_PredCapturePose(const player_t *p, const mobj_t *mo, cl_pred_pose_t *out);
+
 static void CL_PredReplayOnConsolePlayer(
 	const player_t *base_player,
 	const mobj_t *base_mo,
@@ -1077,15 +1313,20 @@ static void CL_PredReplayOnConsolePlayer(
 	int32_t init_sec_count,
 	tic_t start_leveltime,
 	const ticcmd_t *cmds,
+	const uint32_t *cmd_seqs,
 	uint32_t count,
 	dboolean allow_dynamic_extrap,
+	uint32_t recon_steps,
+	cl_pred_pose_t *out_recon_pose,
 	player_t *out_player,
 	mobj_t *out_mo,
 	uint8_t *out_hit_item,
+	uint32_t *out_hit_seq,
 	fixed_t *out_hit_x,
 	fixed_t *out_hit_y,
 	fixed_t *out_hit_z,
-	mobj_t **out_hit_box)
+	mobj_t **out_hit_box,
+	uint32_t *out_box_seq)
 {
 	player_t saved_player;
 	mobj_t work_mo;
@@ -1094,8 +1335,10 @@ static void CL_PredReplayOnConsolePlayer(
 	uint32_t k;
 	int32_t c;
 	uint8_t hit_item = CLPRED_HIT_NONE;
+	uint32_t hit_seq = 0;
 	fixed_t hit_x = 0, hit_y = 0, hit_z = 0;
 	mobj_t *hit_box = NULL;
+	uint32_t box_seq = 0;
 
 	I_Assert(!cl_pred_active_flag);
 	I_Assert(base_player != NULL && base_mo != NULL && out_player != NULL && out_mo != NULL);
@@ -1120,11 +1363,16 @@ static void CL_PredReplayOnConsolePlayer(
 	CL_PredDetachShadowMobj(&work_mo, &players[consoleplayer]);
 	players[consoleplayer].mo = &work_mo;
 
+	if (out_recon_pose && recon_steps == 0)
+		CL_PredCapturePose(&players[consoleplayer], &work_mo, out_recon_pose);
+
 	for (k = 0; k < count; k++)
 	{
 		ticcmd_t *pcmd = &players[consoleplayer].cmd;
 		fixed_t prev_x = work_mo.x, prev_y = work_mo.y;
+		uint32_t step_seq = cmd_seqs ? cmd_seqs[k] : 0;
 		leveltime = start_leveltime + k;
+		cl_pred.recording_step_seq = step_seq;
 
 		*pcmd = cmds[k];
 		pcmd->latency = min(((leveltime & TICCMD_LATENCYMASK) - pcmd->latency) & TICCMD_LATENCYMASK, MAXPREDICTTICS - 1);
@@ -1143,12 +1391,16 @@ static void CL_PredReplayOnConsolePlayer(
 			if (step_hit > hit_item)
 			{
 				hit_item = step_hit;
+				hit_seq = step_seq;
 				hit_x = shx;
 				hit_y = shy;
 				hit_z = shz;
 			}
 			if (sbox && !hit_box)
+			{
 				hit_box = sbox;
+				box_seq = step_seq;
+			}
 		}
 
 		// Mirror P_PlayerAfterThink physics tail (SECTORSPECIALSAFTERTHINK order)
@@ -1167,7 +1419,11 @@ static void CL_PredReplayOnConsolePlayer(
 		P_PredCheckFinishLine(&players[consoleplayer], prev_x, prev_y);
 
 		players[consoleplayer].oldcmd = *pcmd;
+
+		if (out_recon_pose && (k + 1) == recon_steps)
+			CL_PredCapturePose(&players[consoleplayer], &work_mo, out_recon_pose);
 	}
+	cl_pred.recording_step_seq = 0;
 
 	*out_player = players[consoleplayer];
 	*out_mo = work_mo;
@@ -1175,6 +1431,8 @@ static void CL_PredReplayOnConsolePlayer(
 	out_mo->player = out_player;
 	if (out_hit_item)
 		*out_hit_item = hit_item;
+	if (out_hit_seq)
+		*out_hit_seq = hit_seq;
 	if (out_hit_x)
 		*out_hit_x = hit_x;
 	if (out_hit_y)
@@ -1183,6 +1441,8 @@ static void CL_PredReplayOnConsolePlayer(
 		*out_hit_z = hit_z;
 	if (out_hit_box)
 		*out_hit_box = hit_box;
+	if (out_box_seq)
+		*out_box_seq = box_seq;
 
 	P_PredPopMapState();
 	cl_pred_active_flag = false;
@@ -1238,13 +1498,15 @@ static void CL_PredCapturePose(const player_t *p, const mobj_t *mo, cl_pred_pose
 	out->subsector = mo->subsector;
 }
 
-// Replays shadow_player / shadow_mo from confirmed state + current queue.
-// Does NOT mutate pose_old / pose_new or camera[0].
-static void CL_PredRefreshShadowPhysics(void)
+// Single-pass shadow physics replay from confirmed state + current queue.
+// When capture_recon is true, also captures the intermediate pose at recon_steps
+// in the exact same loop so reconciliation requires zero extra replays.
+static void CL_PredRefreshShadowPhysics(dboolean capture_recon, uint32_t recon_steps, cl_pred_pose_t *out_recon_pose)
 {
 	const player_t *p;
 	uint32_t maxtics, n, i;
 	ticcmd_t cmds[CLPRED_QUEUE_CAP];
+	uint32_t cmd_seqs[CLPRED_QUEUE_CAP];
 
 	if (!client || !netgame || demo.playback || splitscreen
 		|| !cv_cl_movement.value || cv_cl_movement_maxtics.value <= 0
@@ -1266,6 +1528,9 @@ static void CL_PredRefreshShadowPhysics(void)
 	if (n > CLPRED_QUEUE_CAP)
 		n = CLPRED_QUEUE_CAP;
 
+	if (recon_steps > n)
+		recon_steps = n;
+
 	if (n == 0)
 	{
 		cl_pred.shadow_player = *p;
@@ -1274,26 +1539,37 @@ static void CL_PredRefreshShadowPhysics(void)
 		cl_pred.shadow_player.mo = &cl_pred.shadow_mo;
 		cl_pred.shadow_valid = true;
 		cl_pred.shadow_item_hit = CLPRED_HIT_NONE;
+		cl_pred.shadow_item_hit_seq = 0;
 		cl_pred.shadow_itembox_hit = NULL;
+		cl_pred.shadow_itembox_seq = 0;
 		cl_pred.shadow_kart_overlap_cur = 0;
 		cl_pred.shadow_kart_new_bump = false;
+		cl_pred.shadow_kart_bump_seq = 0;
 		cl_pred.predicted_tics = 0;
 		cl_pred.last_delta_xy = 0;
 		cl_pred.last_delta_z = 0;
 		cl_pred.last_delta_angle = 0;
+		if (capture_recon && out_recon_pose)
+			CL_PredCapturePose(&cl_pred.shadow_player, &cl_pred.shadow_mo, out_recon_pose);
 		return;
 	}
 
 	for (i = 0; i < n; i++)
+	{
 		cmds[i] = cl_pred.queue[i].cmd;
+		cmd_seqs[i] = cl_pred.queue[i].seq;
+	}
 
 	cl_pred.shadow_kart_overlap_cur = 0;
 	cl_pred.shadow_kart_new_bump = false;
+	cl_pred.shadow_kart_bump_seq = 0;
 	cl_pred.recording_kart_bump = true;
-	CL_PredReplayOnConsolePlayer(p, p->mo, NULL, 0, leveltime, cmds, n, true,
-		&cl_pred.shadow_player, &cl_pred.shadow_mo, &cl_pred.shadow_item_hit,
+	CL_PredReplayOnConsolePlayer(p, p->mo, NULL, 0, leveltime, cmds, cmd_seqs, n, true,
+		recon_steps, capture_recon ? out_recon_pose : NULL,
+		&cl_pred.shadow_player, &cl_pred.shadow_mo,
+		&cl_pred.shadow_item_hit, &cl_pred.shadow_item_hit_seq,
 		&cl_pred.shadow_item_hit_x, &cl_pred.shadow_item_hit_y, &cl_pred.shadow_item_hit_z,
-		&cl_pred.shadow_itembox_hit);
+		&cl_pred.shadow_itembox_hit, &cl_pred.shadow_itembox_seq);
 	cl_pred.recording_kart_bump = false;
 
 	cl_pred.shadow_valid = true;
@@ -1304,60 +1580,19 @@ static void CL_PredRefreshShadowPhysics(void)
 	cl_pred.last_delta_angle = (angle_t)abs((int32_t)(cl_pred.shadow_mo.angle - p->mo->angle));
 }
 
-// Reconcile the currently rendered visual pose (at horizon cl_pred.last_head_seq)
-// against freshly confirmed authoritative state without advancing the visual tick.
-static void CL_PredReconcileAtCurrentHorizon(const player_t *p)
+// Reconcile visual pose_new against freshly confirmed recon_pose (captured in single-pass replay).
+static void CL_PredApplyReconcilePose(const player_t *p, const cl_pred_pose_t *recon_pose)
 {
-	uint32_t maxtics, recon_n = 0, i;
-	ticcmd_t cmds[CLPRED_QUEUE_CAP];
-	player_t recon_p;
-	mobj_t recon_mo;
-	cl_pred_pose_t recon_pose;
 	dboolean force_snap;
 
-	if (!cl_pred.pose_new.valid || !cv_cl_movement.value || cv_cl_movement_maxtics.value <= 0)
+	if (!cl_pred.pose_new.valid || !recon_pose || !recon_pose->valid)
 		return;
 
-	maxtics = (uint32_t)cv_cl_movement_maxtics.value;
-	if (maxtics > CLPRED_QUEUE_CAP)
-		maxtics = CLPRED_QUEUE_CAP;
-
-	// Replay ONLY queued commands up to cl_pred.last_head_seq so we compare apples-to-apples
-	// at the exact same timeline point that pose_new represents (excluding any brand-new
-	// command queued by NetUpdate() earlier in this frame).
-	if (cl_pred.last_head_seq != 0)
-	{
-		for (i = 0; i < cl_pred.queue_len && recon_n < maxtics; i++)
-		{
-			if (SeqAfter(cl_pred.queue[i].seq, cl_pred.last_head_seq))
-				break;
-			cmds[recon_n++] = cl_pred.queue[i].cmd;
-		}
-	}
-
-	if (recon_n == 0)
-	{
-		recon_p = *p;
-		recon_mo = *p->mo;
-		CL_PredDetachShadowMobj(&recon_mo, &recon_p);
-		recon_p.mo = &recon_mo;
-	}
-	else
-	{
-		CL_PredReplayOnConsolePlayer(p, p->mo, NULL, 0, leveltime, cmds, recon_n, true,
-			&recon_p, &recon_mo, NULL, NULL, NULL, NULL, NULL);
-	}
-
-	CL_PredCapturePose(&recon_p, &recon_mo, &recon_pose);
-
-	// 6A: Never force_snap on P_PlayerInPain (that disabled 100 FPS interpolation during spinouts!)
-	force_snap = (!cv_cl_movement_smooth.value
-		|| p->mo->resetinterp);
-
+	force_snap = (!cv_cl_movement_smooth.value || p->mo->resetinterp);
 	if (force_snap)
 	{
-		cl_pred.pose_old = recon_pose;
-		cl_pred.pose_new = recon_pose;
+		cl_pred.pose_old = *recon_pose;
+		cl_pred.pose_new = *recon_pose;
 		cl_pred.smooth_err_x = 0;
 		cl_pred.smooth_err_y = 0;
 		cl_pred.smooth_err_z = 0;
@@ -1370,11 +1605,11 @@ static void CL_PredReconcileAtCurrentHorizon(const player_t *p)
 	{
 		const dboolean in_pain = P_PlayerInPain(p);
 		const fixed_t snap_limit = in_pain ? CLPRED_PAIN_SNAP_THRESHOLD : CLPRED_SNAP_THRESHOLD;
-		fixed_t dx = cl_pred.pose_new.x - recon_pose.x;
-		fixed_t dy = cl_pred.pose_new.y - recon_pose.y;
-		fixed_t dz = cl_pred.pose_new.z - recon_pose.z;
-		int32_t dang = (int32_t)(cl_pred.pose_new.angle - recon_pose.angle);
-		int32_t ddang = (int32_t)(cl_pred.pose_new.drawangle - recon_pose.drawangle);
+		fixed_t dx = cl_pred.pose_new.x - recon_pose->x;
+		fixed_t dy = cl_pred.pose_new.y - recon_pose->y;
+		fixed_t dz = cl_pred.pose_new.z - recon_pose->z;
+		int32_t dang = (int32_t)(cl_pred.pose_new.angle - recon_pose->angle);
+		int32_t ddang = (int32_t)(cl_pred.pose_new.drawangle - recon_pose->drawangle);
 
 		if (dx || dy || dz || dang || ddang)
 		{
@@ -1384,8 +1619,8 @@ static void CL_PredReconcileAtCurrentHorizon(const player_t *p)
 
 			if (err_xy > snap_limit || abs(dz) > snap_limit)
 			{
-				cl_pred.pose_old = recon_pose;
-				cl_pred.pose_new = recon_pose;
+				cl_pred.pose_old = *recon_pose;
+				cl_pred.pose_new = *recon_pose;
 				cl_pred.smooth_err_x = 0;
 				cl_pred.smooth_err_y = 0;
 				cl_pred.smooth_err_z = 0;
@@ -1404,7 +1639,7 @@ static void CL_PredReconcileAtCurrentHorizon(const player_t *p)
 				cl_pred.pose_old.angle -= (angle_t)dang;
 				cl_pred.pose_old.drawangle -= (angle_t)ddang;
 
-				// 6B: On surprise hits (in_pain), decouple camera[0] instead of yanking it backward
+				// On surprise hits (in_pain), decouple camera[0] instead of yanking it backward
 				if (!in_pain && displayplayers[0] == consoleplayer && camera[0].chase)
 				{
 					camera[0].x -= dx;
@@ -1416,7 +1651,7 @@ static void CL_PredReconcileAtCurrentHorizon(const player_t *p)
 					R_PredShiftViewInterpolation(0, -dx, -dy, -dz);
 				}
 
-				cl_pred.pose_new = recon_pose;
+				cl_pred.pose_new = *recon_pose;
 
 				cl_pred.smooth_err_x = CLAMP(cl_pred.smooth_err_x + dx, -snap_limit, snap_limit);
 				cl_pred.smooth_err_y = CLAMP(cl_pred.smooth_err_y + dy, -snap_limit, snap_limit);
@@ -1428,14 +1663,31 @@ static void CL_PredReconcileAtCurrentHorizon(const player_t *p)
 		}
 		else
 		{
-			cl_pred.pose_new = recon_pose;
+			cl_pred.pose_new = *recon_pose;
 		}
 	}
 }
 
 void CL_PredUpdateShadow(void)
 {
-	CL_PredRefreshShadowPhysics();
+	CL_PredRefreshShadowPhysics(false, 0, NULL);
+}
+
+void CL_PredBeginConfirmedTic(tic_t executed_tic)
+{
+	uint32_t slot;
+
+	if (!client || !netgame || demo.playback || splitscreen)
+	{
+		cl_pred.cur_confirmed_seq = 0;
+		return;
+	}
+
+	slot = executed_tic % BACKUPTICS;
+	if (cl_pred.tic_ack_valid[slot] && cl_pred.tic_ack_tic[slot] == executed_tic)
+		cl_pred.cur_confirmed_seq = cl_pred.tic_ack_seq[slot];
+	else
+		cl_pred.cur_confirmed_seq = cl_pred.confirmed_seq;
 }
 
 void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd)
@@ -1482,20 +1734,19 @@ void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd)
 		cl_pred.missing_ack_ticks++;
 
 		// Safety guard against unbounded queue growth if inline ACKs were skipped
-		if (cl_pred.queue_len > 20)
+		if (cl_pred.queue_len > 28)
 		{
-			uint32_t drop = cl_pred.queue_len - 16;
-			memmove(&cl_pred.queue[0], &cl_pred.queue[drop], 16 * sizeof(cl_pred.queue[0]));
-			cl_pred.queue_len = 16;
+			uint32_t drop = cl_pred.queue_len - 20;
+			memmove(&cl_pred.queue[0], &cl_pred.queue[drop], 20 * sizeof(cl_pred.queue[0]));
+			cl_pred.queue_len = 20;
 		}
 	}
 
 	p = &players[consoleplayer];
 	if (cv_cl_movement.value && !splitscreen && CL_PredIsPlayerEligible(p))
 	{
-		CL_PredReconcileExtrapPlayers();
-		CL_PredReconcileAtCurrentHorizon(p);
-		CL_PredRefreshShadowPhysics();
+		// Defer single-pass extrap + reconcile + shadow replay to CL_PredOnLocalTic() right after TryRunTics()
+		cl_pred.confirmed_dirty = true;
 	}
 	else
 	{
@@ -1504,34 +1755,11 @@ void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd)
 
 	if (cv_cl_movement_debug.value >= 2 && (executed_tic % TICRATE) == 0)
 	{
-		fixed_t err_xy = R_PointToDist2(cl_pred.smooth_err_x, cl_pred.smooth_err_y, 0, 0);
-		fixed_t cam_s = (cl_pred.shadow_valid && camera[0].chase)
-			? R_PointToDist2(camera[0].x, camera[0].y, cl_pred.shadow_mo.x, cl_pred.shadow_mo.y) : 0;
-		fixed_t cam_c = (playeringame[consoleplayer] && players[consoleplayer].mo && camera[0].chase)
-			? R_PointToDist2(camera[0].x, camera[0].y, players[consoleplayer].mo->x, players[consoleplayer].mo->y) : 0;
-		CONS_Printf("[CL_PRED] tic=%u sent=%u conf=%u qlen=%u maxq=%u exact=%u miss=%u ackpkts=%u ovf=%u svunder=%u pred=%u dxy=%d dz=%d dang=%u replays=%u rec=%u snap=%u errxy=%d maxrec=%d cams=%d camc=%d att=%u exi=%u exc=%u tr=%u exp=%u lch=%u rngv=%u\n",
-			executed_tic, cl_pred.last_sent_seq, cl_pred.confirmed_seq,
-			cl_pred.queue_len, cl_pred.max_in_flight,
-			cl_pred.exact_ack_ticks, cl_pred.missing_ack_ticks,
-			cl_pred.ack_packets_recv, cl_pred.queue_overflows, cl_pred.server_underrun_flags,
-			cl_pred.predicted_tics,
-			cl_pred.last_delta_xy >> FRACBITS, cl_pred.last_delta_z >> FRACBITS,
-			(uint32_t)(((uint64_t)cl_pred.last_delta_angle * 360ULL) >> 32),
-			cl_pred.shadow_replays,
-			cl_pred.smooth_reconciles, cl_pred.smooth_snaps,
-			err_xy >> FRACBITS, cl_pred.max_reconcile_xy >> FRACBITS,
-			cam_s >> FRACBITS, cam_c >> FRACBITS,
-			cl_pred.attached_count,
-			cl_pred.extrap_count,
-			cl_pred.extrap_child_count + cl_pred.locked_trail_count,
-			cl_pred.locked_trail_count,
-			cl_pred.extrap_player_count,
-			cl_pred.launch_count,
-			cl_pred.rng_violations);
+		cl_pred.last_debug_log_tic = executed_tic;
 	}
 }
 
-// Instant drift spark tier chime on predicted shadow kart (suppresses delayed confirmed duplicate)
+// Instant drift spark tier chime on predicted shadow kart (exact seq-matched suppression)
 static void CL_PredUpdateDriftSound(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
@@ -1549,9 +1777,6 @@ static void CL_PredUpdateDriftSound(void)
 		return;
 	}
 
-	if (leveltime > cl_pred.drift_sound_suppress_until)
-		cl_pred.drift_sound_suppress_stage = 0;
-
 	cur_stage = K_GetKartDriftSparkStageForValue(sp, sp->driftcharge);
 	if (cur_stage > cl_pred.drift_sound_stage)
 	{
@@ -1560,9 +1785,7 @@ static void CL_PredUpdateDriftSound(void)
 			S_StartSoundAtVolume(players[consoleplayer].mo, sfx_s3ka2, 192);
 		}
 		cl_pred.drift_sound_stage = cur_stage;
-		if (cur_stage > cl_pred.drift_sound_suppress_stage)
-			cl_pred.drift_sound_suppress_stage = cur_stage;
-		cl_pred.drift_sound_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
+		CL_PredSeqCueAdd(cl_pred.drift_cues, CLPRED_SEQ_SLOTS, cl_pred.last_head_seq, (int32_t)cur_stage);
 	}
 	else if (cur_stage < cl_pred.drift_sound_stage)
 	{
@@ -1579,12 +1802,8 @@ dboolean CL_PredConsumeSuppressedDriftSound(const player_t *player, uint8_t news
 		return false;
 	}
 
-	if (leveltime <= cl_pred.drift_sound_suppress_until && newstage <= cl_pred.drift_sound_suppress_stage)
-	{
-		return true;
-	}
-
-	return false;
+	return CL_PredSeqCueMatch(cl_pred.drift_cues, CLPRED_SEQ_SLOTS,
+		cl_pred.cur_confirmed_seq, (int32_t)newstage, true, 1, 2, true);
 }
 
 void CL_PredNoteShadowKartOverlap(int32_t rival_idx, fixed_t mid_x, fixed_t mid_y, fixed_t mid_z, dboolean bubble_sfx)
@@ -1599,6 +1818,7 @@ void CL_PredNoteShadowKartOverlap(int32_t rival_idx, fixed_t mid_x, fixed_t mid_
 	if (!(cl_pred.prev_shadow_kart_overlap & bit) && !cl_pred.shadow_kart_new_bump)
 	{
 		cl_pred.shadow_kart_new_bump = true;
+		cl_pred.shadow_kart_bump_seq = cl_pred.recording_step_seq ? cl_pred.recording_step_seq : cl_pred.last_head_seq;
 		cl_pred.shadow_kart_bump_x = mid_x;
 		cl_pred.shadow_kart_bump_y = mid_y;
 		cl_pred.shadow_kart_bump_z = mid_z;
@@ -1606,7 +1826,7 @@ void CL_PredNoteShadowKartOverlap(int32_t rival_idx, fixed_t mid_x, fixed_t mid_
 	}
 }
 
-// Instant wall-bonk & 1B kart-bump audio + 3D-tracked starburst feedback
+// Instant wall-bonk & kart-bump audio + 3D-tracked starburst feedback (exact seq-matched)
 static void CL_PredUpdateWallBumpFeedback(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
@@ -1626,11 +1846,13 @@ static void CL_PredUpdateWallBumpFeedback(void)
 	cur_bu = sp->bumpUnstuck;
 	if (cur_bu > cl_pred.prev_shadow_bumpunstuck)
 	{
+		uint32_t seq = cl_pred.last_head_seq;
 		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
 		{
 			S_StartSound(players[consoleplayer].mo, sfx_s3k49);
 		}
-		cl_pred.wall_bump_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
+		CL_PredSeqCueAdd(cl_pred.bump_sound_cues, CLPRED_SEQ_SLOTS, seq, 0);
+		CL_PredSeqCueAdd(cl_pred.bump_vfx_cues, CLPRED_SEQ_SLOTS, seq, 0);
 		cl_pred.bump_fx_tics = 8;
 		cl_pred.bump_fx_x = smo->x + cl_pred.smooth_err_x;
 		cl_pred.bump_fx_y = smo->y + cl_pred.smooth_err_y;
@@ -1639,11 +1861,13 @@ static void CL_PredUpdateWallBumpFeedback(void)
 	}
 	else if (cl_pred.shadow_kart_new_bump)
 	{
+		uint32_t seq = cl_pred.shadow_kart_bump_seq ? cl_pred.shadow_kart_bump_seq : cl_pred.last_head_seq;
 		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
 		{
 			S_StartSound(players[consoleplayer].mo, cl_pred.shadow_kart_bump_bubble ? sfx_s3k44 : sfx_s3k49);
 		}
-		cl_pred.wall_bump_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
+		CL_PredSeqCueAdd(cl_pred.bump_sound_cues, CLPRED_SEQ_SLOTS, seq, 0);
+		CL_PredSeqCueAdd(cl_pred.bump_vfx_cues, CLPRED_SEQ_SLOTS, seq, 0);
 		cl_pred.bump_fx_tics = 8;
 		cl_pred.bump_fx_x = cl_pred.shadow_kart_bump_x + cl_pred.smooth_err_x;
 		cl_pred.bump_fx_y = cl_pred.shadow_kart_bump_y + cl_pred.smooth_err_y;
@@ -1664,7 +1888,8 @@ dboolean CL_PredConsumeSuppressedWallBump(const mobj_t *mo)
 		return false;
 	}
 
-	return (leveltime <= cl_pred.wall_bump_suppress_until);
+	return CL_PredSeqCueMatch(cl_pred.bump_sound_cues, CLPRED_SEQ_SLOTS,
+		cl_pred.cur_confirmed_seq, 0, false, 2, 3, true);
 }
 
 dboolean CL_PredConsumeSuppressedBumpSound(const mobj_t *mobj1, const mobj_t *mobj2)
@@ -1688,37 +1913,44 @@ dboolean CL_PredShouldHideMobj(const mobj_t *mobj)
 	if (!pmo || P_MobjWasRemoved(pmo))
 		return false;
 
-	// 1B / wall-bonk / Grown-Orbi: hide our own delayed confirmed MT_BUMP starburst spawned behind us
+	// Hide our own delayed confirmed MT_BUMP starburst matched by exact spawn seq
 	if (mobj->type == MT_BUMP)
 	{
-		if (leveltime > cl_pred.wall_bump_suppress_until)
+		if (!CL_PredSeqCueActiveAtSpawn(cl_pred.bump_vfx_cues, CLPRED_SEQ_SLOTS,
+			cl_pred.confirmed_seq, mobj->mobjlifetime, 2, 3, 10))
 			return false;
 		return (R_PointToDist2(mobj->x, mobj->y, pmo->x, pmo->y) < FixedMul(160 * FRACUNIT, pmo->scale));
 	}
 
-	// Hide delayed confirmed Super Ring / Sneaker dash-dust duplicate after instant client dust
+	// Hide delayed confirmed Super Ring / Sneaker dash-dust duplicate matched by exact spawn seq
 	if (mobj->type == MT_FASTDUST)
 	{
-		if ((leveltime <= cl_pred.superring_fx_suppress_until || leveltime <= cl_pred.boost_dust_suppress_until)
-			&& mobj->target == pmo && mobj->mobjlifetime <= 14)
+		if (mobj->target == pmo && CL_PredSeqCueActiveAtSpawn(cl_pred.dust_vfx_cues, CLPRED_SEQ_SLOTS,
+			cl_pred.confirmed_seq, mobj->mobjlifetime, 2, 2, 16))
 			return true;
 		return false;
 	}
 
-	// Temporarily hide an intact MT_RANDOMITEM or MT_EGGMANITEM locally the instant our predicted kart picks it up
+	// Temporarily hide an intact MT_RANDOMITEM or MT_EGGMANITEM until server passes pickup seq
 	if ((mobj->type == MT_RANDOMITEM && mobj->threshold != 68) || mobj->type == MT_EGGMANITEM)
 	{
 		for (i = 0; i < CLPRED_MAX_BROKEN_BOXES; i++)
 		{
-			if (cl_pred.broken_boxes[i].mo == mobj && leveltime <= cl_pred.broken_boxes[i].expire_tic)
-				return true;
+			if (cl_pred.broken_boxes[i].mo == mobj && cl_pred.broken_boxes[i].seq != 0)
+			{
+				if (cl_pred.confirmed_seq == 0
+					|| (int32_t)(cl_pred.confirmed_seq - cl_pred.broken_boxes[i].seq) <= 3)
+					return true;
+				cl_pred.broken_boxes[i].mo = NULL;
+				cl_pred.broken_boxes[i].seq = 0;
+			}
 		}
 	}
 
 	return false;
 }
 
-// Instant Sneaker / dash-panel boost sound & client-visual flame/exhaust cue
+// Instant Sneaker / dash-panel boost sound & client-visual flame/exhaust cue (exact seq-matched)
 static void CL_PredUpdateSneakerFeedback(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
@@ -1753,6 +1985,7 @@ static void CL_PredUpdateSneakerFeedback(void)
 	if (cur_snk > cl_pred.prev_shadow_sneakertimer + 2)
 	{
 		angle_t travelangle = smo->angle;
+		uint32_t seq = cl_pred.last_head_seq;
 		int32_t d;
 
 		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
@@ -1765,7 +1998,8 @@ static void CL_PredUpdateSneakerFeedback(void)
 			S_StopSoundByID(players[consoleplayer].mo, sfx_cdfm40);
 			S_StartSound(players[consoleplayer].mo, sfx);
 		}
-		cl_pred.sneaker_sound_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
+		CL_PredSeqCueAdd(cl_pred.sneaker_cues, CLPRED_SEQ_SLOTS, seq, 0);
+		CL_PredSeqCueAdd(cl_pred.dust_vfx_cues, CLPRED_SEQ_SLOTS, seq, 0);
 
 		// Instant client-only boost flame burst & twin dash-dust exhaust (yields automatically once confirmed)
 		cl_pred.boost_flare_tics = 12;
@@ -1787,7 +2021,6 @@ static void CL_PredUpdateSneakerFeedback(void)
 		}
 		cl_pred.boost_dust_scale = smo->scale;
 		cl_pred.boost_dust_tics = 10;
-		cl_pred.boost_dust_suppress_until = cl_pred.sneaker_sound_suppress_until;
 	}
 
 	cl_pred.prev_shadow_sneakertimer = cur_snk;
@@ -1802,16 +2035,17 @@ dboolean CL_PredConsumeSuppressedSneakerSound(const player_t *player)
 		return false;
 	}
 
-	return (leveltime <= cl_pred.sneaker_sound_suppress_until);
+	return CL_PredSeqCueMatch(cl_pred.sneaker_cues, CLPRED_SEQ_SLOTS,
+		cl_pred.cur_confirmed_seq, 0, false, 1, 2, true);
 }
 
-// Instant self-physics item audio cues (Pogo Spring, Super Ring, Flame Dash, Bubble Boost, Grow/Mini)
+// Instant self-physics item audio cues & Super Ring VFX (exact seq-matched)
 static void CL_PredUpdateSelfItemFeedback(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
 	mobj_t *pmo;
 	dboolean can_play;
-	tic_t sup_win;
+	uint32_t seq;
 
 	if (cl_pred.superring_fx_tics > 0)
 	{
@@ -1837,14 +2071,13 @@ static void CL_PredUpdateSelfItemFeedback(void)
 
 	pmo = playeringame[consoleplayer] ? players[consoleplayer].mo : NULL;
 	can_play = (pmo != NULL && !P_MobjWasRemoved(pmo) && displayplayers[0] == consoleplayer);
-	sup_win = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
+	seq = cl_pred.last_head_seq;
 
 	if (sp->pogospring == 1 && cl_pred.prev_shadow_pogospring == 0)
 	{
 		if (can_play)
 			S_StartSound(pmo, sfx_kpogos);
-		cl_pred.self_item_suppress_sfx = sfx_kpogos;
-		cl_pred.self_item_suppress_until = sup_win;
+		CL_PredSeqCueAdd(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS, seq, (int32_t)sfx_kpogos);
 	}
 	else if (sp->ringboost > cl_pred.prev_shadow_ringboost + 2)
 	{
@@ -1858,10 +2091,10 @@ static void CL_PredUpdateSelfItemFeedback(void)
 			S_StartSound(pmo, sfx_turhit);
 			S_StartSound(pmo, sfx_s23c);
 		}
-		cl_pred.self_item_suppress_sfx = sfx_turhit;
-		cl_pred.self_item_suppress_until = sup_win;
+		CL_PredSeqCueAdd(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS, seq, (int32_t)sfx_turhit);
+		CL_PredSeqCueAdd(cl_pred.dust_vfx_cues, CLPRED_SEQ_SLOTS, seq, 0);
 
-		// 5A: Instant client-only twin dash dust + orbiting gold ring visual burst
+		// Instant client-only twin dash dust + orbiting gold ring visual burst
 		if (sp->drift || (sp->pflags & PF_DRIFTEND))
 			travelangle -= (ANGLE_45 / 5) * sp->drift;
 		for (d = 0; d < 2; d++)
@@ -1878,35 +2111,30 @@ static void CL_PredUpdateSelfItemFeedback(void)
 		}
 		cl_pred.superring_dust_scale = smo->scale;
 		cl_pred.superring_fx_tics = 14;
-		cl_pred.superring_fx_suppress_until = sup_win;
 	}
 	else if (sp->flamestore > 0 && cl_pred.prev_shadow_flamestore == 0)
 	{
 		if (can_play)
 			S_StartSound(pmo, sfx_s3k9b);
-		cl_pred.self_item_suppress_sfx = sfx_s3k9b;
-		cl_pred.self_item_suppress_until = sup_win;
+		CL_PredSeqCueAdd(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS, seq, (int32_t)sfx_s3k9b);
 	}
 	else if (sp->bubbleboost > cl_pred.prev_shadow_bubbleboost + 2)
 	{
 		if (can_play)
 			S_StartSoundAtVolume(pmo, sfx_cdfm57, 170);
-		cl_pred.self_item_suppress_sfx = sfx_cdfm57;
-		cl_pred.self_item_suppress_until = sup_win;
+		CL_PredSeqCueAdd(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS, seq, (int32_t)sfx_cdfm57);
 	}
 	else if (sp->growshrinktimer > 0 && cl_pred.prev_shadow_growshrink <= 0)
 	{
 		if (can_play)
 			S_StartSound(pmo, sfx_kc5a);
-		cl_pred.self_item_suppress_sfx = sfx_kc5a;
-		cl_pred.self_item_suppress_until = sup_win;
+		CL_PredSeqCueAdd(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS, seq, (int32_t)sfx_kc5a);
 	}
 	else if (sp->growshrinktimer < 0 && cl_pred.prev_shadow_growshrink >= 0)
 	{
 		if (can_play)
 			S_StartSound(pmo, sfx_kc46);
-		cl_pred.self_item_suppress_sfx = sfx_kc46;
-		cl_pred.self_item_suppress_until = sup_win;
+		CL_PredSeqCueAdd(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS, seq, (int32_t)sfx_kc46);
 	}
 
 	cl_pred.prev_shadow_pogospring = sp->pogospring;
@@ -1925,10 +2153,11 @@ dboolean CL_PredConsumeSuppressedSelfItemSound(const player_t *player, sfxenum_t
 		return false;
 	}
 
-	return (leveltime <= cl_pred.self_item_suppress_until && cl_pred.self_item_suppress_sfx == sfx);
+	return CL_PredSeqCueMatch(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS,
+		cl_pred.cur_confirmed_seq, (int32_t)sfx, true, 1, 2, true);
 }
 
-// Instant lap / finish-line audio cue (suppresses delayed confirmed duplicate)
+// Instant lap / finish-line audio cue (exact seq-matched)
 static void CL_PredUpdateLapFeedback(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
@@ -1940,9 +2169,6 @@ static void CL_PredUpdateLapFeedback(void)
 		cl_pred.prev_shadow_laps = playeringame[consoleplayer] ? players[consoleplayer].laps : 0;
 		return;
 	}
-
-	if (leveltime > cl_pred.lap_sound_suppress_until)
-		cl_pred.lap_sound_suppress_lap = 0;
 
 	cur_laps = sp->laps;
 	if (cur_laps > cl_pred.prev_shadow_laps && cl_pred.prev_shadow_laps > 0)
@@ -1956,9 +2182,7 @@ static void CL_PredUpdateLapFeedback(void)
 			else
 				S_StartSound(NULL, cv_usegenericlapsounds.value ? sfx_s3k6a : sfx_rcefin);
 		}
-		if (cur_laps > cl_pred.lap_sound_suppress_lap)
-			cl_pred.lap_sound_suppress_lap = cur_laps;
-		cl_pred.lap_sound_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 8;
+		CL_PredSeqCueAdd(cl_pred.lap_cues, CLPRED_SEQ_SLOTS, cl_pred.last_head_seq, (int32_t)cur_laps);
 	}
 
 	cl_pred.prev_shadow_laps = cur_laps;
@@ -1973,10 +2197,11 @@ dboolean CL_PredConsumeSuppressedLapSound(const player_t *player, uint8_t new_la
 		return false;
 	}
 
-	return (leveltime <= cl_pred.lap_sound_suppress_until && new_laps <= cl_pred.lap_sound_suppress_lap);
+	return CL_PredSeqCueMatch(cl_pred.lap_cues, CLPRED_SEQ_SLOTS,
+		cl_pred.cur_confirmed_seq, (int32_t)new_laps, true, 2, 3, true);
 }
 
-// Instant extrapolated item / grown-orbi / proximity-mine / item-box pickup audio & VFX cues
+// Instant extrapolated item / grown-orbi / proximity-mine / item-box pickup audio & VFX cues (exact seq-matched)
 static void CL_PredUpdateItemHitFeedback(void)
 {
 	if (!cl_pred.shadow_valid || !cv_cl_movement.value
@@ -1986,45 +2211,45 @@ static void CL_PredUpdateItemHitFeedback(void)
 		return;
 	}
 
-	// 7B: Instant client-side Item Box pickup shatter sound + temporary local hide
+	// Instant client-side Item Box / Eggman Monitor pickup shatter sound + exact-seq local hide
 	if (cl_pred.shadow_itembox_hit != NULL && !P_MobjWasRemoved(cl_pred.shadow_itembox_hit))
 	{
 		const mobj_t *box = cl_pred.shadow_itembox_hit;
+		uint32_t box_seq = cl_pred.shadow_itembox_seq ? cl_pred.shadow_itembox_seq : cl_pred.last_head_seq;
 		dboolean already_broken = false;
 		uint32_t i, slot = 0;
-		tic_t oldest = UINT32_MAX;
 
 		for (i = 0; i < CLPRED_MAX_BROKEN_BOXES; i++)
 		{
-			if (cl_pred.broken_boxes[i].mo == box && leveltime <= cl_pred.broken_boxes[i].expire_tic)
+			dboolean expired = (cl_pred.broken_boxes[i].mo == NULL
+				|| (cl_pred.confirmed_seq != 0 && (int32_t)(cl_pred.confirmed_seq - cl_pred.broken_boxes[i].seq) > 3));
+			if (!expired && cl_pred.broken_boxes[i].mo == box)
 			{
 				already_broken = true;
 				break;
 			}
-			if (cl_pred.broken_boxes[i].mo == NULL || leveltime > cl_pred.broken_boxes[i].expire_tic)
+			if (expired)
 			{
 				slot = i;
-				oldest = 0;
 			}
-			else if (cl_pred.broken_boxes[i].expire_tic < oldest)
+			else if (cl_pred.broken_boxes[slot].mo != NULL
+				&& SeqAfter(cl_pred.broken_boxes[slot].seq, cl_pred.broken_boxes[i].seq))
 			{
-				oldest = cl_pred.broken_boxes[i].expire_tic;
 				slot = i;
 			}
 		}
 
 		if (!already_broken)
 		{
-			tic_t sup_win = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
 			cl_pred.broken_boxes[slot].mo = box;
-			cl_pred.broken_boxes[slot].expire_tic = sup_win;
+			cl_pred.broken_boxes[slot].seq = box_seq;
 
 			if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
 			{
 				sfxenum_t box_sfx = (box->info && box->info->deathsound) ? box->info->deathsound : sfx_kc2e;
 				S_StartSound(players[consoleplayer].mo, box_sfx);
 			}
-			cl_pred.itembox_sound_suppress_until = sup_win;
+			CL_PredSeqCueAdd(cl_pred.itembox_cues, CLPRED_SEQ_SLOTS, box_seq, 0);
 		}
 	}
 
@@ -2036,12 +2261,14 @@ static void CL_PredUpdateItemHitFeedback(void)
 
 	if (cl_pred.shadow_item_hit == CLPRED_HIT_GROWN_ORBI && cl_pred.prev_shadow_item_hit != CLPRED_HIT_GROWN_ORBI)
 	{
+		uint32_t seq = cl_pred.shadow_item_hit_seq ? cl_pred.shadow_item_hit_seq : cl_pred.last_head_seq;
 		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
 		{
 			S_StartSound(players[consoleplayer].mo, sfx_s3k7b);
 		}
-		cl_pred.item_hit_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
-		cl_pred.wall_bump_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
+		CL_PredSeqCueAdd(cl_pred.item_hit_cues, CLPRED_SEQ_SLOTS, seq, 0);
+		CL_PredSeqCueAdd(cl_pred.bump_sound_cues, CLPRED_SEQ_SLOTS, seq, 0);
+		CL_PredSeqCueAdd(cl_pred.bump_vfx_cues, CLPRED_SEQ_SLOTS, seq, 0);
 		cl_pred.bump_fx_tics = 8;
 		cl_pred.bump_fx_x = cl_pred.shadow_item_hit_x + cl_pred.smooth_err_x;
 		cl_pred.bump_fx_y = cl_pred.shadow_item_hit_y + cl_pred.smooth_err_y;
@@ -2050,19 +2277,21 @@ static void CL_PredUpdateItemHitFeedback(void)
 	}
 	else if (cl_pred.shadow_item_hit == CLPRED_HIT_MINE && cl_pred.prev_shadow_item_hit != CLPRED_HIT_MINE)
 	{
+		uint32_t seq = cl_pred.shadow_item_hit_seq ? cl_pred.shadow_item_hit_seq : cl_pred.last_head_seq;
 		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
 		{
 			S_StartSound(players[consoleplayer].mo, sfx_s3k4e);
 		}
-		cl_pred.mine_sound_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 8;
+		CL_PredSeqCueAdd(cl_pred.mine_cues, CLPRED_SEQ_SLOTS, seq, 0);
 	}
 	else if (cl_pred.shadow_item_hit == CLPRED_HIT_ITEM && cl_pred.prev_shadow_item_hit == CLPRED_HIT_NONE)
 	{
+		uint32_t seq = cl_pred.shadow_item_hit_seq ? cl_pred.shadow_item_hit_seq : cl_pred.last_head_seq;
 		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
 		{
 			S_StartSound(players[consoleplayer].mo, sfx_s3k7b);
 		}
-		cl_pred.item_hit_suppress_until = leveltime + (tic_t)max(cv_cl_movement_maxtics.value, 4) + 6;
+		CL_PredSeqCueAdd(cl_pred.item_hit_cues, CLPRED_SEQ_SLOTS, seq, 0);
 	}
 
 	cl_pred.prev_shadow_item_hit = cl_pred.shadow_item_hit;
@@ -2075,7 +2304,7 @@ dboolean CL_PredConsumeSuppressedItemBoxSound(const mobj_t *mo)
 	if (!mo || (mo->type != MT_RANDOMITEM && mo->type != MT_EGGMANITEM)
 		|| !cv_cl_movement.value || !cl_pred.shadow_valid
 		|| !client || !netgame || demo.playback || splitscreen
-		|| !playeringame[consoleplayer] || leveltime > cl_pred.itembox_sound_suppress_until)
+		|| !playeringame[consoleplayer])
 	{
 		return false;
 	}
@@ -2084,7 +2313,11 @@ dboolean CL_PredConsumeSuppressedItemBoxSound(const mobj_t *mo)
 	if (!pmo || P_MobjWasRemoved(pmo))
 		return false;
 
-	return (mo->target == pmo || R_PointToDist2(mo->x, mo->y, pmo->x, pmo->y) <= FixedMul(256 * FRACUNIT, pmo->scale));
+	if (!(mo->target == pmo || R_PointToDist2(mo->x, mo->y, pmo->x, pmo->y) <= FixedMul(256 * FRACUNIT, pmo->scale)))
+		return false;
+
+	return CL_PredSeqCueMatch(cl_pred.itembox_cues, CLPRED_SEQ_SLOTS,
+		cl_pred.cur_confirmed_seq, 0, false, 2, 3, true);
 }
 
 dboolean CL_PredConsumeSuppressedItemHitSound(const mobj_t *mo)
@@ -2096,7 +2329,8 @@ dboolean CL_PredConsumeSuppressedItemHitSound(const mobj_t *mo)
 		return false;
 	}
 
-	return (leveltime <= cl_pred.item_hit_suppress_until);
+	return CL_PredSeqCueMatch(cl_pred.item_hit_cues, CLPRED_SEQ_SLOTS,
+		cl_pred.cur_confirmed_seq, 0, false, 2, 3, true);
 }
 
 dboolean CL_PredConsumeSuppressedMineExplosionSound(const mobj_t *mo)
@@ -2105,7 +2339,7 @@ dboolean CL_PredConsumeSuppressedMineExplosionSound(const mobj_t *mo)
 
 	if (!mo || !cv_cl_movement.value || !cv_cl_movement_extrapitems.value || !cl_pred.shadow_valid
 		|| !client || !netgame || demo.playback || splitscreen
-		|| !playeringame[consoleplayer] || leveltime > cl_pred.mine_sound_suppress_until)
+		|| !playeringame[consoleplayer])
 	{
 		return false;
 	}
@@ -2115,7 +2349,11 @@ dboolean CL_PredConsumeSuppressedMineExplosionSound(const mobj_t *mo)
 		return false;
 
 	// Only suppress nearby mine boom caused by our own kart (leave distant track explosions audible!)
-	return (R_PointToDist2(mo->x, mo->y, pmo->x, pmo->y) <= FixedMul(384 * FRACUNIT, pmo->scale));
+	if (R_PointToDist2(mo->x, mo->y, pmo->x, pmo->y) > FixedMul(384 * FRACUNIT, pmo->scale))
+		return false;
+
+	return CL_PredSeqCueMatch(cl_pred.mine_cues, CLPRED_SEQ_SLOTS,
+		cl_pred.cur_confirmed_seq, 0, false, 2, 4, true);
 }
 
 dboolean CL_PredIsDrivingCamera0(void)
@@ -2131,16 +2369,53 @@ dboolean CL_PredIsDrivingCamera0(void)
 	return CL_PredIsPlayerEligible(&players[consoleplayer]);
 }
 
+static void CL_PredMaybePrintDebugLog(void)
+{
+	tic_t log_tic;
+	fixed_t err_xy, cam_s, cam_c;
+
+	if (cv_cl_movement_debug.value < 2 || cl_pred.last_debug_log_tic == 0)
+		return;
+
+	log_tic = cl_pred.last_debug_log_tic;
+	err_xy = R_PointToDist2(cl_pred.smooth_err_x, cl_pred.smooth_err_y, 0, 0);
+	cam_s = (cl_pred.shadow_valid && camera[0].chase)
+		? R_PointToDist2(camera[0].x, camera[0].y, cl_pred.shadow_mo.x, cl_pred.shadow_mo.y) : 0;
+	cam_c = (playeringame[consoleplayer] && players[consoleplayer].mo && camera[0].chase)
+		? R_PointToDist2(camera[0].x, camera[0].y, players[consoleplayer].mo->x, players[consoleplayer].mo->y) : 0;
+	cl_pred.last_debug_log_tic = 0;
+
+	CONS_Printf("[CL_PRED] tic=%u sent=%u conf=%u qlen=%u maxq=%u exact=%u miss=%u ackpkts=%u ovf=%u svunder=%u svq=%u/%u pred=%u dxy=%d dz=%d dang=%u replays=%u rec=%u snap=%u errxy=%d maxrec=%d cams=%d camc=%d att=%u exi=%u exc=%u tr=%u exp=%u lch=%u rngv=%u\n",
+		log_tic, cl_pred.last_sent_seq, cl_pred.confirmed_seq,
+		cl_pred.queue_len, cl_pred.max_in_flight,
+		cl_pred.exact_ack_ticks, cl_pred.missing_ack_ticks,
+		cl_pred.ack_packets_recv, cl_pred.queue_overflows, cl_pred.server_underrun_flags,
+		cl_pred.sv_last_qlen, cl_pred.sv_target_qlen,
+		cl_pred.predicted_tics,
+		cl_pred.last_delta_xy >> FRACBITS, cl_pred.last_delta_z >> FRACBITS,
+		(uint32_t)(((uint64_t)cl_pred.last_delta_angle * 360ULL) >> 32),
+		cl_pred.shadow_replays,
+		cl_pred.smooth_reconciles, cl_pred.smooth_snaps,
+		err_xy >> FRACBITS, cl_pred.max_reconcile_xy >> FRACBITS,
+		cam_s >> FRACBITS, cam_c >> FRACBITS,
+		cl_pred.attached_count,
+		cl_pred.extrap_count,
+		cl_pred.extrap_child_count + cl_pred.locked_trail_count,
+		cl_pred.locked_trail_count,
+		cl_pred.extrap_player_count,
+		cl_pred.launch_count,
+		cl_pred.rng_violations);
+}
+
 // Called ONCE per local 35 Hz frame right after TryRunTics() in D_SRB2Loop().
-// Advances BOTH Sonic's visual pose (pose_old -> pose_new) AND camera[0]
-// (pview_old[0] -> pview_new[0]) together in strict 1:1 lockstep with I_GetTimeFrac(),
-// eliminating jitter from 0-tic or 2-tic server packet bursts and mid-frame NetUpdate().
+// Performs a single-pass update of extrapolated items, rivals (reconcile + advance in one pass),
+// and local shadow physics (reconcile + advance in one pass), eliminating 3-4x redundant replays.
 void CL_PredOnLocalTic(tic_t realtics)
 {
 	const player_t *p;
-	uint32_t maxtics, n, head_seq;
-	cl_pred_pose_t next_pose;
-	dboolean force_snap;
+	uint32_t maxtics, n, recon_n = 0, i, head_seq;
+	cl_pred_pose_t recon_pose, next_pose;
+	dboolean do_recon, force_snap;
 
 	(void)realtics;
 
@@ -2150,6 +2425,7 @@ void CL_PredOnLocalTic(tic_t realtics)
 		|| leveltime < 1)
 	{
 		CL_PredResetVisualState();
+		CL_PredMaybePrintDebugLog();
 		return;
 	}
 
@@ -2157,24 +2433,46 @@ void CL_PredOnLocalTic(tic_t realtics)
 	if (!CL_PredIsPlayerEligible(p))
 	{
 		CL_PredResetVisualState();
+		CL_PredMaybePrintDebugLog();
 		return;
 	}
 
+	maxtics = (uint32_t)cv_cl_movement_maxtics.value;
+	if (maxtics > CLPRED_QUEUE_CAP)
+		maxtics = CLPRED_QUEUE_CAP;
+
+	n = min(cl_pred.queue_len, maxtics);
+	do_recon = (cl_pred.confirmed_dirty && cl_pred.pose_new.valid);
+	cl_pred.confirmed_dirty = false;
+
+	if (do_recon && cl_pred.last_head_seq != 0)
+	{
+		for (i = 0; i < cl_pred.queue_len && recon_n < maxtics; i++)
+		{
+			if (SeqAfter(cl_pred.queue[i].seq, cl_pred.last_head_seq))
+				break;
+			recon_n++;
+		}
+	}
+
+	// 1. Update nearby projectiles, static hazards, and item boxes FIRST so reconciliation sees fresh positions
 	CL_PredUpdateExtrapItems();
-	CL_PredUpdateExtrapPlayers();
-	CL_PredRefreshShadowPhysics();
+
+	// 2. Single-pass rival update + reconciliation (1 replay per rival instead of 2)
+	CL_PredUpdateExtrapPlayers(do_recon, recon_n);
+
+	// 3. Single-pass local shadow replay + optional reconciliation pose capture (1 replay instead of 3-4)
+	memset(&recon_pose, 0, sizeof(recon_pose));
+	CL_PredRefreshShadowPhysics(do_recon, recon_n, do_recon ? &recon_pose : NULL);
 	if (!cl_pred.shadow_valid)
 		return;
 
-	maxtics = (uint32_t)cv_cl_movement_maxtics.value;
-	n = min(cl_pred.queue_len, maxtics);
-	if (n > CLPRED_QUEUE_CAP)
-		n = CLPRED_QUEUE_CAP;
-	head_seq = (n > 0) ? cl_pred.queue[n - 1].seq : cl_pred.confirmed_seq;
+	if (do_recon && recon_pose.valid)
+		CL_PredApplyReconcilePose(p, &recon_pose);
 
+	head_seq = (n > 0) ? cl_pred.queue[n - 1].seq : cl_pred.confirmed_seq;
 	CL_PredCapturePose(&cl_pred.shadow_player, &cl_pred.shadow_mo, &next_pose);
 
-	// 6A: Keep 100 FPS pose_old->pose_new interpolation active during P_PlayerInPain spinouts
 	force_snap = (!cl_pred.pose_new.valid
 		|| !cv_cl_movement_smooth.value
 		|| p->mo->resetinterp);
@@ -2206,6 +2504,9 @@ void CL_PredOnLocalTic(tic_t realtics)
 
 	if (CL_PredIsDrivingCamera0())
 	{
+		// Keep localangle[0] synced to predicted shadow angle for camera & first-person view
+		localangle[0] = cl_pred.shadow_mo.angle;
+
 		R_UpdateViewInterpolationSingle(0);
 
 		if (camera[0].chase)
@@ -2221,6 +2522,8 @@ void CL_PredOnLocalTic(tic_t realtics)
 			R_SetupFrame(0, skybox);
 		}
 	}
+
+	CL_PredMaybePrintDebugLog();
 }
 
 // =========================================================================
@@ -2331,7 +2634,8 @@ void CL_PredSelfTestOnTic(tic_t executed_tic, const ticcmd_t *raw_cmd)
 
 			CL_PredReplayOnConsolePlayer(&start_slot->player, &start_slot->mo,
 				start_slot->secs, start_slot->sec_count,
-				start_lt, cmds, horizon, false, &pred_p, &pred_mo, NULL, NULL, NULL, NULL, NULL);
+				start_lt, cmds, NULL, horizon, false, 0, NULL,
+				&pred_p, &pred_mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
 			ex = abs(pred_mo.x - p->mo->x);
 			ey = abs(pred_mo.y - p->mo->y);
@@ -4018,6 +4322,8 @@ static void CL_PredUpdateExtrapItems(void)
 static void CL_PredReplayRivalPlayer(
 	int32_t pidx,
 	uint32_t steps,
+	uint32_t recon_steps,
+	cl_pred_pose_t *out_recon_pose,
 	cl_pred_pose_t *out_pose,
 	fixed_t *out_sx,
 	fixed_t *out_sy,
@@ -4041,6 +4347,8 @@ static void CL_PredReplayRivalPlayer(
 	if (steps == 0)
 	{
 		CL_PredCapturePose(&saved_player, saved_player.mo, out_pose);
+		if (out_recon_pose)
+			*out_recon_pose = *out_pose;
 		return;
 	}
 
@@ -4051,6 +4359,9 @@ static void CL_PredReplayRivalPlayer(
 	work_mo = *saved_player.mo;
 	CL_PredDetachShadowMobj(&work_mo, &players[pidx]);
 	players[pidx].mo = &work_mo;
+
+	if (out_recon_pose && recon_steps == 0)
+		CL_PredCapturePose(&players[pidx], &work_mo, out_recon_pose);
 
 	// Hold rival's last confirmed steering/drift/throttle; never speculate item fires
 	held_cmd = saved_player.cmd;
@@ -4082,9 +4393,14 @@ static void CL_PredReplayRivalPlayer(
 		if (out_sz) out_sz[k] = work_mo.z;
 
 		players[pidx].oldcmd = held_cmd;
+
+		if (out_recon_pose && (k + 1) == recon_steps)
+			CL_PredCapturePose(&players[pidx], &work_mo, out_recon_pose);
 	}
 
 	CL_PredCapturePose(&players[pidx], &work_mo, out_pose);
+	if (out_recon_pose && !out_recon_pose->valid)
+		*out_recon_pose = *out_pose;
 
 	P_PredPopMapState();
 	cl_pred_active_flag = false;
@@ -4103,111 +4419,7 @@ static void CL_PredReplayRivalPlayer(
 	}
 }
 
-static void CL_PredReconcileExtrapPlayers(void)
-{
-	uint32_t maxtics, recon_n = 0, i;
-
-	if (!cv_cl_movement.value || !cv_cl_movement_extrapplayers.value
-		|| !client || !netgame || demo.playback || splitscreen
-		|| gamestate != GS_LEVEL || cl_pred.extrap_player_count == 0)
-	{
-		return;
-	}
-
-	maxtics = (uint32_t)cv_cl_movement_maxtics.value;
-	if (maxtics > CLPRED_EXTRAP_STEPS)
-		maxtics = CLPRED_EXTRAP_STEPS;
-
-	if (cl_pred.last_head_seq != 0)
-	{
-		for (i = 0; i < cl_pred.queue_len && recon_n < maxtics; i++)
-		{
-			if (SeqAfter(cl_pred.queue[i].seq, cl_pred.last_head_seq))
-				break;
-			recon_n++;
-		}
-	}
-
-	for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
-	{
-		int32_t pidx;
-		const player_t *rp;
-		cl_pred_pose_t recon_pose;
-		uint32_t use_n;
-		fixed_t dx, dy, dz, err_xy;
-		int32_t ddang;
-
-		if (!cl_pred.extrap_players[i].active)
-			continue;
-
-		pidx = cl_pred.extrap_players[i].player_idx;
-		if (pidx < 0 || pidx >= MAXPLAYERS || !playeringame[pidx])
-		{
-			cl_pred.extrap_players[i].active = false;
-			continue;
-		}
-		rp = &players[pidx];
-		if (!rp->mo || P_MobjWasRemoved(rp->mo) || rp->mo != cl_pred.extrap_players[i].mo
-			|| rp->playerstate != PST_LIVE || rp->spectator || rp->respawn != 0)
-		{
-			cl_pred.extrap_players[i].active = false;
-			continue;
-		}
-
-		use_n = CL_PredIsRivalEligible(rp) ? recon_n : 0;
-		CL_PredReplayRivalPlayer(pidx, use_n, &recon_pose,
-			cl_pred.extrap_players[i].step_x,
-			cl_pred.extrap_players[i].step_y,
-			cl_pred.extrap_players[i].step_z);
-		cl_pred.extrap_players[i].step_count = use_n;
-
-		if (!cv_cl_movement_smooth.value || rp->mo->resetinterp || !cl_pred.extrap_players[i].pose_new.valid)
-		{
-			cl_pred.extrap_players[i].pose_old = recon_pose;
-			cl_pred.extrap_players[i].pose_new = recon_pose;
-			cl_pred.extrap_players[i].smooth_err_x = 0;
-			cl_pred.extrap_players[i].smooth_err_y = 0;
-			cl_pred.extrap_players[i].smooth_err_z = 0;
-			cl_pred.extrap_players[i].smooth_err_drawangle = 0;
-			continue;
-		}
-
-		dx = cl_pred.extrap_players[i].pose_new.x - recon_pose.x;
-		dy = cl_pred.extrap_players[i].pose_new.y - recon_pose.y;
-		dz = cl_pred.extrap_players[i].pose_new.z - recon_pose.z;
-		ddang = (int32_t)(cl_pred.extrap_players[i].pose_new.drawangle - recon_pose.drawangle);
-		err_xy = R_PointToDist2(dx, dy, 0, 0);
-
-		if (err_xy > CLPRED_SNAP_THRESHOLD || abs(dz) > CLPRED_SNAP_THRESHOLD)
-		{
-			cl_pred.extrap_players[i].pose_old = recon_pose;
-			cl_pred.extrap_players[i].pose_new = recon_pose;
-			cl_pred.extrap_players[i].smooth_err_x = 0;
-			cl_pred.extrap_players[i].smooth_err_y = 0;
-			cl_pred.extrap_players[i].smooth_err_z = 0;
-			cl_pred.extrap_players[i].smooth_err_drawangle = 0;
-		}
-		else if (dx || dy || dz || ddang)
-		{
-			cl_pred.extrap_players[i].pose_old.x -= dx;
-			cl_pred.extrap_players[i].pose_old.y -= dy;
-			cl_pred.extrap_players[i].pose_old.z -= dz;
-			cl_pred.extrap_players[i].pose_old.drawangle -= (angle_t)ddang;
-			cl_pred.extrap_players[i].pose_new = recon_pose;
-
-			cl_pred.extrap_players[i].smooth_err_x = CLAMP(cl_pred.extrap_players[i].smooth_err_x + dx, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
-			cl_pred.extrap_players[i].smooth_err_y = CLAMP(cl_pred.extrap_players[i].smooth_err_y + dy, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
-			cl_pred.extrap_players[i].smooth_err_z = CLAMP(cl_pred.extrap_players[i].smooth_err_z + dz, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
-			cl_pred.extrap_players[i].smooth_err_drawangle += ddang;
-		}
-		else
-		{
-			cl_pred.extrap_players[i].pose_new = recon_pose;
-		}
-	}
-}
-
-static void CL_PredUpdateExtrapPlayers(void)
+static void CL_PredUpdateExtrapPlayers(dboolean do_reconcile, uint32_t recon_n)
 {
 	typedef struct cand_rival_s
 	{
@@ -4244,6 +4456,8 @@ static void CL_PredUpdateExtrapPlayers(void)
 	n = min(cl_pred.queue_len, maxtics);
 	if (n > CLPRED_EXTRAP_STEPS)
 		n = CLPRED_EXTRAP_STEPS;
+	if (recon_n > n)
+		recon_n = n;
 	if (n == 0)
 	{
 		memset(cl_pred.extrap_players, 0, sizeof(cl_pred.extrap_players));
@@ -4293,7 +4507,7 @@ static void CL_PredUpdateExtrapPlayers(void)
 		cand_count++;
 	}
 
-	// Sort candidates by distance (nearest first; small N <= 16)
+	// Sort candidates by distance (nearest first; small N <= 32)
 	for (i = 0; i < cand_count; i++)
 	{
 		for (j = i + 1; j < cand_count; j++)
@@ -4317,8 +4531,10 @@ static void CL_PredUpdateExtrapPlayers(void)
 		const player_t *rp = &players[pidx];
 		int32_t slot = -1;
 		dboolean existed = false;
-		cl_pred_pose_t next_pose;
+		cl_pred_pose_t recon_pose, next_pose;
 		uint32_t use_n = cands[i].eligible ? n : 0;
+		uint32_t use_recon = cands[i].eligible ? recon_n : 0;
+		dboolean rival_recon;
 
 		for (j = 0; j < CLPRED_MAX_EXTRAP_PLAYERS; j++)
 		{
@@ -4358,7 +4574,11 @@ static void CL_PredUpdateExtrapPlayers(void)
 			continue;
 
 		keep_slot[slot] = true;
-		CL_PredReplayRivalPlayer(pidx, use_n, &next_pose,
+		rival_recon = (do_reconcile && existed && cl_pred.extrap_players[slot].pose_new.valid);
+		memset(&recon_pose, 0, sizeof(recon_pose));
+
+		// Single-pass rival replay: captures both recon_pose (at recon_n) and next_pose (at n)
+		CL_PredReplayRivalPlayer(pidx, use_n, use_recon, rival_recon ? &recon_pose : NULL, &next_pose,
 			cl_pred.extrap_players[slot].step_x,
 			cl_pred.extrap_players[slot].step_y,
 			cl_pred.extrap_players[slot].step_z);
@@ -4367,6 +4587,54 @@ static void CL_PredUpdateExtrapPlayers(void)
 		cl_pred.extrap_players[slot].player_idx = pidx;
 		cl_pred.extrap_players[slot].mo = rp->mo;
 		cl_pred.extrap_players[slot].step_count = use_n;
+
+		if (rival_recon && recon_pose.valid)
+		{
+			if (!cv_cl_movement_smooth.value || rp->mo->resetinterp)
+			{
+				cl_pred.extrap_players[slot].pose_old = recon_pose;
+				cl_pred.extrap_players[slot].pose_new = recon_pose;
+				cl_pred.extrap_players[slot].smooth_err_x = 0;
+				cl_pred.extrap_players[slot].smooth_err_y = 0;
+				cl_pred.extrap_players[slot].smooth_err_z = 0;
+				cl_pred.extrap_players[slot].smooth_err_drawangle = 0;
+			}
+			else
+			{
+				fixed_t dx = cl_pred.extrap_players[slot].pose_new.x - recon_pose.x;
+				fixed_t dy = cl_pred.extrap_players[slot].pose_new.y - recon_pose.y;
+				fixed_t dz = cl_pred.extrap_players[slot].pose_new.z - recon_pose.z;
+				int32_t ddang = (int32_t)(cl_pred.extrap_players[slot].pose_new.drawangle - recon_pose.drawangle);
+				fixed_t err_xy = R_PointToDist2(dx, dy, 0, 0);
+
+				if (err_xy > CLPRED_SNAP_THRESHOLD || abs(dz) > CLPRED_SNAP_THRESHOLD)
+				{
+					cl_pred.extrap_players[slot].pose_old = recon_pose;
+					cl_pred.extrap_players[slot].pose_new = recon_pose;
+					cl_pred.extrap_players[slot].smooth_err_x = 0;
+					cl_pred.extrap_players[slot].smooth_err_y = 0;
+					cl_pred.extrap_players[slot].smooth_err_z = 0;
+					cl_pred.extrap_players[slot].smooth_err_drawangle = 0;
+				}
+				else if (dx || dy || dz || ddang)
+				{
+					cl_pred.extrap_players[slot].pose_old.x -= dx;
+					cl_pred.extrap_players[slot].pose_old.y -= dy;
+					cl_pred.extrap_players[slot].pose_old.z -= dz;
+					cl_pred.extrap_players[slot].pose_old.drawangle -= (angle_t)ddang;
+					cl_pred.extrap_players[slot].pose_new = recon_pose;
+
+					cl_pred.extrap_players[slot].smooth_err_x = CLAMP(cl_pred.extrap_players[slot].smooth_err_x + dx, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
+					cl_pred.extrap_players[slot].smooth_err_y = CLAMP(cl_pred.extrap_players[slot].smooth_err_y + dy, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
+					cl_pred.extrap_players[slot].smooth_err_z = CLAMP(cl_pred.extrap_players[slot].smooth_err_z + dz, -CLPRED_SNAP_THRESHOLD, CLPRED_SNAP_THRESHOLD);
+					cl_pred.extrap_players[slot].smooth_err_drawangle += ddang;
+				}
+				else
+				{
+					cl_pred.extrap_players[slot].pose_new = recon_pose;
+				}
+			}
+		}
 
 		if (existed && cl_pred.extrap_players[slot].pose_new.valid && !rp->mo->resetinterp)
 		{
@@ -4982,8 +5250,18 @@ static void CL_PredDrawTrackedMobjSprite(mobjtype_t type, uint32_t frame_idx,
 	pos.z = wz;
 	memset(&res, 0, sizeof(res));
 	K_ObjectTracking(&res, &pos, false);
-	if (!res.onScreen || res.scale <= 0)
+	if (res.scale <= 0 || abs(res.angle) > ANG60)
 		return;
+	if (!res.onScreen)
+	{
+		// Allow sprites whose ground anchor sits slightly past the bottom edge (e.g. boostcam zoom)
+		const fixed_t pad = 64 * FRACUNIT;
+		if (res.x < -pad || res.x > (vid.scaledwidth << FRACBITS) + pad
+			|| res.y < -pad || res.y > (vid.scaledheight << FRACBITS) + pad)
+		{
+			return;
+		}
+	}
 
 	st = &states[mobjinfo[type].spawnstate];
 	if (st->sprite >= numsprites)
@@ -5044,8 +5322,12 @@ void CL_PredDrawHUDFeedback(void)
 		fixed_t kx, ky, kz;
 		if (CL_PredGetInterpolatedMobjPos(players[consoleplayer].mo, frac, &kx, &ky, &kz))
 		{
+			angle_t rear_ang = cl_pred.pose_new.angle + (angle_t)cl_pred.smooth_err_angle + ANGLE_180;
+			fixed_t rear_off = players[consoleplayer].mo->radius / 2;
+			fixed_t fx = kx + FixedMul(rear_off, FINECOSINE((rear_ang >> ANGLETOFINESHIFT) & FINEMASK));
+			fixed_t fy = ky + FixedMul(rear_off, FINESINE((rear_ang >> ANGLETOFINESHIFT) & FINEMASK));
 			CL_PredDrawTrackedMobjSprite(MT_BOOSTFLAME, cl_pred.boost_flare_age % 6,
-				kx, ky, kz, cl_pred.pose_new.scale, 0);
+				fx, fy, kz, cl_pred.pose_new.scale, 0);
 		}
 	}
 

@@ -1884,7 +1884,13 @@ void K_BuildBotTiccmd(player_t *player, ticcmd_t *cmd)
 	// but this should always be here so anyone can roll
 	// their own :)
 	if (LUA_HookTiccmd(player, cmd, HOOK(BotTiccmd)) == true)
+	{
+		cmd->flags |= TICCMD_ABSTURN;
 		return;
+	}
+
+	// Normal bots turn directly via relative cmd->turning; leave cmd->angle 0 to maximize delta compression.
+	cmd->angle = 0;
 
 	if (player->botvars.style == BOT_STYLE_STAY)
 	{
@@ -1919,8 +1925,6 @@ void K_BuildBotTiccmd(player_t *player, ticcmd_t *cmd)
 	{
 		// You're commiting to your turn, you're allowed!
 		cmd->turning = bd->turnamt;
-		if (P_CanPlayerTurn(player, cmd))
-			cmd->angle += K_GetKartTurnValue(player, bd->turnamt);
 	}
 }
 

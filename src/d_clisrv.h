@@ -199,10 +199,15 @@ void Command_Droprate(void);
 #endif
 void Command_Numnodes(void);
 
-// Client-side movement prediction (native input ACK & repeat protocol)
+// Client-side movement prediction (native input ACK, repeat & adaptive pacing protocol)
 #define CLPRED_MAX_REPEAT     3u
 #define CLPRED_MAX_CMDS       (1u + CLPRED_MAX_REPEAT)
 #define CLPRED_ACKF_UNDERRUN  0x01u
+#define CLPRED_ACKF_QLEN_SHIFT 1u
+#define CLPRED_ACKF_QLEN_MASK  0x0Eu  // bits 1..3: server post-pop queue length (0..7)
+#define CLPRED_ACKF_TGT_SHIFT  4u
+#define CLPRED_ACKF_TGT_MASK   0x30u  // bits 4..5: adaptive server target cushion (0..3)
+#define CLPRED_ACKF_PACING     0x40u  // bit 6: pacing telemetry valid
 
 // Lightweight keepalive during GS_WAITINGPLAYERS (full 32-bit tics, no consistancy bloat)
 struct nodekeepalive_pak

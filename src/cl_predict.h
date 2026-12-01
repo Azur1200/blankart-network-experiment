@@ -22,7 +22,7 @@
 extern "C" {
 #endif
 
-#define CLPRED_QUEUE_CAP 32
+#define CLPRED_QUEUE_CAP 48
 
 // Fast read-only prediction guard checked across physics / map / sound / Lua
 extern dboolean cl_pred_active_flag;
@@ -79,8 +79,10 @@ void CL_PredOnSplitscreenFallback(void);
 uint32_t CL_PredRecordOutgoingCmd(const ticcmd_t *cmd);
 dboolean CL_PredUseEnhancedCmd(void);
 uint8_t CL_PredGetTxHistory(uint32_t *out_head_seq, ticcmd_t *out_cmds, uint8_t max_cmds);
+void CL_PredBeginConfirmedTic(tic_t executed_tic);
 void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd);
 void CL_PredOnLocalTic(tic_t realtics);
+fixed_t CL_PredGetPacingTimescale(fixed_t base_timescale);
 
 // ---- Read-only shadow kart physics replay ----
 void CL_PredUpdateShadow(void);
