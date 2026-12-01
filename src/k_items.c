@@ -3413,7 +3413,7 @@ void K_UseItem_SuperRing(player_t *player, dboolean itemjustdown, dboolean ongro
 	
 	if (nohyudoro)
 	{
-		dboolean offroad = (player->offroad && K_ApplyOffroad(player));
+		dboolean offroad = K_PlayerInOffroad(player);
 		player->superringdrag = max(K_GetKartSpeed(player, true, false), player->speed);
 		int32_t thrustspeed = 12*player->mo->scale;
 

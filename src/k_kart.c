@@ -3040,11 +3040,16 @@ dboolean K_ApplyOffroad(const player_t *player)
 	return true;
 }
 
+dboolean K_PlayerInOffroad(const player_t *player)
+{
+	return ((player->applyoffroad) && (player->offroad > 0));
+}
+
 fixed_t K_PlayerTripwireSpeedThreshold(const player_t *player)
 {
 	fixed_t required_speed = 2 * K_GetKartSpeed(player, false, false); // 200%
 
-	if (player->offroad && K_ApplyOffroad(player))
+	if (K_PlayerInOffroad(player))
 	{
 		// Increase to 300% if you're lawnmowering.
 		required_speed = (required_speed * 3) / 2;
@@ -3194,7 +3199,7 @@ dboolean K_CanPlayerMaintainWaterRun(player_t *player)
 		return true;
 	}
 
-	return false;
+	return player->dowaterrun;
 }
 
 void K_SpawnWaterTrail(mobj_t *mobj)
@@ -3553,7 +3558,7 @@ static void K_UpdateSlopeBoost(player_t *player)
 		brake = SLOPEBRAKEMOD;
 	}
 
-	if (!slope || (player->offroad && K_ApplyOffroad(player)) || !player->speed)
+	if (!slope || (K_PlayerInOffroad(player)) || !player->speed)
 	{
 		K_DoSlopeBrake(player, player->prevslopeboost, brake);
 		return;
@@ -3635,7 +3640,7 @@ static void K_GetKartBoostPower(player_t *player)
 	}
 
 	// Offroad is separate, it's difficult to factor it in with a variable value anyway.
-	if (K_ApplyOffroad(player) && player->offroad >= 0)
+	if (K_PlayerInOffroad(player))
 		boostpower = FixedDiv(boostpower, player->offroad + FRACUNIT);
 
 	if (player->bananadrag > TICRATE)
@@ -3833,7 +3838,7 @@ static void K_GetKartBoostPower(player_t *player)
 	// value smoothing
 	if (K_StackingActive())
 	{
-		if (player->offroad && K_ApplyOffroad(player) && !player->flamestore)
+		if (K_PlayerInOffroad(player) && !player->flamestore)
 		{
 			player->speedboost = max(finalspeedboost, player->speedboost)/2;
 			player->accelboost = max(finalaccelboost, player->accelboost)/2;
@@ -8188,7 +8193,11 @@ int32_t K_ChainOrDeincrementTime(player_t *player, int32_t timer, int32_t deincr
 	if (K_BoostChain(player, timer, chainsound))
 	{
 		// Its time to chain.
-		return max(1, timer);
+
+		// People actually had an issue with stalling the timer at the last tick, due to how it messes with timers:
+		// "sneaker timer is stuck at 0.02 instead of = to your mt which increases the duration of the chain and stack"
+		// So: let's just do this and hope for the best...
+		return max(player->chaintimer, timer);
 	}
 
 	// Continue to drain the timer as normal.
@@ -8241,7 +8250,7 @@ static void K_HandleRingDeincrement(player_t *player, dboolean chainnerf)
 			finalringtimer += subring;
 		}
 
-		player->chaintimer = max(player->ringboost, player->chaintimer);
+		player->chaintimer = max(1, player->chaintimer);
 	}
 
 	player->ringboost = max(0, player->ringboost - finalringtimer);
@@ -8607,7 +8616,7 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	K_UpdateDashArea(player);
 	K_UpdateDraft(player);
 
-	if (player->offroad && K_ApplyOffroad(player) && !(cv_kartflame_offroadburn.value && player->flameoverheat))
+	if (K_PlayerInOffroad(player) && !(cv_kartflame_offroadburn.value && player->flameoverheat))
 	{
 		// Log offroad tics
 		player->ranklog.timeoffroadcurrent++;
@@ -9380,6 +9389,13 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	}
 
 	player->prevonground = P_IsObjectOnGround(player->mo);
+
+	// Make sure we can even APPLY offroad...
+	// We do this after all the main logic so Lua can hijack this!
+	player->applyoffroad = K_ApplyOffroad(player);
+
+	// Cull water-run here for the same reasons
+	player->dowaterrun = false;
 
 	// Update SPB timer...
 	K_UpdateSPBTimer();
@@ -11597,7 +11613,7 @@ static void K_KartDrift(player_t *player, dboolean onground)
 
 		// Disable drift-sparks until you're going fast enough
 		if (!(player->pflags & PF_GETSPARKS)
-			|| (player->offroad && K_ApplyOffroad(player) && !(cv_kartflame_offroadburn.value && player->flameoverheat)))
+			|| (K_PlayerInOffroad(player) && !(cv_kartflame_offroadburn.value && player->flameoverheat)))
 			driftadditive = 0;
 
 		if (player->speed > minspeed*2)

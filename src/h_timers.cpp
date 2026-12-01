@@ -275,9 +275,13 @@ static int32_t getLuaTimer(itimer_t *itimer)
 		return 0;
 	}
 
-	// TODO - print error if returned value isn't integer?
 	if (lua_isnumber(gL, -1))
 		itimer->timer = lua_tointeger(gL, -1);
+	else
+	{
+		CONS_Alert(CONS_ERROR, "Value returned from Lua timer function does not return a number.\n");
+		itimer->timer = 0;
+	}
 
 	lua_pop(gL, 3); // Pop function result, timers table and error handler
 
@@ -313,6 +317,12 @@ void K_DisplayItemTimers(void)
 	// I love and hate you C++
 	std::vector<itimer_t> timers =
 	{
+		{ // drift boost
+			"driftsparkboost",
+			stplyr->driftboost,
+			{qche("K_TISRK1"), qche("K_TISRK2")},
+			2,
+		},
 		{ // sneaker
 			"shoe",
 			stplyr->sneakertimer,
@@ -351,22 +361,10 @@ void K_DisplayItemTimers(void)
 			{qche("K_TIHYUD")},
 			1,
 		},
-		{ // drift boost
-			"driftsparkboost",
-			stplyr->driftboost,
-			{qche("K_TISRK1"), qche("K_TISRK2")},
-			2,
-		},
 		{ // start boost
 			"startboost",
 			stplyr->startboost,
 			{qche("K_TISTB")},
-			1,
-		},
-		{ // ring boost
-			"ringboost",
-			stplyr->ringboost,
-			{qche("K_TIRING")},
 			1,
 		},
 		{ // bubbleshield
@@ -395,6 +393,16 @@ void K_DisplayItemTimers(void)
 	// Sort them based on time
 	std::sort(timers.begin(), timers.end(), sorttimers);
 
+	// Display ringtimer on the right so it doesn't  keep moving around
+	timers.push_back(
+		{ // ring boost
+			"ringboost",
+			stplyr->ringboost,
+			{qche("K_TIRING")},
+			1,
+			TIMER_YELLOW
+		}
+	);
 	// Spinout and shrink are always last
 	timers.push_back(
 		{ // spinout
@@ -478,6 +486,7 @@ void K_DisplayItemTimers(void)
 	{
 		if (t.timer <= 0) continue;
 		if (stplyr->deadtimer) continue;
+
 		int32_t timer = t.timer;
 		int32_t seconds = timer / TICRATE, _centiseconds = G_TicsToCentiseconds(timer);
 
@@ -490,6 +499,8 @@ void K_DisplayItemTimers(void)
 		int32_t patchnum = (leveltime % (t.anim_frames * animsize) / t.anim_frames);
 		uint8_t *cmap = NULL, *textcmap = NULL;
 		int32_t font = TINY_FONT;
+
+		flags = info.flags;
 
 		if (fastcmp(t.name, "driftsparkboost"))
 		{
@@ -534,7 +545,6 @@ if (t.flags & TIMER_##color) \
 		COLORTIMER(TAN);
 
 		patch_t *item = t.patches[patchnum];
-
 
 		if (cv_itemtimers_mode.value == ITM_HUD)
 		{
