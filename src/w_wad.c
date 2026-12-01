@@ -680,34 +680,12 @@ static lumpinfo_t* ResGetLumpsWad (FILE* handle, uint16_t* nlmp, const char* fil
 	return lumpinfo;
 }
 
-/** Optimized pattern search in a file.
- */
-static dboolean ResFindSignature (FILE* handle, char endPat[], uint32_t startpos)
-{
-	char *s;
-	int c;
-
-	fseek(handle, startpos, SEEK_SET);
-	s = endPat;
-	while((c = fgetc(handle)) != EOF)
-	{
-		if (*s != c && s > endPat) // No match?
-			s = endPat; // We "reset" the counter by sending the s pointer back to the start of the array.
-		if (*s == c)
-		{
-			s++;
-			if (*s == 0x00) // The array pointer has reached the key char which marks the end. It means we have matched the signature.
-			{
-				return true;
-			}
-		}
-	}
-	return false;
-}
+#define EOCD_SIG (0x06054b50)
+#define CENTRAL_SIG (0x02014b50)
 
 typedef struct zend_s
 {
-	char signature[4];
+	uint32_t signature;
 	uint16_t diskpos;
 	uint16_t cdirdisk;
 	uint16_t diskentries;
@@ -719,7 +697,7 @@ typedef struct zend_s
 
 typedef struct zentry_s
 {
-	char signature[4];
+	uint32_t signature;
 	uint16_t version;
 	uint16_t versionneeded;
 	uint16_t flags;
@@ -753,71 +731,102 @@ typedef struct zlentry_s
 	uint16_t xtralen;
 } ATTRPACK zlentry_t;
 
+static unsigned char ressigbuffer[65536];
+// https://codeandlife.com/2014/01/01/unzip-library-for-c/#section-1
+static dboolean ResFindSignature(FILE* handle, zend_t* endrecord, uint32_t filesize, uint32_t readbytes)
+{
+	uint32_t i = 0;
+
+	fseek(handle, filesize-readbytes, SEEK_SET);
+    fread(ressigbuffer, 1, readbytes, handle);
+
+	for (i = readbytes - sizeof(zend_t); i >= 0; i--) 
+	{
+		uint32_t sig;
+        memcpy(&sig, ressigbuffer + i, sizeof(uint32_t));
+        if(sig == EOCD_SIG)
+		{
+			memcpy(endrecord, ressigbuffer + i, sizeof(zend_t));
+			return true;
+		}
+    }
+
+	return false;
+}
+
 /** Create a lumpinfo_t array for a PKZip file.
  */
 static lumpinfo_t* ResGetLumpsZip (FILE* handle, uint16_t* nlmp)
 {
-    zend_t zend;
+	zend_t endrecord;
     zentry_t zentry;
     zlentry_t zlentry;
 
 	uint16_t numlumps = *nlmp;
 	lumpinfo_t* lumpinfo;
-	lumpinfo_t *lump_p;
+	lumpinfo_t* lump_p;
 	size_t i;
 
-	char pat_central[] = {0x50, 0x4b, 0x01, 0x02, 0x00};
-	char pat_end[] = {0x50, 0x4b, 0x05, 0x06, 0x00};
+	uint8_t *cdbuf;
 
 	// Look for central directory end signature near end of file.
 	// Contains entry number (number of lumps), and central directory start offset.
 	fseek(handle, 0, SEEK_END);
-	if (!ResFindSignature(handle, pat_end, (long)max(0, ftell(handle) - (22 + 65536))))
+	uint32_t filesize = ftell(handle); // current position equals file size
+	uint32_t readbytes = (filesize < sizeof(zend_t)) ? filesize : sizeof(zend_t);
+	if (!ResFindSignature(handle, &endrecord, filesize, readbytes))
 	{
 		CONS_Alert(CONS_ERROR, "Missing central directory\n");
 		return NULL;
 	}
 
-	fseek(handle, -4, SEEK_CUR);
-	if (fread(&zend, 1, sizeof zend, handle) < sizeof zend)
+	numlumps = endrecord.entries;
+	cdbuf = Z_Malloc(endrecord.cdirsize, PU_STATIC, NULL);
+	if (cdbuf == NULL)
 	{
-		CONS_Alert(CONS_ERROR, "Corrupt central directory (%s)\n", M_FileError(handle));
+		I_Error("ResGetLumpsZip: Out of memory reading central directory!\n");
+	}
+
+	fseek(handle, endrecord.cdiroffset, SEEK_SET);
+	if (fread(cdbuf, 1, endrecord.cdirsize, handle) != endrecord.cdirsize)
+	{
+		CONS_Alert(CONS_ERROR, "Failed to read central directory (%s)\n", M_FileError(handle));
+		Z_Free(lumpinfo);
+		Z_Free(cdbuf);
 		return NULL;
 	}
-	numlumps = zend.entries;
-
+	
 	lump_p = lumpinfo = (lumpinfo_t *)Z_Malloc(numlumps * sizeof (*lumpinfo), PU_STATIC, NULL);
-
-	fseek(handle, zend.cdiroffset, SEEK_SET);
-	for (i = 0; i < numlumps; i++, lump_p++)
+	uint32_t lumpoffset = 0;
+	for (i = 0; i < numlumps && lumpoffset + sizeof(zentry_t) <= endrecord.cdirsize; i++, lump_p++)
 	{
+		uint16_t namelen, extralen, commentlen, headeroffset;
 		char* fullname;
 		char* trimname;
 		char* dotpos;
 
-		if (fread(&zentry, 1, sizeof(zentry_t), handle) < sizeof(zentry_t))
-		{
-			CONS_Alert(CONS_ERROR, "Failed to read central directory (%s)\n", M_FileError(handle));
-			Z_Free(lumpinfo);
-			return NULL;
-		}
-		if (memcmp(zentry.signature, pat_central, 4))
+		memcpy(&zentry, cdbuf + lumpoffset, sizeof(zentry_t));
+		if (zentry.signature != CENTRAL_SIG)
 		{
 			CONS_Alert(CONS_ERROR, "Central directory is corrupt\n");
 			Z_Free(lumpinfo);
 			return NULL;
 		}
 
-		lump_p->position = zentry.offset; // NOT ACCURATE YET: we still need to read the local entry to find our true position
+		namelen = zentry.namelen;
+		extralen = zentry.xtralen;
+		commentlen = zentry.commlen;
+		headeroffset = zentry.offset;
+
+		lump_p->position = headeroffset;
 		lump_p->disksize = zentry.compsize;
 		lump_p->size = zentry.size;
 
-		fullname = (char *)malloc(zentry.namelen + 1);
-
+		fullname = (char *)malloc(namelen + 1);
 		if (fullname == NULL)
-			I_Error("ResGetLumpsZip: Out of memory!\n");
+			I_Error("ResGetLumpsZip: Out of memory reading zip entry!\n");
 
-		if (fgets(fullname, zentry.namelen + 1, handle) != fullname)
+		if (fgets(fullname, namelen + 1, handle) != fullname)
 		{
 			CONS_Alert(CONS_ERROR, "Unable to read lumpname (%s)\n", M_FileError(handle));
 			Z_Free(lumpinfo);
@@ -877,6 +886,8 @@ static lumpinfo_t* ResGetLumpsZip (FILE* handle, uint16_t* nlmp)
 			Z_Free(lumpinfo);
 			return NULL;
 		}
+
+		lumpoffset += sizeof(zentry_t) + namelen + extralen + commentlen;
 	}
 
 	// Adjust lump position values properly
