@@ -15,7 +15,6 @@
 #include "d_net.h"
 #include "i_net.h"
 #include "g_game.h"
-#include "f_finale.h"
 #include "p_tick.h"
 #include "p_local.h"
 #include "p_mobj.h"
@@ -245,10 +244,9 @@ dboolean CL_DecodeTiccmdDelta(ticcmd_t *out_cmd, const ticcmd_t *base, const uin
 // Server-side per-node native input queue & ACK state
 // =========================================================================
 
-#define CLPRED_SV_QUEUE_CAP      10
-#define CLPRED_SV_MAX_QUEUE      6
-#define CLPRED_SV_DRAIN_TICS     35
-#define CLPRED_SV_ADAPT_WINDOW   140
+#define CLPRED_SV_QUEUE_CAP      8
+#define CLPRED_SV_MAX_QUEUE      5
+#define CLPRED_SV_DRAIN_TICS     12
 
 typedef struct sv_pred_entry_s
 {
@@ -269,15 +267,6 @@ typedef struct sv_pred_node_s
 	uint8_t queue_len;
 	uint8_t high_queue_tics;
 
-	// Adaptive server-side jitter cushion & pacing target (0=clean/LAN, 1=normal internet, 2=jittery)
-	uint8_t target_qlen;
-	uint16_t window_tics;
-	uint16_t window_underruns;
-	uint32_t window_recov_base;
-	uint8_t window_min_q;
-	uint8_t window_max_q;
-	uint8_t clean_windows;
-
 	tic_t tic_ack_tic[BACKUPTICS];
 	uint32_t tic_ack_seq[BACKUPTICS];
 	dboolean tic_ack_valid[BACKUPTICS];
@@ -297,15 +286,11 @@ void SV_PredResetNode(int32_t node)
 	if (node < 0 || node >= MAXNETNODES)
 		return;
 	memset(&sv_pred[node], 0, sizeof(sv_pred[node]));
-	sv_pred[node].target_qlen = 1;
-	sv_pred[node].window_min_q = 255;
 }
 
 void SV_PredResetAll(void)
 {
-	int32_t n;
-	for (n = 0; n < MAXNETNODES; n++)
-		SV_PredResetNode(n);
+	memset(sv_pred, 0, sizeof(sv_pred));
 }
 
 void SV_PredFlushAllQueues(void)
@@ -318,11 +303,6 @@ void SV_PredFlushAllQueues(void)
 		sv_pred[n].queue_len = 0;
 		sv_pred[n].high_queue_tics = 0;
 		sv_pred[n].last_underrun = false;
-		sv_pred[n].window_tics = 0;
-		sv_pred[n].window_underruns = 0;
-		sv_pred[n].window_recov_base = sv_pred[n].cmds_recovered;
-		sv_pred[n].window_min_q = 255;
-		sv_pred[n].window_max_q = 0;
 	}
 }
 
@@ -439,7 +419,6 @@ void SV_PredPopPlayerCmd(int32_t node, tic_t tic, ticcmd_t *out_cmd)
 {
 	sv_pred_node_t *pn;
 	uint32_t slot;
-	uint8_t pre_q, hard_cap, drain_thresh;
 
 	if (node <= 0 || node >= MAXNETNODES || !out_cmd)
 		return;
@@ -448,26 +427,18 @@ void SV_PredPopPlayerCmd(int32_t node, tic_t tic, ticcmd_t *out_cmd)
 	if (!pn->enabled || !pn->used_pred_cmd)
 		return;
 
-	pre_q = pn->queue_len;
-	if (pre_q < pn->window_min_q)
-		pn->window_min_q = pre_q;
-	if (pre_q > pn->window_max_q)
-		pn->window_max_q = pre_q;
-
-	hard_cap = (uint8_t)(pn->target_qlen + 4);
-	drain_thresh = (uint8_t)(pn->target_qlen + 3);
-
 	if (pn->queue_len > 0)
 	{
-		// Smooth client clock pacing normally keeps post-pop queue_len == target_qlen
-		// without ever dropping an input; keep a gentle safety ceiling only for bursts.
-		while (pn->queue_len > hard_cap)
+		// Maintain a steady 1-tic post-pop jitter/loss cushion (queue_len == 2 before pop)
+		// so +-14ms jitter or single dropped packets recovered via cl_netrepeatinput
+		// cause zero underruns and zero reconciliations. Hard ceiling: 2 post-pop tics.
+		while (pn->queue_len > 3)
 		{
 			SV_PredQueueShiftOldest(pn);
 			pn->trimmed++;
 		}
 
-		if (pn->queue_len >= drain_thresh)
+		if (pn->queue_len >= 3)
 		{
 			pn->high_queue_tics++;
 			if (pn->high_queue_tics >= CLPRED_SV_DRAIN_TICS)
@@ -495,44 +466,6 @@ void SV_PredPopPlayerCmd(int32_t node, tic_t tic, ticcmd_t *out_cmd)
 		out_cmd->flags &= ~TICCMD_RECEIVED;
 		pn->last_underrun = true;
 		pn->underruns++;
-		pn->window_underruns++;
-	}
-
-	// Adapt target post-pop jitter cushion every ~4s (0=clean/LAN, 1=normal Internet, 2=jittery)
-	pn->window_tics++;
-	if (pn->window_tics >= CLPRED_SV_ADAPT_WINDOW)
-	{
-		uint32_t recov_delta = pn->cmds_recovered - pn->window_recov_base;
-
-		if (pn->window_underruns >= 2)
-		{
-			if (pn->target_qlen < 2)
-				pn->target_qlen++;
-			pn->clean_windows = 0;
-		}
-		else if (pn->window_underruns == 0
-			&& ((pn->target_qlen >= 2 && pn->window_min_q >= 2)
-				|| (pn->target_qlen == 1 && recov_delta == 0
-					&& pn->window_max_q >= pn->window_min_q
-					&& (pn->window_max_q - pn->window_min_q) <= 1)))
-		{
-			pn->clean_windows++;
-			if (pn->clean_windows >= 2 && pn->target_qlen > 0)
-			{
-				pn->target_qlen--;
-				pn->clean_windows = 0;
-			}
-		}
-		else
-		{
-			pn->clean_windows = 0;
-		}
-
-		pn->window_tics = 0;
-		pn->window_underruns = 0;
-		pn->window_recov_base = pn->cmds_recovered;
-		pn->window_min_q = 255;
-		pn->window_max_q = 0;
 	}
 
 	slot = tic % BACKUPTICS;
@@ -542,32 +475,19 @@ void SV_PredPopPlayerCmd(int32_t node, tic_t tic, ticcmd_t *out_cmd)
 
 	if (cv_cl_movement_debug.value >= 2 && (tic % TICRATE) == 0)
 	{
-		CONS_Printf("[SV_PRED] node=%d tic=%u exec_seq=%u recv_seq=%u qlen=%u tgt=%u pkts=%u queued=%u recov=%u under=%u trim=%u\n",
-			node, tic, pn->last_exec_seq, pn->last_recv_seq, pn->queue_len, pn->target_qlen,
+		CONS_Printf("[SV_PRED] node=%d tic=%u exec_seq=%u recv_seq=%u qlen=%u pkts=%u queued=%u recov=%u under=%u trim=%u\n",
+			node, tic, pn->last_exec_seq, pn->last_recv_seq, pn->queue_len,
 			pn->packets_recv, pn->cmds_queued, pn->cmds_recovered, pn->underruns, pn->trimmed);
 	}
 }
 
 uint8_t SV_PredGetAckFlags(int32_t node)
 {
-	const sv_pred_node_t *pn;
-	uint8_t flags, q, tgt;
-
 	if (node <= 0 || node >= MAXNETNODES)
 		return 0;
-	pn = &sv_pred[node];
-	if (!pn->enabled || !pn->used_pred_cmd)
+	if (!sv_pred[node].enabled || !sv_pred[node].used_pred_cmd)
 		return 0;
-
-	q = (pn->queue_len > 7) ? 7 : pn->queue_len;
-	tgt = (pn->target_qlen > 3) ? 3 : pn->target_qlen;
-
-	flags = CLPRED_ACKF_PACING;
-	if (pn->last_underrun)
-		flags |= CLPRED_ACKF_UNDERRUN;
-	flags |= (uint8_t)((q << CLPRED_ACKF_QLEN_SHIFT) & CLPRED_ACKF_QLEN_MASK);
-	flags |= (uint8_t)((tgt << CLPRED_ACKF_TGT_SHIFT) & CLPRED_ACKF_TGT_MASK);
-	return flags;
+	return sv_pred[node].last_underrun ? CLPRED_ACKF_UNDERRUN : 0;
 }
 
 uint32_t SV_PredGetAckSeqForTic(int32_t node, tic_t tic)
@@ -653,12 +573,6 @@ typedef struct cl_pred_state_s
 	tic_t last_leveltime;
 	dboolean confirmed_dirty;   // true whenever >= 1 confirmed tic ran since last CL_PredOnLocalTic
 	tic_t last_debug_log_tic;
-
-	// Adaptive server-driven input clock pacing
-	dboolean pacing_valid;
-	uint8_t sv_last_qlen;
-	uint8_t sv_target_qlen;
-	double pacing_err_ema;
 
 	// Transmit history (newest at index 0) for redundant input repeat
 	cl_pred_tx_t tx_history[CLPRED_MAX_CMDS];
@@ -1063,8 +977,6 @@ void CL_PredResetState(void)
 {
 	cl_pred.queue_len = 0;
 	cl_pred.last_leveltime = 0;
-	cl_pred.pacing_valid = false;
-	cl_pred.pacing_err_ema = 0.0;
 	CL_PredResetVisualState();
 }
 
@@ -1089,53 +1001,6 @@ void CL_PredRecordInlineAckFlags(uint8_t flags)
 	cl_pred.ack_packets_recv++;
 	if (flags & CLPRED_ACKF_UNDERRUN)
 		cl_pred.server_underrun_flags++;
-
-	if (flags & CLPRED_ACKF_PACING)
-	{
-		uint8_t sv_q = (uint8_t)((flags & CLPRED_ACKF_QLEN_MASK) >> CLPRED_ACKF_QLEN_SHIFT);
-		uint8_t sv_tgt = (uint8_t)((flags & CLPRED_ACKF_TGT_MASK) >> CLPRED_ACKF_TGT_SHIFT);
-		double err = (double)sv_q - (double)sv_tgt;
-
-		if (flags & CLPRED_ACKF_UNDERRUN)
-			err = min(err, -1.0);
-
-		cl_pred.sv_last_qlen = sv_q;
-		cl_pred.sv_target_qlen = sv_tgt;
-		if (!cl_pred.pacing_valid)
-			cl_pred.pacing_err_ema = err;
-		else
-			cl_pred.pacing_err_ema = (0.85 * cl_pred.pacing_err_ema) + (0.15 * err);
-		cl_pred.pacing_valid = true;
-	}
-}
-
-fixed_t CL_PredGetPacingTimescale(fixed_t base_timescale)
-{
-	double adj = 0.0;
-
-	if (!client || !netgame || demo.playback || splitscreen
-		|| gamestate != GS_LEVEL || WipeInAction
-		|| !cv_cl_movement.value || !cl_pred.pacing_valid || leveltime < 5)
-	{
-		return base_timescale;
-	}
-
-	if (cl_pred.pacing_err_ema > 0.35)
-	{
-		// Inputs arriving slightly early: gently slow tick cadence (-0.8%..-2.0%) so server never drops inputs
-		adj = -min(0.020, 0.008 + (cl_pred.pacing_err_ema - 0.35) * 0.010);
-	}
-	else if (cl_pred.pacing_err_ema < -0.25)
-	{
-		// Inputs running lean/underrunning: gently speed tick cadence (+0.8%..+2.0%) to rebuild target cushion
-		adj = min(0.020, 0.008 + (-0.25 - cl_pred.pacing_err_ema) * 0.012);
-	}
-	else
-	{
-		return base_timescale;
-	}
-
-	return (fixed_t)llround((double)base_timescale * (1.0 + adj));
 }
 
 void CL_PredOnSplitscreenFallback(void)
@@ -2385,12 +2250,11 @@ static void CL_PredMaybePrintDebugLog(void)
 		? R_PointToDist2(camera[0].x, camera[0].y, players[consoleplayer].mo->x, players[consoleplayer].mo->y) : 0;
 	cl_pred.last_debug_log_tic = 0;
 
-	CONS_Printf("[CL_PRED] tic=%u sent=%u conf=%u qlen=%u maxq=%u exact=%u miss=%u ackpkts=%u ovf=%u svunder=%u svq=%u/%u pred=%u dxy=%d dz=%d dang=%u replays=%u rec=%u snap=%u errxy=%d maxrec=%d cams=%d camc=%d att=%u exi=%u exc=%u tr=%u exp=%u lch=%u rngv=%u\n",
+	CONS_Printf("[CL_PRED] tic=%u sent=%u conf=%u qlen=%u maxq=%u exact=%u miss=%u ackpkts=%u ovf=%u svunder=%u pred=%u dxy=%d dz=%d dang=%u replays=%u rec=%u snap=%u errxy=%d maxrec=%d cams=%d camc=%d att=%u exi=%u exc=%u tr=%u exp=%u lch=%u rngv=%u\n",
 		log_tic, cl_pred.last_sent_seq, cl_pred.confirmed_seq,
 		cl_pred.queue_len, cl_pred.max_in_flight,
 		cl_pred.exact_ack_ticks, cl_pred.missing_ack_ticks,
 		cl_pred.ack_packets_recv, cl_pred.queue_overflows, cl_pred.server_underrun_flags,
-		cl_pred.sv_last_qlen, cl_pred.sv_target_qlen,
 		cl_pred.predicted_tics,
 		cl_pred.last_delta_xy >> FRACBITS, cl_pred.last_delta_z >> FRACBITS,
 		(uint32_t)(((uint64_t)cl_pred.last_delta_angle * 360ULL) >> 32),

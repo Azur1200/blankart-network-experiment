@@ -911,7 +911,7 @@ void D_WipeLoop(wipelooptype_t type, uint8_t wipetype, dboolean drawMenu)
 	while (nowtime < endtime)
 	{
 		precise_t enterprecise = I_GetPreciseTime();
-		I_UpdateTime(CL_PredGetPacingTimescale(cv_timescale.value));
+		I_UpdateTime(cv_timescale.value);
 
 		nowtime = I_GetTime();
 
@@ -1064,7 +1064,7 @@ void D_SRB2Loop(void)
 		memset(&g_dc, 0, sizeof(g_dc));
 		Z_Frame_Reset();
 
-		I_UpdateTime(CL_PredGetPacingTimescale(cv_timescale.value));
+		I_UpdateTime(cv_timescale.value);
 
 		if (lastwipetic)
 		{

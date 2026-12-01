@@ -82,7 +82,6 @@ uint8_t CL_PredGetTxHistory(uint32_t *out_head_seq, ticcmd_t *out_cmds, uint8_t 
 void CL_PredBeginConfirmedTic(tic_t executed_tic);
 void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd);
 void CL_PredOnLocalTic(tic_t realtics);
-fixed_t CL_PredGetPacingTimescale(fixed_t base_timescale);
 
 // ---- Read-only shadow kart physics replay ----
 void CL_PredUpdateShadow(void);

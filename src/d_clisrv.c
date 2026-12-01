@@ -7407,15 +7407,9 @@ dboolean TryRunTics(tic_t realtics)
 				}
 
 				// Leave a certain amount of tics present in the net buffer as long as we've ran at least one tic this frame.
-				// When client-side movement prediction is active (1P), skip the extra artificial hold because
-				// CL_PredOnLocalTic decouples rendering smoothly from server packet bursts.
+				if (client && gamestate == GS_LEVEL && leveltime > 1 && neededtic <= gametic + cv_netticbuffer.value)
 				{
-					const tic_t netbuf_hold = (cv_cl_movement.value && !splitscreen && !demo.playback)
-						? 0 : (tic_t)cv_netticbuffer.value;
-					if (client && gamestate == GS_LEVEL && leveltime > 1 && neededtic <= gametic + netbuf_hold)
-					{
-						break;
-					}
+					break;
 				}
 			}
 		}
