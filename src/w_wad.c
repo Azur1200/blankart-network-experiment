@@ -682,6 +682,7 @@ static lumpinfo_t* ResGetLumpsWad (FILE* handle, uint16_t* nlmp, const char* fil
 
 #define EOCD_SIG (0x06054b50)
 #define CENTRAL_SIG (0x02014b50)
+#define LOCAL_SIG (0x04034b50)
 
 typedef struct zend_s
 {
@@ -718,7 +719,7 @@ typedef struct zentry_s
 
 typedef struct zlentry_s
 {
-	char signature[4];
+	uint32_t signature;
 	uint16_t versionneeded;
 	uint16_t flags;
 	uint16_t compression;
@@ -731,7 +732,34 @@ typedef struct zlentry_s
 	uint16_t xtralen;
 } ATTRPACK zlentry_t;
 
-static unsigned char ressigbuffer[65536];
+static uint8_t ressigbuffer[65536];
+static uint8_t *zipfilebuf;
+static long zipfilebuflen = 0;
+
+static void ResReadToBuffer(FILE* handle, long* filesize)
+{
+	fseek(handle, 0, SEEK_END);
+	*filesize = ftell(handle);
+	
+	if (*filesize > zipfilebuflen)
+	{
+		if (zipfilebuf != NULL)
+		{
+			free(zipfilebuf);
+		}
+
+		zipfilebuflen = *filesize;
+		zipfilebuf = malloc(zipfilebuflen);
+		if (zipfilebuf == NULL)
+		{
+			I_Error("ResReadToBuffer: Out of memory reading zip file!\n");
+		}
+	}
+	
+	fseek(handle, 0, SEEK_SET);
+	fread(zipfilebuf, 1, zipfilebuflen, handle);
+}
+
 // https://codeandlife.com/2014/01/01/unzip-library-for-c/#section-1
 static dboolean ResFindSignature(FILE* handle, zend_t* endrecord, long* filesize)
 {
@@ -841,6 +869,20 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 		memcpy(fullname, (const char *)(cdbuf + lumpoffset + 46), namelen);
 		fullname[namelen] = 0;
 
+		// read local entry for data position
+		if ((fseek(handle, zentry.offset, SEEK_SET) != 0) 
+			|| (fread(&zlentry, 1, sizeof(zlentry_t), handle) < sizeof(zlentry_t))
+			|| (zlentry.signature != LOCAL_SIG)
+		)
+		{
+			CONS_Alert(CONS_ERROR, "Local headers for lump %s are corrupt\n", fullname);
+			Z_Free(lumpinfo);
+			free(cdbuf);
+			free(fullname);
+			return NULL;
+		}
+		lump_p->position += sizeof(zlentry_t) + zlentry.namelen + zlentry.xtralen;
+
 		// Strip away file address and extension for the 8char name.
 		if ((trimname = strrchr(fullname, '/')) != 0)
 			trimname++;
@@ -896,21 +938,6 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 			free(cdbuf);
 			return NULL;
 		}
-	}
-
-	// Adjust lump position values properly
-	for (i = 0, lump_p = lumpinfo; i < numlumps; i++, lump_p++)
-	{
-		// skip and ignore comments/extra fields
-		if ((fseek(handle, lump_p->position, SEEK_SET) != 0) || (fread(&zlentry, 1, sizeof(zlentry_t), handle) < sizeof(zlentry_t)))
-		{
-			CONS_Alert(CONS_ERROR, "Local headers for lump %s are corrupt\n", lump_p->fullname);
-			Z_Free(lumpinfo);
-			free(cdbuf);
-			return NULL;
-		}
-
-		lump_p->position += sizeof(zlentry_t) + zlentry.namelen + zlentry.xtralen;
 	}
 
 	free(cdbuf);
