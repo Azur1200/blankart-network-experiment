@@ -806,7 +806,7 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 		free(cdbuf);
 		return NULL;
 	}
-	
+
 	lump_p = lumpinfo = (lumpinfo_t *)Z_Malloc(numlumps * sizeof (*lumpinfo), PU_STATIC, NULL);
 	uint32_t lumpoffset = 0;
 	for (i = 0; i < numlumps && lumpoffset + 46 <= zend.cdirsize; i++, lump_p++)
@@ -906,6 +906,7 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 		{
 			CONS_Alert(CONS_ERROR, "Local headers for lump %s are corrupt\n", lump_p->fullname);
 			Z_Free(lumpinfo);
+			free(cdbuf);
 			return NULL;
 		}
 
