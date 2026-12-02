@@ -37,6 +37,7 @@
 #include "k_battle.h"
 #include "k_hud.h"
 #include "k_bot.h"
+#include "lua_hook.h" // [Netcode] Check for Lua CameraThinker hooks before driving Player 1's chase camera
 #include "m_random.h"
 #include "r_main.h"
 #include "r_fps.h"
@@ -1189,6 +1190,9 @@ static dboolean CL_PredIsPlayerEligible(const player_t *p)
 		return false;
 	if (p->bot || K_PlayerUsesBotMovement(p))
 		return false;
+	// [Netcode] Pause prediction if a Lua mod or script freezes or noclips this kart
+	if (p->mo->flags & (MF_NOTHINK | MF_NOCLIP))
+		return false;
 	if (!p->mo->subsector || !p->mo->subsector->sector)
 		return false;
 	return true;
@@ -2322,6 +2326,10 @@ dboolean CL_PredIsDrivingCamera0(void)
 	{
 		return false;
 	}
+
+	// [Netcode] If a Lua mod overrides the camera, let normal P_Ticker run it on the real player/mobj
+	if (LUA_HasCameraThinkerHooks())
+		return false;
 
 	return CL_PredIsPlayerEligible(&players[consoleplayer]);
 }

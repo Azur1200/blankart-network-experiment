@@ -185,6 +185,8 @@ int  LUA_HookHurtMsg(player_t *, mobj_t *inflictor, mobj_t *source, uint8_t dama
 int  LUA_HookMapThingSpawn(mobj_t *, mapthing_t *);
 int  LUA_HookFollowMobj(player_t *, mobj_t *);
 int  LUA_HookCameraThinker(player_t *, camera_t *);
+// [Netcode] Lets client prediction check whether any Lua mod overrides the chase camera
+dboolean LUA_HasCameraThinkerHooks(void);
 int  LUA_HookPlayerCanDamage(player_t *, mobj_t *);
 void LUA_HookPlayerQuit(player_t *, kickreason_t);
 int  LUA_HookNameChange(player_t *plr, const char *name);

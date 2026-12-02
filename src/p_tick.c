@@ -973,6 +973,9 @@ void P_Ticker(dboolean run)
 
 	if (run)
 	{
+		// [Netcode] Clear per-tick Lua no-collide pairs before thinkers run MobjCollide/MobjMoveCollide
+		K_ResetNewKartCollisionLuaBlock();
+
 		PS_START_TIMING(ps_thinkertime);
 		P_RunThinkers();
 		PS_STOP_TIMING(ps_thinkertime);

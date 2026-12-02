@@ -1281,7 +1281,12 @@ static dboolean K_CanNewKartCollide(const player_t *p)
 		return false;
 	if (p->spectator || p->playerstate != PST_LIVE || p->respawn != 0 || p->mo->health <= 0)
 		return false;
-	if (p->squishedtimer > 0 || p->hyudorotimer > 0 || p->flashing > 0)
+	// [Netcode] Respect noclip/intangible flags (e.g. from Lua mods), S-Monitor intangibility, and Bubble Shield graze leeway
+	if (p->mo->flags & (MF_NOCLIP | MF_NOCLIPTHING))
+		return false;
+	if (p->squishedtimer > 0 || p->hyudorotimer > 0 || p->flashing > 0 || p->bubblegraze > 0)
+		return false;
+	if (SMONITORINTANGIBLE && p->smonitortimer > 0)
 		return false;
 	if (p->flipovertimer > 0 || (p->crash_state && !p->crash_bumpme))
 		return false;
@@ -1291,6 +1296,18 @@ static dboolean K_CanNewKartCollide(const player_t *p)
 static dboolean K_CanNewKartCollidePair(const player_t *p1, const player_t *p2)
 {
 	if (p1 == p2 || !K_CanNewKartCollide(p1) || !K_CanNewKartCollide(p2))
+		return false;
+
+	// [Netcode] Respect the server's playerbump rule (None or Only on Ground)
+	if (playerbumpactive == PBUMP_NONE)
+		return false;
+	if (playerbumpactive == PBUMP_GNDONLY
+		&& (!P_IsObjectOnGround(p1->mo) || !P_IsObjectOnGround(p2->mo)))
+		return false;
+
+	// [Netcode] Don't soft-push huge vs small karts (classic squish collision handles big size differences)
+	if (p1->mo->scale > p2->mo->scale + (mapobjectscale / 8)
+		|| p2->mo->scale > p1->mo->scale + (mapobjectscale / 8))
 		return false;
 
 	// Dead karma bomb vs alive players in Battle Mode
@@ -1379,6 +1396,31 @@ static dboolean K_ComputeNewKartPush(
 }
 
 static uint32_t newcol_overlap_mask[MAXPLAYERS];
+// [Netcode] Tracks player pairs that a Lua MobjCollide/MobjMoveCollide hook blocked this tic
+static uint32_t newcol_lua_blocked_mask[MAXPLAYERS];
+
+// [Netcode] Clears the per-tic Lua no-collide mask before thinkers run
+void K_ResetNewKartCollisionLuaBlock(void)
+{
+	memset(newcol_lua_blocked_mask, 0, sizeof(newcol_lua_blocked_mask));
+}
+
+// [Netcode] Marks two players as non-colliding for this tic after a Lua hook returns false
+void K_MarkNewKartCollisionLuaBlocked(const player_t *p1, const player_t *p2)
+{
+	int32_t i, j;
+
+	if (!p1 || !p2 || p1 == p2 || P_IsPredicting())
+		return;
+
+	i = (int32_t)(p1 - players);
+	j = (int32_t)(p2 - players);
+	if (i < 0 || i >= MAXPLAYERS || j < 0 || j >= MAXPLAYERS)
+		return;
+
+	newcol_lua_blocked_mask[i] |= (1u << (uint32_t)j);
+	newcol_lua_blocked_mask[j] |= (1u << (uint32_t)i);
+}
 
 // [Netcode] Runs once per game tick to smoothly push apart overlapping karts and trigger bump FX on first contact
 void K_RunNewKartCollision(void)
@@ -1393,6 +1435,7 @@ void K_RunNewKartCollision(void)
 	fixed_t dvx[MAXPLAYERS];
 	fixed_t dvy[MAXPLAYERS];
 	uint32_t cur_mask[MAXPLAYERS];
+	int8_t bumped_by[MAXPLAYERS];
 	int32_t i, j;
 
 	if (!cv_cl_newcollision.value || P_IsPredicting())
@@ -1411,6 +1454,7 @@ void K_RunNewKartCollision(void)
 	memset(dvx, 0, sizeof(dvx));
 	memset(dvy, 0, sizeof(dvy));
 	memset(cur_mask, 0, sizeof(cur_mask));
+	memset(bumped_by, -1, sizeof(bumped_by));
 
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
@@ -1435,6 +1479,9 @@ void K_RunNewKartCollision(void)
 			fixed_t px1, py1, px2, py2;
 			if (!snap[j].valid || !K_CanNewKartCollidePair(&players[i], &players[j]))
 				continue;
+			// [Netcode] Skip pushing if a Lua MobjCollide/MobjMoveCollide hook canceled collision for this pair
+			if (newcol_lua_blocked_mask[i] & (1u << (uint32_t)j))
+				continue;
 
 			if (K_ComputeNewKartPush(
 				snap[i].x, snap[i].y, snap[i].z, snap[i].r, snap[i].h, snap[i].s, snap[i].w, i,
@@ -1455,6 +1502,9 @@ void K_RunNewKartCollision(void)
 					mobj_t *mobj1 = players[i].mo;
 					mobj_t *mobj2 = players[j].mo;
 					mobj_t *fx;
+
+					bumped_by[i] = (int8_t)j;
+					bumped_by[j] = (int8_t)i;
 
 					if (!CL_PredConsumeSuppressedBumpSound(mobj1, mobj2))
 					{
@@ -1486,6 +1536,16 @@ void K_RunNewKartCollision(void)
 			continue;
 		players[i].mo->momx += dvx[i];
 		players[i].mo->momy += dvy[i];
+		players[i].rmomx = players[i].mo->momx - players[i].cmomx;
+		players[i].rmomy = players[i].mo->momy - players[i].cmomy;
+		// [Netcode] Record bump timer and pit-knock credit on first contact so BLua mods and Battle Mode see the bump
+		if (bumped_by[i] >= 0)
+		{
+			if (players[i].justbumped < (uint8_t)bumptime)
+				players[i].justbumped = (uint8_t)bumptime;
+			players[i].incontrol = 1;
+			players[i].pitblame = bumped_by[i];
+		}
 	}
 }
 
@@ -1512,6 +1572,9 @@ void K_PredApplyNewKartCollision(player_t *player, uint32_t pred_step)
 		fixed_t ox, oy, oz, ow, px1, py1;
 
 		if (j == my_idx || !playeringame[j])
+			continue;
+		// [Netcode] Also respect Lua no-collide pairs during local prediction
+		if (newcol_lua_blocked_mask[my_idx] & (1u << (uint32_t)j))
 			continue;
 		other = &players[j];
 		if (!K_CanNewKartCollidePair(player, other))

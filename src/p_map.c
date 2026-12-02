@@ -840,7 +840,12 @@ static BlockItReturn_t PIT_CheckThing(mobj_t *thing)
 		if (shouldCollide == 1)
 			return BMIT_ABORT; // force collide
 		else if (shouldCollide == 2)
+		{
+			// [Netcode] Remember Lua no-collide between two players so cl_newcollision doesn't push them either
+			if (thing->player && g_tm.thing->player)
+				K_MarkNewKartCollisionLuaBlocked(thing->player, g_tm.thing->player);
 			return BMIT_CONTINUE; // force no collide
+		}
 
 		shouldCollide = LUA_Hook2Mobj(g_tm.thing, thing, MOBJ_HOOK(MobjMoveCollide)); // checks hook for g_tm.thing's type
 		if (P_MobjWasRemoved(g_tm.thing) || P_MobjWasRemoved(thing))
@@ -848,7 +853,12 @@ static BlockItReturn_t PIT_CheckThing(mobj_t *thing)
 		if (shouldCollide == 1)
 			return BMIT_ABORT; // force collide
 		else if (shouldCollide == 2)
+		{
+			// [Netcode] Remember Lua no-collide between two players so cl_newcollision doesn't push them either
+			if (thing->player && g_tm.thing->player)
+				K_MarkNewKartCollisionLuaBlocked(thing->player, g_tm.thing->player);
 			return BMIT_CONTINUE; // force no collide
+		}
 	}
 
 	// When solid spikes move, assume they just popped up and teleport things on top of them to hurt.

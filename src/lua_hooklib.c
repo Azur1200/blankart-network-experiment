@@ -1223,6 +1223,12 @@ int LUA_HookFollowMobj(player_t *player, mobj_t *mobj)
 	return hook.status;
 }
 
+// [Netcode] Returns true if any Lua addon registered a CameraThinker hook
+dboolean LUA_HasCameraThinkerHooks(void)
+{
+	return (hookIds[HOOK(CameraThinker)].numHooks > 0);
+}
+
 int LUA_HookCameraThinker(player_t *player, camera_t *thiscam)
 {
 	Hook_State hook;

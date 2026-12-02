@@ -3335,7 +3335,9 @@ dboolean P_MoveChaseCamera(player_t *player, camera_t *thiscam, dboolean resetca
 
 	mo = player->mo;
 
-	if (LUA_HookCameraThinker(player, thiscam))
+	// [Netcode] Never run Lua CameraThinker on the temporary predicted shadow camera copy
+	// (its stack-allocated shadow mobj must never be cached inside Lua's userdata registry)
+	if (!CL_PredIsSteppingCamera0() && LUA_HookCameraThinker(player, thiscam))
 	{
 		P_CalcChasePostImg(player, thiscam);
 		return true;

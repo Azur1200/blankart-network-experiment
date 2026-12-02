@@ -131,6 +131,8 @@ void P_PredCheckFinishLine(player_t *player, fixed_t prev_x, fixed_t prev_y);
 
 // [Netcode] ---- Soft kart-to-kart push collision (cl_newcollision) ----
 // Replaces harsh online bump-teleports with a gentler side-by-side push that works smoothly with prediction
+void K_ResetNewKartCollisionLuaBlock(void);
+void K_MarkNewKartCollisionLuaBlocked(const player_t *p1, const player_t *p2);
 void K_RunNewKartCollision(void);
 void K_PredApplyNewKartCollision(player_t *player, uint32_t pred_step);
 void CL_PredNoteShadowKartOverlap(int32_t rival_idx, fixed_t mid_x, fixed_t mid_y, fixed_t mid_z, dboolean bubble_sfx);
