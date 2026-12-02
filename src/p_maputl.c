@@ -1191,6 +1191,7 @@ void P_UnsetThingPosition(mobj_t *thing)
 	I_Assert(thing != NULL);
 	I_Assert(!P_MobjWasRemoved(thing));
 
+	// [Netcode] During prediction, never unlink our shadow kart from real map sector/blockmap lists
 	if (P_IsPredicting())
 		return;
 
@@ -1309,6 +1310,7 @@ void P_SetThingPosition(mobj_t *thing)
 
 	ss = thing->subsector = R_PointInSubsector(thing->x, thing->y);
 
+	// [Netcode] During prediction, update only our private sector list instead of touching real map links
 	if (!P_IsPredicting())
 	{
 		if (!(thing->flags & MF_NOSECTOR))

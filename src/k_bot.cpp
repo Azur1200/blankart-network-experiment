@@ -1885,11 +1885,12 @@ void K_BuildBotTiccmd(player_t *player, ticcmd_t *cmd)
 	// their own :)
 	if (LUA_HookTiccmd(player, cmd, HOOK(BotTiccmd)) == true)
 	{
+		// [Netcode] Keep compatibility with Lua bot mods that write an exact heading into cmd->angle
 		cmd->flags |= TICCMD_ABSTURN;
 		return;
 	}
 
-	// Normal bots turn directly via relative cmd->turning; leave cmd->angle 0 to maximize delta compression.
+	// [Netcode] Normal bots steer via relative left/right turning, leaving cmd->angle at 0 for smaller packets
 	cmd->angle = 0;
 
 	if (player->botvars.style == BOT_STYLE_STAY)

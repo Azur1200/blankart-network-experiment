@@ -2360,8 +2360,8 @@ static void readmenuitems(MYFILE *f, menupaneldef_t *pd)
 	if (item != NULL && status != 0)
 		item->status = status;
 
-	// Expose Ping Measurement (Frames / Milliseconds / Both) in the Options -> HUD/Chat
-	// menu right beneath Ping Display Style without requiring a main.pk3 edit.
+	// [Netcode] Add "Ping Measurement" (Frames / Milliseconds / Both) into Options -> HUD/Chat
+	// right below Ping Display Style, without needing to edit main.pk3.
 	if (fastcmp(DEH_MenuPanelName(pd), "OP_CHAT")
 		&& M_CheckMenuItemDef(pd, "PINGMEASUREMENT") == NULL)
 	{

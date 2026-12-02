@@ -1511,6 +1511,7 @@ static trackingResult_t K_getRoulettePositionForTrackingPlayer(void)
 	if (!doesPlayerHaveMo)
 		return result;
 
+	// [Netcode] Anchor the floating 3D item roulette to our predicted kart position so it never trails behind
 	fixed_t px, py, pz;
 	fixed_t sx, sy, sz, cz;
 
@@ -1795,6 +1796,7 @@ static void K_drawKartItem(void)
 	}
 	else
 	{
+		// [Netcode] Read item icon/count/timer from the predicted kart so using an item updates the HUD instantly
 		const player_t *hudplyr = CL_PredGetHudPlayer(stplyr);
 		// S-Monitor nonsense necessitates we do this ahead of time
 		dboolean candrawitemstatus = true;
@@ -3452,6 +3454,7 @@ static void K_drawKartLaps(void)
 	fy = info.y;
 	splitflags = info.flags;
 
+	// [Netcode] Read lap counter from the predicted kart so crossing the finish line updates immediately
 	if (r_splitscreen > 1)
 	{
 		const player_t *hudplyr = CL_PredGetHudPlayer(stplyr);
@@ -3482,6 +3485,7 @@ static void K_drawKartLaps(void)
 	}
 	else
 	{
+		// [Netcode] Read lap counter from the predicted kart (1P/2P HUD)
 		const player_t *hudplyr = CL_PredGetHudPlayer(stplyr);
 		if (!K_UseColorHud())
 		{
@@ -7757,6 +7761,7 @@ void K_DrawDriftGauge(void)
 	fixed_t ox, oy, oz, cz;
 	vector3_t pos;
 
+	// [Netcode] Anchor the 3D drift gauge to the predicted kart and read predicted drift charge so it stays in sync
 	CL_PredGetRenderOffsets(mo, &ox, &oy, &oz, &cz);
 	if (CL_PredGetInterpolatedMobjPos(mo, R_GetTimeFrac(RTF_LEVEL), &pos.x, &pos.y, &pos.z))
 	{
@@ -7958,6 +7963,7 @@ void K_DrawFlamometer(void)
 	fixed_t ox, oy, oz, cz;
 	vector3_t pos;
 
+	// [Netcode] Anchor the 3D Flame Shield meter to the predicted kart position
 	CL_PredGetRenderOffsets(mo, &ox, &oy, &oz, &cz);
 	if (CL_PredGetInterpolatedMobjPos(mo, R_GetTimeFrac(RTF_LEVEL), &pos.x, &pos.y, &pos.z))
 	{

@@ -2169,6 +2169,7 @@ static void R_ProjectSprite(mobj_t *thing)
 	this_scale = interp.scale;
 
 	// sprite offset
+	// [Netcode] Use predicted visual offsets when drawing our local kart in the software renderer
 	if (CL_PredShouldRenderMobj(thing))
 	{
 		fixed_t ox, oy, oz, cz;
@@ -2230,6 +2231,7 @@ static void R_ProjectSprite(mobj_t *thing)
 		I_Error("R_ProjectSprite: invalid sprite number %d ", thing->sprite);
 #endif
 
+	// [Netcode] Use the predicted kart's animation frame in the software renderer
 	uint8_t use_sprite2 = thing->sprite2;
 	uint32_t use_frame = thing->frame;
 	if (CL_PredShouldRenderMobj(thing))
@@ -3453,6 +3455,7 @@ void R_AddSprites(sector_t *sec, int32_t lightlevel)
 	limit_dist = (fixed_t)(cv_drawdist.value) * mapobjectscale;
 	for (thing = sec->thinglist; thing; thing = thing->snext)
 	{
+		// [Netcode] Skip objects hidden by prediction or drawn in their new predicted sector instead
 		if (CL_PredShouldHideMobj(thing))
 		{
 			continue;
@@ -3498,8 +3501,7 @@ void R_AddSprites(sector_t *sec, int32_t lightlevel)
 		}
 	}
 
-	// If local predicted kart moved into a different sector than its confirmed mobj,
-	// project it here so it uses this sector's lighting and is never culled behind cam.
+	// [Netcode] Project our predicted kart, its attached effects, and extrapolated items in their predicted map sector
 	if (playeringame[consoleplayer] && CL_PredShouldRenderMobj(players[consoleplayer].mo))
 	{
 		mobj_t *pred_mo = players[consoleplayer].mo;
@@ -4519,6 +4521,7 @@ dboolean R_ThingRendersOnTop (mobj_t *thing)
 
 dboolean R_ThingWithinDist (mobj_t *thing, fixed_t limit_dist)
 {
+	// [Netcode] Never distance-cull predicted/attached/extrapolated objects based on their older server coordinates
 	if (CL_PredShouldRenderMobj(thing) || CL_PredShouldAttachMobj(thing) || CL_PredShouldExtrapItem(thing))
 		return true;
 
@@ -4615,6 +4618,7 @@ dboolean R_ThingIsFloorSprite(mobj_t *thing)
 
 dboolean R_ThingIsFullBright(mobj_t *thing)
 {
+	// [Netcode] Use the predicted kart's fullbright/glow flag (e.g. boost glow or invincibility)
 	dboolean pred_fb = false;
 	if (CL_PredGetRenderFullBright(thing, &pred_fb))
 		return pred_fb;

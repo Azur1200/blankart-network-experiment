@@ -1310,5 +1310,5 @@ void ST_Drawer(void)
 	}
 
 	ST_drawDebugInfo();
-	CL_PredDrawDebugHUD();
+	CL_PredDrawDebugHUD(); // [Netcode] Draw on-screen prediction stats when cl_movement_debug >= 1
 }

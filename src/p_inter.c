@@ -941,6 +941,7 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, dboolean heightcheck)
 		}
 	}
 
+	// [Netcode] Skip item box pickup sound if prediction already played it early for our kart
 	if (!(player == &players[consoleplayer] && CL_PredConsumeSuppressedItemBoxSound(special)))
 		S_StartSound(toucher, special->info->deathsound); // was NULL, but changed to player so you could hear others pick up rings
 	P_KillMobj(special, NULL, toucher, DMG_NORMAL);

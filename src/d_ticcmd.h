@@ -60,7 +60,7 @@ typedef enum
 #define TICCMD_KEYSTROKE	(0x04) /* chat character input */
 #define TICCMD_USINGTILT	(0x08) /* player is using tilt control instead of the stick/buttons to turn */
 #define TICCMD_EXCESSTILT	(0x10) /* player is tilting gamepad farther than the max range */
-#define TICCMD_ABSTURN		(0x20) /* cmd->angle holds an explicit absolute heading (Lua BotTiccmd override) */
+#define TICCMD_ABSTURN		(0x20) /* [Netcode] Marks that cmd->angle is an exact heading (used by Lua bot hooks) */
 
 // 16 bytes long now!
 struct ticcmd_t

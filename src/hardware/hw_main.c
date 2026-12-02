@@ -778,6 +778,7 @@ void HWR_RenderPlayerView(void)
 
 	// Reset the shader state.
 	HWR_SetShaderState();
+	// [Netcode] Build the list of effects/items attached to our predicted kart once per OpenGL frame
 	if (viewssnum == 0)
 		CL_PredPrepareAttachedFrame();
 

@@ -2050,6 +2050,7 @@ static void K_HandleLapIncrement(player_t *player)
 				nextlapsound = (!LUA_HookPlayerNextLap(player, displayplayer, localplayer));
 			}
 
+			// [Netcode] Skip lap/final-lap sound if prediction already played it early when crossing the line
 			if (displayplayer && !CL_PredConsumeSuppressedLapSound(player, player->laps))
 			{
 				if (player->laps == numlaps) // final lap
@@ -6009,6 +6010,7 @@ void P_PlayerInSpecialSector(player_t *player)
 	TracyCZoneEnd(__zone);
 }
 
+// [Netcode] Read-only dash panel, water panel, and red/yellow spring panel trigger check for client prediction
 static void P_PredProcessSectorDashPanels(player_t *player, sector_t *sector, sector_t *roversector)
 {
 	dboolean isTouching;
@@ -6082,6 +6084,7 @@ static void P_PredCheck3DFloorDashPanels(player_t *player, sector_t *sector)
 	}
 }
 
+// [Netcode] Runs all track boost panels and spring panels (floor, 3D floor, polyobject, terrain, hitbox) during prediction
 void P_PredCheckDashPanels(player_t *player)
 {
 	sector_t *originalsector;
@@ -6278,6 +6281,7 @@ static void P_PredDoLapIncrement(player_t *player)
 	}
 }
 
+// [Netcode] Detects finish-line crossings during prediction so lap sounds and lap counters respond immediately
 void P_PredCheckFinishLine(player_t *player, fixed_t prev_x, fixed_t prev_y)
 {
 	uint32_t i;

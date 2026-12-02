@@ -192,6 +192,7 @@ void R_InterpolateView(fixed_t frac)
 	viewy = R_LerpFixed(prevview->y, newview->y, frac);
 	viewz = R_LerpFixed(prevview->z, newview->z, frac);
 
+	// [Netcode] Add the smoothly decaying prediction error offset to Player 1's camera so corrections never snap
 	if (viewcontext == VIEWCONTEXT_PLAYER1)
 	{
 		fixed_t ox, oy, oz;
@@ -214,6 +215,7 @@ void R_InterpolateView(fixed_t frac)
 	R_SetupFreelook(newview->player, newview->sky);
 }
 
+// [Netcode] Updates view interpolation for a single screen (lets prediction step Player 1's camera independently)
 void R_UpdateViewInterpolationSingle(uint8_t i)
 {
 	if (i >= MAXSPLITSCREENPLAYERS)
@@ -233,6 +235,7 @@ void R_UpdateViewInterpolation(void)
 
 	for (i = 0; i < MAXSPLITSCREENPLAYERS; i++)
 	{
+		// [Netcode] Don't double-update Player 1's view here while prediction is updating it every local tick
 		if (i == 0 && CL_PredIsDrivingCamera0())
 			continue;
 
@@ -272,6 +275,7 @@ void R_RelativeTeleportViewInterpolation(uint8_t p, fixed_t xdiff, fixed_t ydiff
 	pview_old[p].angle += angdiff;
 }
 
+// [Netcode] Moves old and new camera positions by the same delta during smooth correction so motion stays seamless
 void R_PredShiftViewInterpolation(uint8_t p, fixed_t xdiff, fixed_t ydiff, fixed_t zdiff)
 {
 	if (p >= MAXSPLITSCREENPLAYERS)
@@ -328,6 +332,7 @@ angle_t R_InterpolateAngle(angle_t from, angle_t to)
 
 void R_InterpolateMobjState(mobj_t *mobj, fixed_t frac, interpmobjstate_t *out)
 {
+	// [Netcode] Draw the local kart (and extrapolated rivals) at their predicted position instead of delayed server position
 	if (CL_PredShouldRenderMobj(mobj))
 	{
 		CL_PredInterpolateMobjState(frac, out);
@@ -411,6 +416,7 @@ void R_InterpolateMobjState(mobj_t *mobj, fixed_t frac, interpmobjstate_t *out)
 		out->sloperoll = mobj->sloperoll;
 	}
 
+	// [Netcode] Shift objects attached to our kart (sparks, shields, held items) and extrapolate nearby thrown items
 	if (CL_PredShouldAttachMobj(mobj))
 		CL_PredTransformAttachedState(mobj, frac, out);
 	else if (CL_PredShouldExtrapItem(mobj))

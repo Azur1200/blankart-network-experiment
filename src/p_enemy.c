@@ -2581,6 +2581,7 @@ void A_Scream(void *thing)
 
 	if (actor->tracer && (actor->tracer->type == MT_SHELL || actor->tracer->type == MT_FIREBALL))
 		S_StartSound(actor, sfx_mario2);
+	// [Netcode] Skip item box break sound if prediction already played it early
 	else if (actor->info->deathsound && !CL_PredConsumeSuppressedItemBoxSound(actor))
 		S_StartSound(actor, actor->info->deathsound);
 }

@@ -609,6 +609,7 @@ void K_drawTargetHUD(const vector3_t* origin, player_t* player)
 			continue;
 		}
 
+		// [Netcode] Track the predicted position of the kart/target so 3D HUD markers don't lag behind
 		fixed_t mx, my, mz;
 		fixed_t sx, sy, sz, cz;
 		if (!CL_PredGetInterpolatedMobjPos(mobj, R_GetTimeFrac(RTF_LEVEL), &mx, &my, &mz))

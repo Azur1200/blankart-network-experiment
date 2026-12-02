@@ -1383,6 +1383,7 @@ void R_SetupFrame(int s, dboolean skybox)
 		r_viewmobj = player->mo;
 		I_Assert(r_viewmobj != NULL);
 
+		// [Netcode] Use the predicted kart's position when playing in first-person camera mode
 		if (CL_PredGetFirstPersonView((uint8_t)s, &newview->x, &newview->y, &newview->z, &fp_subsec))
 		{
 			R_SetupCommonFrame(player, fp_subsec ? fp_subsec : r_viewmobj->subsector);
@@ -1648,6 +1649,7 @@ void R_RenderPlayerView(void)
 	PS_STOP_TIMING(ps_skyboxtime);
 
 	R_SetupFrame(viewssnum, skybox);
+	// [Netcode] Build the list of effects/items attached to predicted karts once per software frame
 	if (viewssnum == 0)
 		CL_PredPrepareAttachedFrame();
 	skyVisible = false;

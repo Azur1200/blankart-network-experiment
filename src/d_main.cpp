@@ -930,8 +930,8 @@ void D_WipeLoop(wipelooptype_t type, uint8_t wipetype, dboolean drawMenu)
 			renderisnewtic = false;
 		}
 
-		// On network clients, end the pre-level title card immediately once the server
-		// starts ticking the new level so slower graphics loads don't accumulate lag.
+		// [Netcode] Skip the rest of the map title card if the server already started the next race,
+		// preventing slow map loads from building up extra ping lag.
 		if (type == WIPELOOP_TITLECARD && CL_ServerHasStartedNextTics())
 			break;
 
@@ -1109,6 +1109,7 @@ void D_SRB2Loop(void)
 				TryRunTics(realtics);
 			}
 
+			// [Netcode] Run client-side prediction once per game tick and allow rendering when prediction drives the camera
 			CL_PredOnLocalTic(realtics);
 
 			if (lastdraw || singletics || gametic > rendergametic || CL_PredIsDrivingCamera0())
@@ -1161,6 +1162,7 @@ void D_SRB2Loop(void)
 		{
 			if (!frameskip)
 			{
+				// [Netcode] Smoothly blend out any small prediction correction every rendered frame
 				CL_PredUpdateVisualSmoothing(renderdeltatics);
 				D_Display();
 			}
@@ -1741,7 +1743,8 @@ void D_SRB2Main(void)
 
 	D_RegisterServerCommands();
 	D_RegisterClientCommands(); // be sure that this is called before D_CheckNetGame
-	CL_PredRegisterVars(); // register before M_FirstLoadConfig() so saved cl_movement* CVars load cleanly
+	// [Netcode] Register prediction settings before loading the user's config file so saved values work
+	CL_PredRegisterVars();
 	R_RegisterEngineStuff();
 	S_RegisterSoundStuff();
 	CON_Register();

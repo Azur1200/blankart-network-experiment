@@ -380,6 +380,7 @@ void S_StopSoundByID(void *origin, sfxenum_t sfx_id)
 {
 	int32_t cnum;
 
+	// [Netcode] Never stop or play real game audio during hidden shadow prediction replays
 	if (P_IsPredicting())
 		return;
 
@@ -748,6 +749,7 @@ void S_StopSound(void *origin)
 {
 	int32_t cnum;
 
+	// [Netcode] Never stop or play real game audio during hidden shadow prediction replays
 	if (P_IsPredicting())
 		return;
 

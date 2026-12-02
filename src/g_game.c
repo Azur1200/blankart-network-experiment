@@ -1527,6 +1527,7 @@ static void G_DoCameraTurn(ticcmd_t *cmd, int32_t realtics, uint8_t ssplayer, pl
 	const player_t *turn_player = player;
 	dboolean spectating = (player->spectator || camera[ssplayer-1].freecam || objectplacing);
 
+	// [Netcode] Use the predicted kart's drift/turning state so steering feels instant instead of delayed
 	if (ssplayer == 1 && player == &players[consoleplayer])
 	{
 		const player_t *shadow = CL_PredGetTurnPlayer();
@@ -1545,7 +1546,9 @@ static void G_DoCameraTurn(ticcmd_t *cmd, int32_t realtics, uint8_t ssplayer, pl
 	if (spectating)
 		cmd->angle = (int16_t)(localangle[viewnum] >> TICCMD_REDUCE);
 	else
-		cmd->angle = 0; // Racing karts turn directly from relative cmd->turning (saves wire bytes & never fights bumps)
+		// [Netcode] Racing karts steer using relative left/right input (cmd->turning) instead of an absolute heading,
+		// which saves bandwidth and stops your steering from fighting bump/spinout turns on the server
+		cmd->angle = 0;
 }
 
 void G_BuildTiccmd(ticcmd_t *cmd, int32_t realtics, uint8_t ssplayer)
@@ -1780,6 +1783,7 @@ void G_BuildTiccmd(ticcmd_t *cmd, int32_t realtics, uint8_t ssplayer)
 		}
 
 		{
+			// [Netcode] Read Sneaker / Recovery Dash auto-accelerate from the predicted kart so boosts feel instant
 			const player_t *boost_p = player;
 			if (ssplayer == 1 && player == &players[consoleplayer])
 			{
@@ -1902,7 +1906,7 @@ void G_BuildTiccmd(ticcmd_t *cmd, int32_t realtics, uint8_t ssplayer)
 
 		LUA_HookTiccmd(player, cmd, HOOK(PlayerCmd));
 
-		// Preserve Blua PlayerCmd hooks that wrote cmd.angle instead of cmd.turning
+		// [Netcode] Keep compatibility with Lua mods that steer by changing cmd.angle instead of cmd.turning
 		if (!spectating && cmd->angle != pre_lua_angle && cmd->turning == pre_lua_turning)
 			cmd->turning = cmd->angle;
 

@@ -862,6 +862,7 @@ static const char *packettypename[NUMPACKETTYPE] =
 	"RESPONSEALL",
 	"RESULTSALL",
 
+	// [Netcode] Debug names for the new prediction input packets
 	[PT_CLIENTCMD_PRED] = "CLIENTCMD_PRED",
 	[PT_CLIENTMIS_PRED] = "CLIENTMIS_PRED"
 };
@@ -869,6 +870,7 @@ static const char *packettypename[NUMPACKETTYPE] =
 static void DebugPrintpacket(const char *header)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
+	// [Netcode] Safely print packet names even if an unrecognized packet type arrives
 	const char *typename = (netbuffer->packettype < NUMPACKETTYPE && packettypename[netbuffer->packettype])
 		? packettypename[netbuffer->packettype]
 		: "UNKNOWN";
@@ -890,6 +892,7 @@ static void DebugPrintpacket(const char *header)
 		case PT_SERVERTICS:
 		{
 			servertics_pak *serverpak = &netbuffer->u.serverpak;
+			// [Netcode] Print the new compressed server-tick packet header
 			fprintf(debugfile, "    firsttic %u ply %d tics %d flags 0x%02x mask 0x%08x len %d\n",
 				(uint32_t)LSBF_LONG(serverpak->starttic), serverpak->numslots, serverpak->numtics,
 				(uint32_t)serverpak->flags, (uint32_t)LSBF_LONG(serverpak->active_mask),
@@ -898,6 +901,7 @@ static void DebugPrintpacket(const char *header)
 		}
 		case PT_CLIENTCMD:
 		case PT_CLIENTMIS:
+			// [Netcode] Print the unified client input packet (32-bit tics, sequence number, repeat count)
 			fprintf(debugfile, "    tic %4u resendfrom %u seq %u ply %u cmds %u\n",
 				(uint32_t)LSBF_LONG(netbuffer->u.clientpak.client_tic),
 				(uint32_t)LSBF_LONG(netbuffer->u.clientpak.resendfrom),
@@ -907,6 +911,7 @@ static void DebugPrintpacket(const char *header)
 			break;
 		case PT_NODEKEEPALIVE:
 		case PT_NODEKEEPALIVEMIS:
+			// [Netcode] Print the lightweight lobby keepalive packet
 			fprintf(debugfile, "    keepalive tic %4u resendfrom %u\n",
 				(uint32_t)LSBF_LONG(netbuffer->u.keepalivepak.client_tic),
 				(uint32_t)LSBF_LONG(netbuffer->u.keepalivepak.resendfrom));
@@ -1391,7 +1396,7 @@ dboolean D_CheckNetGame(void)
 #if 0
 	software_MAXPACKETLENGTH = hardware_MAXPACKETLENGTH;
 #else
-	// Safe Internet UDP payload budget (fits well below 1450-byte INETPACKETLENGTH / IPv6 MTU)
+	// [Netcode] Raised default max packet size from 1000 -> 1200 bytes (still safely below internet MTU)
 	software_MAXPACKETLENGTH = 1200;
 #endif
 	if (M_CheckParm("-packetsize"))

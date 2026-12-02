@@ -148,13 +148,13 @@ void R_InterpolateView(fixed_t frac);
 void R_InterpolateViewRollAngle(fixed_t frac);
 // Buffer the current new views into the old views. Call once after each real tic.
 void R_UpdateViewInterpolation(void);
-// Buffer a single view's new state into its old state (used by local-tic prediction camera stepping).
+// [Netcode] Advances view interpolation for one player only (used when prediction steps Player 1's camera)
 void R_UpdateViewInterpolationSingle(uint8_t p);
 // Reset the view states (e.g. after level load) so R_InterpolateView doesn't interpolate invalid data
 void R_ResetViewInterpolation(uint8_t p);
 // Update old view for seamless relative teleport
 void R_RelativeTeleportViewInterpolation(uint8_t p, fixed_t xdiff, fixed_t ydiff, fixed_t zdiff, angle_t angdiff);
-// Shift both old and new views into reconciled prediction reference frame
+// [Netcode] Shifts both old and new camera positions together when smoothly correcting a prediction error
 void R_PredShiftViewInterpolation(uint8_t p, fixed_t xdiff, fixed_t ydiff, fixed_t zdiff);
 // Set the current view context (the viewvars pointed to by newview)
 void R_SetViewContext(enum viewcontext_e _viewcontext);

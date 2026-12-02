@@ -718,6 +718,7 @@ void SCR_DisplayLocalPing(void)
 		int32_t dispy = (cv_ticrate.value == 1) ? 165 : ((cv_ticrate.value == 2 || cv_ticrate.value == 4) ? 172 : ((cv_ticrate.value == 3) ? 163 : 181)); // absolute buttpain
 		int32_t pingflags = V_LocalTransFlag()|V_SNAPTORIGHT|V_SNAPTOBOTTOM;
 
+		// [Netcode] Shift the local ping icon up slightly when "Both" stacks two lines, and enable stacked mode
 		dispy -= HU_GetLocalPingExtraHeight();
 
 		if (cv_pingstyle.value)

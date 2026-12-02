@@ -36,6 +36,7 @@ The 'packet version' is used to distinguish packet formats.
 This version is independent of VERSION and SUBVERSION. Different
 applications may follow different packet versions.
 */
+// [Netcode] Bumped from 2 -> 3 because packet layouts changed (32-bit tics, delta compression, input ACKs)
 #define PACKETVERSION 3
 
 // Network play related stuff.
@@ -58,7 +59,7 @@ void ServerInfoUpdateSend(void);
 
 // Networking and tick handling related.
 #define BACKUPTICS 512 // more than enough for most timeouts....
-#define CLIENTBACKUPTICS 128
+#define CLIENTBACKUPTICS 128 // [Netcode] Raised from 32 so clients can catch up smoothly after longer lag spikes
 #define MAXTEXTCMD 512
 
 // No. of tics your controls can be delayed by.
@@ -152,9 +153,9 @@ typedef enum
 	PT_RESPONSEALL,		// OK, here is my signature on that random bullshit
 	PT_RESULTSALL,		// Here's what everyone responded to PT_CHALLENGEALL with, if this is wrong or you don't receive it disconnect
 
-	// Client-side movement prediction (native protocol; per-tic ACKs travel inline in PT_SERVERTICS)
-	PT_CLIENTCMD_PRED,  // Sequenced client ticcmd + redundant history (cl_netrepeatinput)
-	PT_CLIENTMIS_PRED,  // Same as PT_CLIENTCMD_PRED with missed-tic resend request
+	// [Netcode] Packet IDs reserved for sequenced player inputs with redundant repeat history
+	PT_CLIENTCMD_PRED,
+	PT_CLIENTMIS_PRED,
 
 	NUMPACKETTYPE
 } packettype_t;
@@ -177,6 +178,7 @@ typedef struct consistancy_s
 
 	int32_t itemsum; // Player item checksum
 
+	// [Netcode] Removed per-class RNG seed array here (kept combined seed_checksum) to shrink desync packets
 	int32_t seed_checksum; // Sum of all RNG seeds
 
 	// Object data checksum
@@ -199,29 +201,29 @@ void Command_Droprate(void);
 #endif
 void Command_Numnodes(void);
 
-// Client-side movement prediction (native input ACK & repeat protocol)
+// [Netcode] Prediction settings: up to 3 extra recent inputs resent per packet to recover from packet loss
 #define CLPRED_MAX_REPEAT     3u
 #define CLPRED_MAX_CMDS       (1u + CLPRED_MAX_REPEAT)
-#define CLPRED_ACKF_UNDERRUN  0x01u
+#define CLPRED_ACKF_UNDERRUN  0x01u // Server ran out of queued inputs on this tick
 
-// Lightweight keepalive during GS_WAITINGPLAYERS (full 32-bit tics, no consistancy bloat)
+// [Netcode] Tiny 8-byte keepalive packet used in lobby (no desync check data needed there)
 struct nodekeepalive_pak
 {
 	tic_t client_tic;
 	tic_t resendfrom;
 } ATTRPACK;
 
-// Unified native client->server input packet (1P..4P splitscreen + delta-packed repeat history + 32-bit tics)
+// [Netcode] Single unified client->server input packet (1P-4P splitscreen, compressed repeats, full 32-bit tics)
 #define CLIENTCMD_MAX_DATA (MAXSPLITSCREENPLAYERS * CLPRED_MAX_CMDS * (2 + sizeof(ticcmd_t)))
 struct clientcmd_pak
 {
-	tic_t    client_tic;   // Full 32-bit gametic on client
-	tic_t    resendfrom;   // Full 32-bit neededtic on client
-	int16_t  checksum;     // 2-byte consistency checksum (full consistancy_t sent on-demand via PT_RNGDIAGNOSIS)
-	uint32_t seq;          // Monotonic input sequence number (0 if host/non-sequenced)
-	uint8_t  num_players;  // 1..MAXSPLITSCREENPLAYERS
-	uint8_t  cmd_count;    // 1..CLPRED_MAX_CMDS (newest at k=0, redundant repeats at k=1..cmd_count-1)
-	uint8_t  data[CLIENTCMD_MAX_DATA]; // Delta-encoded ticcmds (variable length)
+	tic_t    client_tic;   // Current game tick on the client (32-bit so it never wraps)
+	tic_t    resendfrom;   // Next tick the client still needs from the server
+	int16_t  checksum;     // Small 2-byte sync check (full details only sent if a desync actually happens)
+	uint32_t seq;          // Input number so the server can confirm exactly which input it ran
+	uint8_t  num_players;  // How many local splitscreen players are in this packet (1..4)
+	uint8_t  cmd_count;    // How many inputs are packed (newest first, plus older copies for packet-loss recovery)
+	uint8_t  data[CLIENTCMD_MAX_DATA]; // Compressed player inputs (only changed fields are sent)
 } ATTRPACK;
 
 struct rngdiagnosis_pak
@@ -233,21 +235,21 @@ struct rngdiagnosis_pak
 	uint8_t client_node;
 	tic_t ticmemory;
 	packettype_t nextpacket;
-	consistancy_t client_consistancy;
+	consistancy_t client_consistancy; // [Netcode] Full client sync snapshot sent only when diagnosing a desync
 } ATTRPACK;
 
-// Server to client packet: full 32-bit starttic + lossless sparse/delta ticcmd stream
+// [Netcode] Server->client tick broadcast: full 32-bit start tick + compressed inputs + inline input confirmation
 #define SVTICS_FLAG_HAS_ACKS  0x01u
 #define SERVERTICS_MAX_DATA   (MAXPACKETLENGTH - 24)
 struct servertics_pak
 {
-	tic_t    starttic;    // Full 32-bit first tic in packet
-	uint8_t  numtics;     // Number of tics in packet
+	tic_t    starttic;    // First game tick in this packet (full 32-bit)
+	uint8_t  numtics;     // How many game ticks are packed inside
 	uint8_t  numslots;    // "Slots filled": Highest player number in use plus one.
-	uint8_t  flags;       // SVTICS_FLAG_*
-	uint8_t  ack_flags;   // Prediction ACK/pacing flags (valid when SVTICS_FLAG_HAS_ACKS)
-	uint32_t active_mask; // Bitmask of active/non-zero player slots (0..31) encoded in this packet
-	uint8_t  data[SERVERTICS_MAX_DATA]; // Interleaved per-tic delta cmds + textcmds + optional 4B ack_seq
+	uint8_t  flags;       // Packet flags (e.g. whether input confirmations are included)
+	uint8_t  ack_flags;   // Server status flags for this client (such as input queue underrun)
+	uint32_t active_mask; // Bitmask showing which players actually have non-empty inputs (skips idle slots)
+	uint8_t  data[SERVERTICS_MAX_DATA]; // Compressed inputs, chat/commands, and per-tick input confirmations
 } ATTRPACK;
 
 struct serverconfig_pak
@@ -607,7 +609,7 @@ extern consvar_t cv_discordinvites;
 
 // Used in d_net, the only dependence
 tic_t ExpandTics(int32_t low, tic_t basetic);
-dboolean CL_ServerHasStartedNextTics(void);
+dboolean CL_ServerHasStartedNextTics(void); // [Netcode] Checks if the server already started the next map
 void D_ClientServerInit(void);
 
 void GenerateChallenge(uint8_t *buf);

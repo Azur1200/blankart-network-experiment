@@ -4059,8 +4059,8 @@ static void P_MobjScaleThink(mobj_t *mobj);
 //
 // P_PredPlayerMobjThink
 //
-// Read-only client movement prediction step mirroring P_MobjThinker + P_PlayerMobjThinker
-// without world-mutating triggers, Lua hooks, pickups, or VFX spawns.
+// [Netcode] Runs one movement tick (XY, gravity, water, scale) on the temporary predicted kart
+// without triggering Lua hooks, real object spawns, or map side-effects.
 //
 void P_PredPlayerMobjThink(mobj_t *mobj)
 {
@@ -9506,6 +9506,7 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 		P_SetThingPosition(mobj);
 		return false;
 	case MT_MINEEXPLOSIONSOUND:
+		// [Netcode] Skip mine explosion sound if prediction already played it early for our kart
 		if (mobj->health == 100 && !CL_PredConsumeSuppressedMineExplosionSound(mobj))
 			S_StartSound(mobj, sfx_s3k4e);
 		mobj->health--;
@@ -9631,7 +9632,7 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 		if (mobj->state == &states[S_BOOSTSMOKESPAWNER] || mobj->extravalue2)
 		{
 			mobj_t *smoke = P_SpawnMobj(mobj->x, mobj->y, mobj->z+(8<<FRACBITS), MT_BOOSTSMOKE);
-			P_SetTarget(&smoke->target, mobj->target);
+			P_SetTarget(&smoke->target, mobj->target); // [Netcode] Link boost smoke to owner so it tracks the predicted kart
 
 			P_SetScale(smoke, mobj->target->scale/2);
 			smoke->destscale = 3*mobj->target->scale/2;
@@ -9954,7 +9955,7 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 						(player->mo->x - player->mo->momx) + P_ReturnThrustX(NULL, a, mobj->radius - (5*scale)),
 						(player->mo->y - player->mo->momy) + P_ReturnThrustY(NULL, a, mobj->radius - (5*scale)),
 						(player->mo->z - player->mo->momz), MT_THOK);
-					P_SetTarget(&wave->target, player->mo);
+					P_SetTarget(&wave->target, player->mo); // [Netcode] Link shield wave to owner so it tracks the predicted kart
 
 					wave->colorized = true;
 					wave->color = SKINCOLOR_BLUE;
@@ -11697,6 +11698,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 	mobj_t *mobj;
 
 #ifdef PARANOIA
+	// [Netcode] Debug safety check: prediction must never spawn or delete real world objects
 	if (P_IsPredicting())
 		CONS_Printf("[CL_PRED] Unexpected P_SpawnMobj(type=%d) while predicting!\n", (int)type);
 	I_Assert(!P_IsPredicting());

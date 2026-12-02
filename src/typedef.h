@@ -54,8 +54,8 @@ TYPEDEF (keepstuff_t);
 TYPEDEF (playermagnet_t);
 
 // d_clisrv.h
-TYPEDEF (nodekeepalive_pak);
-TYPEDEF (clientcmd_pak);
+TYPEDEF (nodekeepalive_pak); // [Netcode] Tiny keepalive packet used while waiting in lobby
+TYPEDEF (clientcmd_pak);     // [Netcode] Single unified player-input packet (handles 1P-4P + repeats)
 TYPEDEF (rngdiagnosis_pak);
 TYPEDEF (servertics_pak);
 TYPEDEF (serverconfig_pak);

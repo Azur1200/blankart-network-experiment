@@ -187,6 +187,7 @@ dboolean K_OrbinautJawzCollide(mobj_t *t1, mobj_t *t2)
 			// Player Damage
 			P_DamageMobj(t2, t1, t1->target, 1, orbidamage);
 			K_SetHitThing(t2, t1);
+			// [Netcode] Don't replay the hit sound if prediction already played it early for our kart
 			if (!CL_PredConsumeSuppressedItemHitSound(t2))
 				S_StartSound(t2, sfx_s3k7b);
 			//damageitem = true; // delayed until K_KartBouncing, don't mess with the orbi's momentum
@@ -363,6 +364,7 @@ dboolean K_EggItemCollide(mobj_t *t1, mobj_t *t2)
 		else
 		{
 			mobj_t *poof = P_SpawnMobj(t1->x, t1->y, t1->z, MT_EXPLODE);
+			// [Netcode] Don't double-play the Eggman box break sound if prediction already played it early
 			if (!CL_PredConsumeSuppressedItemBoxSound(t1))
 				S_StartSound(poof, t1->info->deathsound);
 

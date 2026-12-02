@@ -151,7 +151,7 @@ dboolean receivedplayerinfo = false;
 tic_t servermaxping = 20; // server's max delay, in frames. Defaults to 20
 static tic_t nettics[MAXNETNODES]; // what tic the client have received
 static tic_t supposedtics[MAXNETNODES]; // nettics prevision for smaller packet
-static dboolean nodemissed[MAXNETNODES]; // explicit PT_CLIENTMIS/PT_NODEKEEPALIVEMIS resend request pending
+static dboolean nodemissed[MAXNETNODES]; // [Netcode] Tracks if this client asked us to resend missing ticks immediately
 static uint8_t nodewaiting[MAXNETNODES];
 static tic_t firstticstosend; // min of the nettics
 static tic_t tictoclear = 0; // optimize d_clearticcmd
@@ -572,6 +572,7 @@ static void D_Clearticcmd(tic_t tic)
 {
 	D_FreeTextcmd(tic);
 
+	// [Netcode] Zero the whole input row so unused player slots compress cleanly
 	memset(netcmds[tic%BACKUPTICS], 0, sizeof(netcmds[0]));
 
 	DEBFILE(va("clear tic %5u (%2u)\n", tic, tic%BACKUPTICS));
@@ -1567,7 +1568,7 @@ static void CL_LoadReceivedSavegame(dboolean reloading)
 	}
 
 	Consistancy(&consistancy[gametic%BACKUPTICS], gametic%BACKUPTICS);
-	CL_PredResetState();
+	CL_PredResetState(); // [Netcode] Clear old prediction queue after loading a server gamestate
 	if (!reloading)
 		CON_ToggleOff();
 
@@ -3036,7 +3037,7 @@ void CL_Reset(void)
 	connectiontimeout = (tic_t)cv_nettimeout.value; //reset this temporary hack
 
 	expectChallenge = false;
-	CL_PredResetSession();
+	CL_PredResetSession(); // [Netcode] Reset prediction numbers when disconnecting/reconnecting
 
 #ifdef HAVE_CURL
 	curl_failedwebdownload = false;
@@ -3876,6 +3877,7 @@ void D_ClientServerInit(void)
 	COM_AddCommand("droprate", Command_Droprate);
 #endif
 	COM_AddCommand("numnodes", Command_Numnodes);
+	// [Netcode] Start client prediction and server input queues in a clean state
 	CL_PredResetSession();
 	SV_PredResetAll();
 
@@ -3921,7 +3923,7 @@ static void ResetNode(int32_t node)
 	bannednode[node].banid = SIZE_MAX;
 	bannednode[node].timeleft = NO_BAN_TIME;
 
-	SV_PredResetNode(node);
+	SV_PredResetNode(node); // [Netcode] Wipe this client's server-side input queue on reset
 }
 
 void SV_ResetServer(void)
@@ -3940,7 +3942,7 @@ void SV_ResetServer(void)
 
 	for (i = 0; i < MAXNETNODES; i++)
 		ResetNode(i);
-	SV_PredResetAll();
+	SV_PredResetAll(); // [Netcode] Wipe all clients' server-side input queues on server reset
 
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
@@ -4059,7 +4061,7 @@ void D_QuitNetGame(void)
 	}
 
 	D_CloseConnection();
-	CL_PredResetSession();
+	CL_PredResetSession(); // [Netcode] Wipe prediction state when leaving a netgame
 	ClearAdminPlayers();
 	Schedule_Clear();
 	Automate_Clear();
@@ -4090,7 +4092,7 @@ static inline void SV_AddNode(int32_t node)
 		nodeingame[node] = true;
 
 	nodeneedsauth[node] = false;
-	SV_PredResetNode(node);
+	SV_PredResetNode(node); // [Netcode] Start a fresh server input queue for the newly connected client
 }
 
 // Xcmd XD_ADDPLAYER
@@ -5095,7 +5097,7 @@ static void PT_ServerCFG(int8_t node)
 		connectedtodedicated = netbuffer->u.servercfg.dedicated;
 
 		memcpy(server_context, netbuffer->u.servercfg.server_context, 8);
-		CL_PredResetSession();
+		CL_PredResetSession(); // [Netcode] Start a fresh prediction session after joining a server
 	}
 
 #ifdef HAVE_DISCORDRPC
@@ -5130,6 +5132,7 @@ static void PT_ServerCFG(int8_t node)
  * \sa HandlePacketFromPlayer
  *
  */
+// [Netcode] Checks any decoded player input (including repeated inputs) for impossible movement values
 static dboolean CheckCmdForSpeedHacks(uint8_t p, const ticcmd_t *cmd)
 {
 	if (cmd->forwardmove > MAXPLMOVE || cmd->forwardmove < -MAXPLMOVE
@@ -5208,6 +5211,7 @@ static void PT_Say(int node)
 	DoSayCommand(say.message, say.target, say.flags, say.source);
 }
 
+// [Netcode] Compares a client's tiny 2-byte sync checksum against the server; only requests full debug data on a mismatch
 static void SV_CheckClientConsistancy(int8_t node, int32_t netconsole, tic_t realstart, int16_t client_checksum)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
@@ -5301,6 +5305,7 @@ static void SV_CheckClientConsistancy(int8_t node, int32_t netconsole, tic_t rea
 	}
 }
 
+// [Netcode] Server handler for incoming client inputs (reads 32-bit tics, decompresses repeats, feeds prediction queue)
 static void PT_ClientCmd(int8_t node, int32_t netconsole)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
@@ -5409,6 +5414,8 @@ static void PT_ClientCmd(int8_t node, int32_t netconsole)
 			}
 		}
 
+		// [Netcode] Single-player clients with input numbers go into the jitter-buffered prediction queue;
+		// splitscreen or unsequenced clients fall back to normal immediate overwrite.
 		if (node > 0 && num_players == 1 && seq != 0)
 		{
 			SV_PredReceiveCmds(node, seq, cmd_count, cmds[0]);
@@ -5650,7 +5657,7 @@ static void PT_ClientQuit(int8_t node, int32_t netconsole)
 	Net_CloseConnection(node);
 	nodeingame[node] = false;
 	nodeneedsauth[node] = false;
-	SV_PredResetNode(node);
+	SV_PredResetNode(node); // [Netcode] Start a fresh server input queue for the newly connected client
 }
 
 static void PT_CanReceiveGamestate(int8_t node)
@@ -5683,6 +5690,7 @@ static void PT_ReceivedGamestate(int8_t node)
 	savegameresendcooldown[node] = I_GetTime() + 5 * TICRATE;
 }
 
+// [Netcode] Client handler for server tick broadcasts (decompresses active players + reads inline input confirmations)
 static void PT_ServerTics(int8_t node, int32_t netconsole)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
@@ -5866,7 +5874,7 @@ static void PT_WillDiagnoseRNG(int8_t node, int32_t netconsole)
 	if (node != servernode)
 		return; // Not the server, so we don't care.
 
-	// Gather our archived seeds and consistancy breakdown for the mismatched tic
+	// [Netcode] When a desync happens, send back the archived RNG seeds and full sync breakdown for that exact tick
 	tic_t fail_tic = netbuffer->u.rngdiagnosis.ticmemory;
 	dboolean have_archive = (fail_tic <= gametic && fail_tic + BACKUPTICS > gametic);
 
@@ -5943,6 +5951,7 @@ static void PT_RNGDiagnosis(int8_t node)
 	}
 
 	{
+		// [Netcode] Print the client's on-demand sync breakdown next to the server's expected breakdown
 		tic_t fail_tic = netbuffer->u.rngdiagnosis.ticmemory;
 		char cfailrecieved[CONSISTANCYDBGSIZE];
 		char cfailexpected[CONSISTANCYDBGSIZE];
@@ -6915,6 +6924,7 @@ static void CL_SendClientCmd(void)
 		if (num_players > MAXSPLITSCREENPLAYERS)
 			num_players = MAXSPLITSCREENPLAYERS;
 
+		// [Netcode] Save our outgoing input for local prediction and pack recent copies for packet-loss recovery
 		if (client && netgame && !demo.playback)
 		{
 			CL_PredRecordOutgoingCmd(&localcmds[0][lagDelay]);
@@ -7002,6 +7012,7 @@ static void CL_SendClientCmd(void)
 	}
 }
 
+// [Netcode] Helper to skip idle/empty player slots when compressing server broadcast packets
 static dboolean SV_TiccmdIsNonZero(const ticcmd_t *cmd)
 {
 	return (cmd->forwardmove != 0 || cmd->sidemove != 0 || cmd->turning != 0
@@ -7020,8 +7031,8 @@ static void SV_SendTics(void)
 	uint8_t *bufpos;
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
-	// send to all client but not to me
-	// for each node create a compressed 32-bit packet (up to 2 packets/tic during catch-up)
+	// [Netcode] Send compressed 32-bit tick packets to every client (up to 2 packets/tick when catching up),
+	// skipping idle slots and attaching each client's input confirmation right inside the same packet.
 	for (n = 1; n < MAXNETNODES; n++)
 	{
 		if (!nodeingame[n])
@@ -7254,6 +7265,7 @@ static void SV_Maketic(void)
 			K_BuildBotTiccmd(&players[i], &playercmds[i]);
 			continue;
 		}
+		// [Netcode] Pull the next buffered input from this client's prediction queue (instead of raw overwrite)
 		if (playernode[i] < MAXNETNODES
 			&& SV_PredNodeUsesPredCmd(playernode[i])
 			&& nodetoplayer[playernode[i]] == i)
@@ -7387,6 +7399,8 @@ dboolean TryRunTics(tic_t realtics)
 						P_PostLoadLevel();
 					}
 
+					// [Netcode] Track which confirmed input is running so early predicted sounds don't double-play,
+					// then prune confirmed inputs from the client's queue after the game tick finishes.
 					CL_PredBeginConfirmedTic(gametic);
 					G_Ticker((gametic % NEWTICRATERATIO) == 0);
 					CL_PredOnConfirmedTic(gametic, &netcmds[gametic % BACKUPTICS][consoleplayer]);
@@ -8068,6 +8082,7 @@ tic_t GetLag(int32_t node)
 	return gametic - nettics[node];
 }
 
+// [Netcode] Tells the title-card wipe loop when the server is already ahead so the client stops waiting
 dboolean CL_ServerHasStartedNextTics(void)
 {
 	return (client && netgame && !demo.playback && neededtic > gametic + 2);

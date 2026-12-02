@@ -434,6 +434,7 @@ mobj_t *P_SetTarget2(mobj_t **mop, mobj_t *targ
 #endif
 )
 {
+	// [Netcode] During prediction, assign pointer directly without changing real object reference counts
 	if (P_IsPredicting())
 	{
 		*mop = targ;
@@ -813,6 +814,7 @@ void P_RunChaseCameras(void)
 			}
 			P_HandleCameraFreelookYaw(i, p, cam);
 
+			// [Netcode] Let client prediction step Player 1's chase camera instead of the delayed server position
 			if (i == 0 && CL_PredIsDrivingCamera0())
 			{
 				continue;
@@ -976,7 +978,7 @@ void P_Ticker(dboolean run)
 		PS_STOP_TIMING(ps_thinkertime);
 		thinkersCompleted = true;
 
-		// Continuous soft kart-to-kart overlap push (when cl_newcollision is On)
+		// [Netcode] Apply softer kart-to-kart overlap pushing once per game tick (when cl_newcollision is On)
 		K_RunNewKartCollision();
 
 		// Run any "after all the other thinkers" stuff
@@ -1213,6 +1215,7 @@ void P_Ticker(dboolean run)
 			{
 				player_t *player = &players[displayplayers[i]];
 
+				// [Netcode] Skip server-driven view setup for Player 1 while prediction is driving the camera
 				if (i == 0 && CL_PredIsDrivingCamera0())
 					continue;
 

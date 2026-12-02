@@ -2427,8 +2427,8 @@ static void P_UpdatePlayerAngle(player_t *player)
 	{
 		if (!player->spectator && !objectplacing && !(cmd->flags & TICCMD_ABSTURN))
 		{
-			// Clean relative steering directly from cmd->turning: identical on predicted shadow & server,
-			// never fights kart bumps, wall bounces, or packet drops with stale compass headings.
+			// [Netcode] Turn racing karts directly from relative left/right steering (cmd->turning)
+			// so predicted steering matches the server exactly and never fights bumps or packet loss.
 			if (P_CanPlayerTurn(player, cmd))
 			{
 				const int16_t turn = CLAMP(cmd->turning, -KART_FULLTURN, KART_FULLTURN);
@@ -2465,7 +2465,7 @@ static void P_UpdatePlayerAngle(player_t *player)
 	player->angleturn = anglechange;
 	player->mo->angle = player->angleturn;
 
-	// Keep local camera angle aligned when not driven by client-side movement prediction
+	// [Netcode] Keep the local camera heading synced to the kart whenever prediction isn't driving Player 1's camera
 	if (!P_IsPredicting() && !player->spectator && P_IsMachineLocalPlayer(player))
 	{
 		if (!(player == &players[consoleplayer] && CL_PredIsDrivingCamera0()))
@@ -3630,7 +3630,7 @@ dboolean P_MoveChaseCamera(player_t *player, camera_t *thiscam, dboolean resetca
 			dist -= FixedMul(11*dist/16, player->karthud[khud_boostcam]);
 		}
 
-		// Smooth abrupt single-tic positive distance spikes (e.g. predicted Super Ring thrust)
+		// [Netcode] Smooth sudden camera pull-backs (like predicted Super Ring thrusts) so the chase camera doesn't jump
 		if (CL_PredIsSteppingCamera0())
 		{
 			static fixed_t pred_cam_dist = 0;
@@ -4930,8 +4930,8 @@ void P_PlayerThink(player_t *player)
 //
 // P_PredPlayerThink
 //
-// Read-only client movement prediction step mirroring P_PlayerThink physics
-// without world-mutating Lua hooks, network commands, or VFX spawns.
+// [Netcode] Runs one player-control tick (timers, drift input, movement, kart logic) on the temporary
+// predicted kart while skipping Lua hooks, network commands, and real particle spawns.
 //
 void P_PredPlayerThink(player_t *player)
 {

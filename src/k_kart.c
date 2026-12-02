@@ -1270,9 +1270,11 @@ dboolean K_KartBouncing(mobj_t *mobj1, mobj_t *mobj2, dboolean bounce, dboolean 
 }
 
 // =========================================================================
-// Minecraft-style continuous soft kart-to-kart overlap push (cl_newcollision)
+// [Netcode] Softer kart-to-kart pushing (cl_newcollision): gently separates
+// overlapping karts each tick instead of harsh pinball bounces under lag.
 // =========================================================================
 
+// [Netcode] Checks whether a kart can participate in soft kart-to-kart pushing
 static dboolean K_CanNewKartCollide(const player_t *p)
 {
 	if (!p || !p->mo || P_MobjWasRemoved(p->mo))
@@ -1378,6 +1380,7 @@ static dboolean K_ComputeNewKartPush(
 
 static uint32_t newcol_overlap_mask[MAXPLAYERS];
 
+// [Netcode] Runs once per game tick to smoothly push apart overlapping karts and trigger bump FX on first contact
 void K_RunNewKartCollision(void)
 {
 	typedef struct newcol_snap_s
@@ -1486,6 +1489,7 @@ void K_RunNewKartCollision(void)
 	}
 }
 
+// [Netcode] Same soft push applied locally during client prediction against extrapolated rival positions
 void K_PredApplyNewKartCollision(player_t *player, uint32_t pred_step)
 {
 	int32_t j;
@@ -1616,8 +1620,7 @@ static fixed_t K_CheckOffroadCollide(mobj_t *mo)
 
 	if (P_IsPredicting())
 	{
-		// Shadow mobj is detached from touching_sectorlist; iterate our read-only
-		// stack copy kept in exact P_CreateSecNodeList prepend order.
+		// [Netcode] During prediction, read our temporary sector list instead of touching real map links
 		sector_t *secs[32];
 		int32_t count = P_PredGetTouchingSectors(secs, 32);
 		int32_t i;
@@ -1804,6 +1807,7 @@ grazespecials_t K_GetTouchingSectorTerrainFlags(mobj_t* mo,
 
 	if (P_IsPredicting())
 	{
+		// [Netcode] During prediction, scan our read-only touching sector list for boost/spring panels
 		sector_t *pred_secs[32];
 		int32_t pred_count = P_PredGetTouchingSectors(pred_secs, 32);
 		int32_t pi;
@@ -2525,6 +2529,7 @@ void K_SpawnBumpEffect(mobj_t *mo)
 		fx->eflags &= ~MFE_VERTICALFLIP;
 	fx->scale = mo->scale;
 
+	// [Netcode] Skip wall-bump sound if prediction already played it early for our kart
 	if (!CL_PredConsumeSuppressedWallBump(mo))
 		S_StartSound(mo, sfx_s3k49);
 }
@@ -2764,6 +2769,8 @@ static void K_RespawnChecker(player_t *player)
 		return;
 	}
 
+	// [Netcode] Respawn runs during prediction too so respawn aiming, Drop Dash, and landing feel instant;
+	// world-changing spawns (effects, rings, keepstuff) are skipped during prediction.
 	if (player->respawn > 1)
 	{
 		if (!P_IsPredicting())
@@ -6472,7 +6479,7 @@ static void K_FlameDashLeftoverSmoke(mobj_t *src)
 	for (i = 0; i < 2; i++)
 	{
 		mobj_t *smoke = P_SpawnMobj(src->x, src->y, src->z+(8<<FRACBITS), MT_BOOSTSMOKE);
-		P_SetTarget(&smoke->target, src);
+		P_SetTarget(&smoke->target, src); // [Netcode] Link smoke to owner so it moves with the predicted kart
 
 		P_SetScale(smoke, src->scale);
 		smoke->destscale = 3*src->scale/2;
@@ -6508,6 +6515,7 @@ static void K_SneakerPanelStackSound(player_t *player, int32_t type)
 		sfx = smallsfx;
 	}
 
+	// [Netcode] Skip dash-panel/sneaker boost sound if prediction already played it early
 	if (CL_PredConsumeSuppressedSneakerSound(player))
 		return;
 
@@ -6557,6 +6565,7 @@ void K_DoSneaker(player_t *player, int32_t type)
 	const fixed_t intendedboost = K_GetSneakerBoostSpeed();
 	const tic_t sneakerduration = (type == SNEAKERTYPE_WATERPANEL) ? waterpaneltime : sneakertime;
 
+	// [Netcode] During prediction, apply boost speed/timers without running Lua hooks or spawning real particles
 	if (!P_IsPredicting() && LUA_HookKartSneaker(player, type))
 		return;
 
@@ -6695,6 +6704,7 @@ void K_DoPogoSpring(mobj_t *mo, fixed_t vertispeed, uint8_t sound)
 	if (mo->eflags & MFE_UNDERWATER)
 		mo->momz = (117 * mo->momz) / 200;
 
+	// [Netcode] Play the exact spring panel or Pogo Spring item sound once on prediction, and silence the server duplicate
 	if (sound)
 	{
 		sfxenum_t sfx = (sound == 1) ? (airdropbounce ? sfx_sprong : sfx_kc2f) : sfx_kpogos;
@@ -8924,6 +8934,8 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 
 	K_UpdateOffroad(player);
 	K_UpdateDashArea(player);
+	// [Netcode] Throughout K_KartPlayerThink, P_IsPredicting() skips visual particles, sounds, Lua/roulette,
+	// and real-world kills/spawns so client prediction stays 100% read-only and never causes desyncs.
 	if (!P_IsPredicting())
 		K_UpdateDraft(player);
 
@@ -9638,7 +9650,7 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 		}
 	}
 
-	// Respawn Checker (runs in prediction too so respawn aiming, drop-dash & landing have zero lag)
+	// [Netcode] Respawn Checker runs in prediction too so aiming, Drop Dash, and landing have no input lag
 	if (player->respawn)
 		K_RespawnChecker(player);
 
@@ -11952,6 +11964,7 @@ static void K_KartDrift(player_t *player, dboolean onground)
 			uint8_t newstage = K_GetKartDriftSparkStageForValue(player, player->driftcharge+driftadditive);
 			if (driftstage < newstage)
 			{
+				// [Netcode] Skip during prediction replay and silence the server chime if prediction already played it
 				if (!P_IsPredicting() && P_IsDisplayPlayer(player) && !CL_PredConsumeSuppressedDriftSound(player, newstage)) // UGHGHGH...
 					S_StartSoundAtVolume(player->mo, sfx_s3ka2, 192); // Ugh...
 
@@ -14329,7 +14342,8 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 	}
 	else if (P_IsPredicting() && player && player->mo && player->mo->health > 0 && !player->spectator && !P_PlayerInPain(player) && player->respawn == 0 && !(player->exiting || mapreset))
 	{
-		// Read-only instant prediction for all deterministic self-physics items
+		// [Netcode] Predict self-only items locally (Sneaker, Rocket Sneaker, Pogo Spring, Super Ring,
+		// Flame/Bubble Shield, Invincibility, Grow/Shrink) so using them feels instant without spawning real objects.
 		if (!(player->itemflags & IF_USERINGS) && player->itemusecooldown == 0 && player->itemroulette == 0
 			&& !player->eggmanexplode && player->growshrinktimer <= 0 && !K_SMonitorSlotHogging(player))
 		{
@@ -15625,7 +15639,7 @@ void K_KartAttractHomingAttack(player_t *player)
 		}
 
 		mo = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_THOK);
-		P_SetTarget(&mo->tracer, player->mo);
+		P_SetTarget(&mo->tracer, player->mo); // [Netcode] Link spark to owner so it moves with the predicted kart
 		P_SetMobjState(mo, S_KSPARK1);
 		mo->renderflags |= RF_ADD|RF_FULLBRIGHT|RF_TRANS30;
 		mo->color = SKINCOLOR_YELLOW;

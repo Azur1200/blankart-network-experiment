@@ -9,6 +9,20 @@
 /// \file  cl_predict.c
 /// \brief Local-kart client-side movement prediction (DarkPlaces-style)
 ///        and native input ACK / redundant repeat protocol.
+//
+// [Netcode] FILE OVERVIEW — What this file does (plain English guide):
+//   This is the brain of our new online netcode. It contains:
+//     1. Settings (CVars) to control prediction, smoothing, collision & debug HUD.
+//     2. Input compression so sending extra backup inputs uses tiny bandwidth.
+//     3. Server input queue: receives numbered inputs, fills gaps on packet loss,
+//        and stamps each server tic with the input number it actually ran.
+//     4. Client shadow kart: replays your unconfirmed button presses locally
+//        using real kart physics (without touching the real world), then blends
+//        away any mismatch when the server confirms older tics.
+//     5. Instant audio/VFX cues: plays drift chimes, boosts, bumps, springs,
+//        item hits, and lap sounds right away, then mutes the late duplicate.
+//     6. Visual helpers: draws your kart, camera, attached sparks/items,
+//        nearby thrown hazards, and nearby rival karts in sync with your screen.
 
 #include "cl_predict.h"
 #include "doomstat.h"
@@ -46,11 +60,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Global read-only prediction guard
+// [Netcode] Global flag: true ONLY while the shadow kart is simulating ahead of the server
 dboolean cl_pred_active_flag = false;
 
 // =========================================================================
-// CVars
+// [Netcode] Console settings (CVars) for tuning prediction & netcode features
 // =========================================================================
 
 static CV_PossibleValue_t cl_movement_maxtics_cons_t[] = {{0, "MIN"}, {16, "MAX"}, {0, NULL}};
@@ -59,20 +73,20 @@ static CV_PossibleValue_t cl_netrepeatinput_cons_t[] = {{0, "MIN"}, {CLPRED_MAX_
 static CV_PossibleValue_t cl_movement_debug_cons_t[] = {{0, "MIN"}, {2, "MAX"}, {0, NULL}};
 static CV_PossibleValue_t cl_movement_selftest_cons_t[] = {{0, "MIN"}, {12, "MAX"}, {0, NULL}};
 
-consvar_t cv_cl_movement = CVAR_INIT("cl_movement", "On", CV_SAVE, CV_OnOff, NULL);
-consvar_t cv_cl_movement_maxtics = CVAR_INIT("cl_movement_maxtics", "12", CV_SAVE, cl_movement_maxtics_cons_t, NULL);
-consvar_t cv_cl_movement_smooth = CVAR_INIT("cl_movement_smooth", "On", CV_SAVE, CV_OnOff, NULL);
-consvar_t cv_cl_movement_smoothrate = CVAR_INIT("cl_movement_smoothrate", "35", CV_SAVE, cl_movement_smoothrate_cons_t, NULL);
-consvar_t cv_cl_netrepeatinput = CVAR_INIT("cl_netrepeatinput", "2", CV_SAVE, cl_netrepeatinput_cons_t, NULL);
-consvar_t cv_cl_movement_debug = CVAR_INIT("cl_movement_debug", "0", 0, cl_movement_debug_cons_t, NULL);
-consvar_t cv_cl_movement_selftest = CVAR_INIT("cl_movement_selftest", "0", 0, cl_movement_selftest_cons_t, NULL);
-consvar_t cv_cl_newcollision = CVAR_INIT("cl_newcollision", "On", CV_NETVAR, CV_OnOff, NULL);
-consvar_t cv_cl_movement_extrapitems = CVAR_INIT("cl_movement_extrapitems", "On", CV_SAVE, CV_OnOff, NULL);
-consvar_t cv_cl_movement_extrapplayers = CVAR_INIT("cl_movement_extrapplayers", "On", CV_SAVE, CV_OnOff, NULL);
+consvar_t cv_cl_movement = CVAR_INIT("cl_movement", "On", CV_SAVE, CV_OnOff, NULL); // Turn client-side kart prediction On/Off
+consvar_t cv_cl_movement_maxtics = CVAR_INIT("cl_movement_maxtics", "12", CV_SAVE, cl_movement_maxtics_cons_t, NULL); // Max game tics to predict ahead (12 tics ~= 340 ms)
+consvar_t cv_cl_movement_smooth = CVAR_INIT("cl_movement_smooth", "On", CV_SAVE, CV_OnOff, NULL); // Smoothly blend away server corrections instead of snapping
+consvar_t cv_cl_movement_smoothrate = CVAR_INIT("cl_movement_smoothrate", "35", CV_SAVE, cl_movement_smoothrate_cons_t, NULL); // How fast visual correction error fades out
+consvar_t cv_cl_netrepeatinput = CVAR_INIT("cl_netrepeatinput", "2", CV_SAVE, cl_netrepeatinput_cons_t, NULL); // Extra recent backup inputs packed in each packet for packet loss
+consvar_t cv_cl_movement_debug = CVAR_INIT("cl_movement_debug", "0", 0, cl_movement_debug_cons_t, NULL); // Show on-screen prediction stats (1 = HUD, 2 = HUD + console log)
+consvar_t cv_cl_movement_selftest = CVAR_INIT("cl_movement_selftest", "0", 0, cl_movement_selftest_cons_t, NULL); // Offline accuracy test comparing shadow physics vs real physics
+consvar_t cv_cl_newcollision = CVAR_INIT("cl_newcollision", "On", CV_NETVAR, CV_OnOff, NULL); // Server setting: softer side-by-side kart push instead of harsh bumps
+consvar_t cv_cl_movement_extrapitems = CVAR_INIT("cl_movement_extrapitems", "On", CV_SAVE, CV_OnOff, NULL); // Visually push nearby moving items ahead to match our kart
+consvar_t cv_cl_movement_extrapplayers = CVAR_INIT("cl_movement_extrapplayers", "On", CV_SAVE, CV_OnOff, NULL); // Visually push nearby rival karts ahead to match our kart
 static dboolean cl_pred_stepping_cam0 = false;
 
 // =========================================================================
-// Sequence helpers (0 is reserved as invalid/unset)
+// [Netcode] Sequence number helpers (every input gets a unique rising number; 0 = none)
 // =========================================================================
 
 static inline uint32_t SeqNext(uint32_t seq)
@@ -107,7 +121,7 @@ static inline dboolean SeqAtLeast(uint32_t a, uint32_t b)
 }
 
 // =========================================================================
-// Shared lossless delta ticcmd codec (used by PT_SERVERTICS & PT_CLIENTCMD)
+// [Netcode] Lossless input compression (only sends fields that changed from the previous tic)
 // =========================================================================
 
 #define TCMD_MASK_FORWARD  0x01u
@@ -122,6 +136,7 @@ static inline dboolean SeqAtLeast(uint32_t a, uint32_t b)
 #define TCMD_EXT_THROWDIR  0x01u
 #define TCMD_EXT_AIMING    0x02u
 
+// [Netcode] Pack one player input relative to a reference input so unchanged buttons take 0 extra bytes
 uint8_t *CL_EncodeTiccmdDelta(const ticcmd_t *cmd, const ticcmd_t *base, uint8_t *out, const uint8_t *end)
 {
 	static const ticcmd_t zero_cmd = {0};
@@ -165,6 +180,7 @@ uint8_t *CL_EncodeTiccmdDelta(const ticcmd_t *cmd, const ticcmd_t *base, uint8_t
 	return out;
 }
 
+// [Netcode] Unpack a compressed player input back into a full ticcmd_t
 dboolean CL_DecodeTiccmdDelta(ticcmd_t *out_cmd, const ticcmd_t *base, const uint8_t **in, const uint8_t *end)
 {
 	const uint8_t *p;
@@ -241,7 +257,9 @@ dboolean CL_DecodeTiccmdDelta(ticcmd_t *out_cmd, const ticcmd_t *base, const uin
 }
 
 // =========================================================================
-// Server-side per-node native input queue & ACK state
+// [Netcode] Server-side per-player input queue & confirmation (ACK) tracker
+// Keeps incoming numbered inputs in order, recovers dropped packets from
+// redundant backups, and remembers which input number ran on each game tic.
 // =========================================================================
 
 #define CLPRED_SV_QUEUE_CAP      8
@@ -367,6 +385,7 @@ static dboolean SV_PredQueueInsert(sv_pred_node_t *pn, uint32_t seq, const ticcm
 	return true;
 }
 
+// [Netcode] Store newly arrived inputs (and any missing backup inputs) into this player's server queue
 void SV_PredReceiveCmds(int8_t node, uint32_t seq, uint8_t count, const ticcmd_t *cmds)
 {
 	sv_pred_node_t *pn;
@@ -415,6 +434,7 @@ void SV_PredReceiveCmds(int8_t node, uint32_t seq, uint8_t count, const ticcmd_t
 	}
 }
 
+// [Netcode] Pull the next queued input for this player on this server tic and record its sequence number as confirmed
 void SV_PredPopPlayerCmd(int32_t node, tic_t tic, ticcmd_t *out_cmd)
 {
 	sv_pred_node_t *pn;
@@ -510,7 +530,10 @@ uint32_t SV_PredGetAckSeqForTic(int32_t node, tic_t tic)
 }
 
 // =========================================================================
-// Client-side prediction & native ACK state
+// [Netcode] Client-side prediction state
+// Holds our unconfirmed input queue, our read-only shadow kart copy, visual
+// error smoothing offsets, instant sound/VFX deduplication lists, and the
+// lists of attached effects, nearby items, and nearby rival karts.
 // =========================================================================
 
 #define CLPRED_MAX_ATTACHED 256
@@ -822,7 +845,8 @@ static void CL_PredUpdateExtrapPlayers(dboolean do_reconcile, uint32_t recon_n);
 static uint8_t CL_PredCheckShadowItemImpact(player_t *player, uint32_t step_idx,
 	fixed_t *out_hit_x, fixed_t *out_hit_y, fixed_t *out_hit_z, mobj_t **out_hit_box);
 
-// Exact seq-matched audio/VFX suppression helpers (replaces fuzzy wall-clock timers)
+// [Netcode] Sequence-matched sound/effect tracker: remembers which input seq already played a sound early
+// so we can mute the exact same event when the server confirms it a few tics later
 static void CL_PredSeqCueAdd(cl_pred_seq_cue_t *slots, uint32_t count, uint32_t seq, int32_t tag)
 {
 	uint32_t i, best = 0;
@@ -1022,6 +1046,7 @@ void CL_PredOnSplitscreenFallback(void)
 	cl_pred.proto_start_seq = cl_pred.next_seq;
 }
 
+// [Netcode] Assign a sequence number to our newly pressed local buttons and queue them for shadow replay
 uint32_t CL_PredRecordOutgoingCmd(const ticcmd_t *cmd)
 {
 	uint32_t seq;
@@ -1075,6 +1100,7 @@ dboolean CL_PredUseEnhancedCmd(void)
 	return (!splitscreen && cl_pred.tx_count > 0);
 }
 
+// [Netcode] Gather our latest input plus recent backup copies to pack into the outgoing network packet
 uint8_t CL_PredGetTxHistory(uint32_t *out_head_seq, ticcmd_t *out_cmds, uint8_t max_cmds)
 {
 	uint8_t want_repeat, want_count, count, k;
@@ -1121,6 +1147,7 @@ uint8_t CL_PredGetTxHistory(uint32_t *out_head_seq, ticcmd_t *out_cmds, uint8_t 
 	return count;
 }
 
+// [Netcode] Remove old local inputs from our queue once the server has confirmed them
 static void CL_PredPruneUpToSeq(uint32_t ack_seq)
 {
 	uint32_t keep_from = 0;
@@ -1141,9 +1168,13 @@ static void CL_PredPruneUpToSeq(uint32_t ack_seq)
 }
 
 // =========================================================================
-// Read-only shadow kart physics replay
+// [Netcode] Read-only shadow kart physics replay
+// Copies our server-confirmed kart into a temporary sandbox and replays our
+// unconfirmed local button presses step-by-step using real BlanKart physics,
+// restoring the real world bit-for-bit afterward so online sync never breaks.
 // =========================================================================
 
+// [Netcode] Check whether it's safe to predict this kart (skip spectators, bots, zoomtubes, map resets, etc.)
 static dboolean CL_PredIsPlayerEligible(const player_t *p)
 {
 	if (gamestate != GS_LEVEL || !p || !p->mo || P_MobjWasRemoved(p->mo))
@@ -1183,6 +1214,8 @@ static void CL_PredDetachShadowMobj(mobj_t *mo, player_t *owner)
 
 static void CL_PredCapturePose(const player_t *p, const mobj_t *mo, cl_pred_pose_t *out);
 
+// [Netcode] Core shadow simulator: temporarily steps our kart forward for N unconfirmed inputs,
+// then restores the real server-confirmed player, RNG, and map globals bit-for-bit
 static void CL_PredReplayOnConsolePlayer(
 	const player_t *base_player,
 	const mobj_t *base_mo,
@@ -1375,9 +1408,7 @@ static void CL_PredCapturePose(const player_t *p, const mobj_t *mo, cl_pred_pose
 	out->subsector = mo->subsector;
 }
 
-// Single-pass shadow physics replay from confirmed state + current queue.
-// When capture_recon is true, also captures the intermediate pose at recon_steps
-// in the exact same loop so reconciliation requires zero extra replays.
+// [Netcode] Rebuild our predicted shadow kart from the latest server state + queued local inputs (in a single pass)
 static void CL_PredRefreshShadowPhysics(dboolean capture_recon, uint32_t recon_steps, cl_pred_pose_t *out_recon_pose)
 {
 	const player_t *p;
@@ -1459,7 +1490,7 @@ static void CL_PredRefreshShadowPhysics(dboolean capture_recon, uint32_t recon_s
 	cl_pred.last_delta_angle = (angle_t)abs((int32_t)(cl_pred.shadow_mo.angle - p->mo->angle));
 }
 
-// Reconcile visual pose_new against freshly confirmed recon_pose (captured in single-pass replay).
+// [Netcode] Compare where we predicted we'd be vs where the server says we are; store the gap so visual smoothing blends it away
 static void CL_PredApplyReconcilePose(const player_t *p, const cl_pred_pose_t *recon_pose)
 {
 	dboolean force_snap;
@@ -1552,6 +1583,7 @@ void CL_PredUpdateShadow(void)
 	CL_PredRefreshShadowPhysics(false, 0, NULL);
 }
 
+// [Netcode] Called right before a server-confirmed tic runs so sound/VFX deduplication knows its exact input sequence number
 void CL_PredBeginConfirmedTic(tic_t executed_tic)
 {
 	uint32_t slot;
@@ -1569,6 +1601,7 @@ void CL_PredBeginConfirmedTic(tic_t executed_tic)
 		cl_pred.cur_confirmed_seq = cl_pred.confirmed_seq;
 }
 
+// [Netcode] Called right after a server-confirmed tic finishes: drops confirmed inputs from our queue and flags reconciliation
 void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd)
 {
 	uint32_t slot;
@@ -1638,7 +1671,7 @@ void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd)
 	}
 }
 
-// Instant drift spark tier chime on predicted shadow kart (exact seq-matched suppression)
+// [Netcode] Play drift charge-level chimes right away on the shadow kart (and remember the seq to mute the late duplicate)
 static void CL_PredUpdateDriftSound(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
@@ -1705,7 +1738,7 @@ void CL_PredNoteShadowKartOverlap(int32_t rival_idx, fixed_t mid_x, fixed_t mid_
 	}
 }
 
-// Instant wall-bonk & kart-bump audio + 3D-tracked starburst feedback (exact seq-matched)
+// [Netcode] Play wall-bonk / kart-bump sounds and flash immediately on the shadow kart (suppressing the late server duplicate)
 static void CL_PredUpdateWallBumpFeedback(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
@@ -1776,6 +1809,7 @@ dboolean CL_PredConsumeSuppressedBumpSound(const mobj_t *mobj1, const mobj_t *mo
 	return (CL_PredConsumeSuppressedWallBump(mobj1) || CL_PredConsumeSuppressedWallBump(mobj2));
 }
 
+// [Netcode] Hide a server-side explosion/box/burst sprite if we already showed it early on the predicted kart
 dboolean CL_PredShouldHideMobj(const mobj_t *mobj)
 {
 	const mobj_t *pmo;
@@ -1829,7 +1863,7 @@ dboolean CL_PredShouldHideMobj(const mobj_t *mobj)
 	return false;
 }
 
-// Instant Sneaker / dash-panel boost sound & client-visual flame/exhaust cue (exact seq-matched)
+// [Netcode] Play Sneaker / dash-panel boost sound & exhaust flash right away on the shadow kart
 static void CL_PredUpdateSneakerFeedback(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
@@ -1936,7 +1970,7 @@ void CL_PredNoteShadowSpringSound(const player_t *player, sfxenum_t sfx)
 	cl_pred.shadow_spring_event_count++;
 }
 
-// Instant self-physics item & spring-panel audio cues + Super Ring VFX (exact seq-matched)
+// [Netcode] Play instant sounds/effects for self-used items (Pogo, Super Ring, Grow, Invincibility, etc.) and spring panels
 static void CL_PredUpdateSelfItemFeedback(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
@@ -2080,7 +2114,7 @@ dboolean CL_PredConsumeSuppressedSelfItemSound(const player_t *player, sfxenum_t
 		cl_pred.cur_confirmed_seq, (int32_t)sfx, true, 2, 2, true);
 }
 
-// Instant lap / finish-line audio cue (exact seq-matched)
+// [Netcode] Play lap / finish-line sound right away when our shadow kart crosses the line
 static void CL_PredUpdateLapFeedback(void)
 {
 	const player_t *sp = &cl_pred.shadow_player;
@@ -2124,7 +2158,7 @@ dboolean CL_PredConsumeSuppressedLapSound(const player_t *player, uint8_t new_la
 		cl_pred.cur_confirmed_seq, (int32_t)new_laps, true, 2, 3, true);
 }
 
-// Instant extrapolated item / grown-orbi / proximity-mine / item-box pickup audio & VFX cues (exact seq-matched)
+// [Netcode] Play instant sound & visual flash when our shadow kart grabs an item box or gets hit by a hazard/item
 static void CL_PredUpdateItemHitFeedback(void)
 {
 	if (!cl_pred.shadow_valid || !cv_cl_movement.value
@@ -2329,9 +2363,9 @@ static void CL_PredMaybePrintDebugLog(void)
 		cl_pred.rng_violations);
 }
 
-// Called ONCE per local 35 Hz frame right after TryRunTics() in D_SRB2Loop().
-// Performs a single-pass update of extrapolated items, rivals (reconcile + advance in one pass),
-// and local shadow physics (reconcile + advance in one pass), eliminating 3-4x redundant replays.
+// [Netcode] Main 35 Hz heartbeat called once per local game tic right after TryRunTics():
+// Updates nearby extrapolated items & rival karts, replays our shadow kart once, blends any server correction,
+// triggers instant audio/VFX cues, and steps the chase camera on our predicted kart.
 void CL_PredOnLocalTic(tic_t realtics)
 {
 	const player_t *p;
@@ -2449,7 +2483,9 @@ void CL_PredOnLocalTic(tic_t realtics)
 }
 
 // =========================================================================
-// Deterministic 0-ms exactness self-test (cl_movement_selftest > 0)
+// [Netcode] Built-in accuracy self-test (cl_movement_selftest > 0)
+// Replays past offline inputs through our shadow simulator and compares the
+// result against real kart physics to verify prediction stays 100% accurate.
 // =========================================================================
 
 #define CLPRED_SELFTEST_RING 16
@@ -2619,7 +2655,9 @@ void CL_PredSelfTestOnTic(tic_t executed_tic, const ticcmd_t *raw_cmd)
 }
 
 // =========================================================================
-// Turn-rate, HUD player, visual pose interpolation, attached VFX/items & camera
+// [Netcode] Visual rendering, smoothing, steering feel & HUD helpers
+// Feeds our smooth predicted kart pose into steering input, the HUD,
+// high-FPS frame interpolation, and sprite/color rendering.
 // =========================================================================
 
 static inline fixed_t CL_PredLerpFixed(fixed_t from, fixed_t to, fixed_t frac)
@@ -2632,6 +2670,7 @@ static inline angle_t CL_PredLerpAngle(angle_t from, angle_t to, fixed_t frac)
 	return from + (angle_t)FixedMul(frac, (fixed_t)(to - from));
 }
 
+// [Netcode] Return our predicted kart so steering sensitivity reacts instantly when drifting or boosting
 const player_t *CL_PredGetTurnPlayer(void)
 {
 	if (!cv_cl_movement.value || !cl_pred.shadow_valid || cl_pred.predicted_tics == 0
@@ -2645,6 +2684,7 @@ const player_t *CL_PredGetTurnPlayer(void)
 	return &cl_pred.shadow_player;
 }
 
+// [Netcode] Return our predicted kart for local HUD elements (speedometer, drift meter, laps, items)
 const player_t *CL_PredGetHudPlayer(const player_t *stplyr)
 {
 	if (stplyr && cv_cl_movement.value && cl_pred.shadow_valid
@@ -2658,6 +2698,7 @@ const player_t *CL_PredGetHudPlayer(const player_t *stplyr)
 	return stplyr;
 }
 
+// [Netcode] Gradually shrink visual correction offsets every rendered frame so server fixes glide smoothly instead of snapping
 void CL_PredUpdateVisualSmoothing(fixed_t deltatics_fixed)
 {
 	double dt_sec, rate, local_rate, factor, rival_factor, item_factor;
@@ -2758,6 +2799,7 @@ void CL_PredUpdateVisualSmoothing(fixed_t deltatics_fixed)
 	}
 }
 
+// [Netcode] Check if this sprite is our local player's kart and should be drawn at the predicted spot
 dboolean CL_PredShouldRenderMobj(const mobj_t *mobj)
 {
 	return (cl_pred.shadow_valid
@@ -2771,6 +2813,7 @@ dboolean CL_PredShouldRenderMobj(const mobj_t *mobj)
 		&& !P_IsPredicting());
 }
 
+// [Netcode] Blend between last tic's and this tic's predicted kart pose (plus smoothing offset) for high-FPS rendering
 void CL_PredInterpolateMobjState(fixed_t frac, interpmobjstate_t *out)
 {
 	const cl_pred_pose_t *a = cl_pred.pose_old.valid ? &cl_pred.pose_old : &cl_pred.pose_new;
@@ -2978,7 +3021,10 @@ sector_t *CL_PredGetRenderSector(void)
 }
 
 // =========================================================================
-// Local kart-attached VFX (sparks/dust/flames) & held/orbiting shield items
+// [Netcode] Kart-attached effects & held/orbiting items
+// Moves drift sparks, tire dust, boost flames, shields, and orbiting items
+// forward from the server kart onto the predicted kart so they stay glued
+// instead of floating behind you.
 // =========================================================================
 
 static dboolean CL_PredIsKartBoundThokState(const mobj_t *mobj)
@@ -3224,6 +3270,7 @@ static dboolean CL_PredIsWorldSpaceAttached(const mobj_t *mobj)
 	}
 }
 
+// [Netcode] Shift & rotate a spark/trail/orbiting item from the delayed server kart onto our predicted kart
 void CL_PredTransformAttachedState(const mobj_t *mobj, fixed_t frac, interpmobjstate_t *out)
 {
 	const mobj_t *pmo;
@@ -3434,6 +3481,7 @@ static void CL_PredRegisterLockedTrail(mobj_t *mo, fixed_t dx, fixed_t dy, fixed
 	cl_pred.locked_trails[slot].vis_sec = ss ? ss->sector : (mo->subsector ? mo->subsector->sector : NULL);
 }
 
+// [Netcode] Scan once per frame to list all kart-attached effects and map each one to its predicted render sector
 void CL_PredPrepareAttachedFrame(void)
 {
 	thinker_t *th;
@@ -3632,7 +3680,9 @@ mobj_t *CL_PredGetAttachedMobj(uint32_t idx, sector_t **out_sec)
 }
 
 // =========================================================================
-// Nearby moving offensive item extrapolation (cl_movement_extrapitems)
+// [Netcode] Nearby thrown/moving item extrapolation (cl_movement_extrapitems)
+// Gently projects nearby Orbinauts, Jawz, Ballhogs, and Eggboxes forward along
+// their current path so dodging and getting hit match what you see on screen.
 // =========================================================================
 
 static dboolean CL_PredIsExtrapItemType(mobjtype_t type)
@@ -3782,6 +3832,7 @@ static void CL_PredRegisterLaunchItem(mobj_t *mo, const mobj_t *pmo)
 	cl_pred.launch_items[i].vis_sec = ss ? ss->sector : (mo->subsector ? mo->subsector->sector : NULL);
 }
 
+// [Netcode] Step nearby moving hazards/projectiles forward each tic so they match our predicted kart's timeline
 static void CL_PredUpdateExtrapItems(void)
 {
 	typedef struct prev_ex_s
@@ -4238,9 +4289,12 @@ static void CL_PredUpdateExtrapItems(void)
 }
 
 // =========================================================================
-// 4C: Nearby rival kart visual & physics extrapolation (cl_movement_extrapplayers)
+// [Netcode] Nearby rival kart extrapolation (cl_movement_extrapplayers)
+// Projects the closest racers forward using their last known steering/speed
+// so side-by-side racing, bumping, and passing stay aligned on your screen.
 // =========================================================================
 
+// [Netcode] Simulate one rival kart forward in read-only shadow mode without touching the real world
 static void CL_PredReplayRivalPlayer(
 	int32_t pidx,
 	uint32_t steps,
@@ -4341,6 +4395,7 @@ static void CL_PredReplayRivalPlayer(
 	}
 }
 
+// [Netcode] Pick the closest rival racers, simulate them forward, and smoothly blend any server corrections
 static void CL_PredUpdateExtrapPlayers(dboolean do_reconcile, uint32_t recon_n)
 {
 	typedef struct cand_rival_s
@@ -4633,6 +4688,7 @@ dboolean CL_PredGetRivalStepPos(int32_t rival_idx, uint32_t pred_step, fixed_t *
 	return false;
 }
 
+// [Netcode] Check if our shadow kart touched an item box, hazard, or projectile so we can react right away
 static uint8_t CL_PredCheckShadowItemImpact(player_t *player, uint32_t step_idx,
 	fixed_t *out_hit_x, fixed_t *out_hit_y, fixed_t *out_hit_z, mobj_t **out_hit_box)
 {
@@ -5206,6 +5262,7 @@ static void CL_PredDrawTrackedMobjSprite(mobjtype_t type, uint32_t frame_idx,
 	V_DrawFixedPatch(res.x, res.y, draw_scale, V_SPLITSCREEN | extra_flags, patch, NULL);
 }
 
+// [Netcode] Draw instant predicted visual effects (bump starbursts, boost flashes, item box bursts) in 3D screen space
 void CL_PredDrawHUDFeedback(void)
 {
 	if (!cv_cl_movement.value || !cl_pred.shadow_valid
@@ -5293,6 +5350,7 @@ void CL_PredDrawHUDFeedback(void)
 	}
 }
 
+// [Netcode] Return the remaining visual smoothing offset so the camera glides together with our predicted kart
 void CL_PredGetSmoothViewOffset(uint8_t viewnum, fixed_t *ox, fixed_t *oy, fixed_t *oz)
 {
 	if (viewnum == 0 && cl_pred.shadow_valid && cl_pred.pose_new.valid
@@ -5312,6 +5370,7 @@ void CL_PredGetSmoothViewOffset(uint8_t viewnum, fixed_t *ox, fixed_t *oy, fixed
 	}
 }
 
+// [Netcode] Place the first-person camera on our predicted kart so looking/steering feels instant
 dboolean CL_PredGetFirstPersonView(uint8_t viewnum, fixed_t *out_x, fixed_t *out_y, fixed_t *out_z, subsector_t **out_subsector)
 {
 	fixed_t vx, vy, vz;
@@ -5346,6 +5405,7 @@ dboolean CL_PredIsSteppingCamera0(void)
 	return cl_pred_stepping_cam0;
 }
 
+// [Netcode] Run the chase camera on our shadow kart temporarily, then restore the real player untouched
 dboolean CL_PredStepChaseCamera(player_t *player, camera_t *thiscam, dboolean resetcalled)
 {
 	player_t saved_player;
@@ -5377,6 +5437,7 @@ dboolean CL_PredStepChaseCamera(player_t *player, camera_t *thiscam, dboolean re
 	return ret;
 }
 
+// [Netcode] Draw the optional prediction debug overlay (enabled with cl_movement_debug 1 or 2)
 void CL_PredDrawDebugHUD(void)
 {
 	fixed_t err_xy;
@@ -5424,7 +5485,7 @@ void CL_PredDrawDebugHUD(void)
 }
 
 // =========================================================================
-// Inspection & Console Command
+// [Netcode] Read-only status helpers & "cl_movement_status" console command
 // =========================================================================
 
 dboolean CL_PredIsProtoActive(void)
@@ -5489,6 +5550,7 @@ angle_t CL_PredGetLastDeltaAngle(void)
 	return cl_pred.last_delta_angle;
 }
 
+// [Netcode] Console command "cl_movement_status": prints live prediction, queue, and smoothing stats
 static void Command_CLMovementStatus_f(void)
 {
 	if (server)
@@ -5546,6 +5608,7 @@ static void Command_CLMovementStatus_f(void)
 	}
 }
 
+// [Netcode] Register all prediction console settings and commands at startup
 void CL_PredRegisterVars(void)
 {
 	CV_RegisterVar(&cv_cl_movement);

@@ -190,6 +190,7 @@ static trackingResult_t K_getTimersPositionForTrackingPlayer(void)
 	if (!doesPlayerHaveMo)
 		return result;
 
+	// [Netcode] Anchor floating 3D boost/item timers to the predicted kart position so they don't lag behind
 	fixed_t px, py, pz;
 	fixed_t sx, sy, sz, cz;
 
@@ -322,6 +323,7 @@ void K_DisplayItemTimers(void)
 	// nooope
 	if (!LUA_HudEnabled(hud_itemtimers)) return;
 	if (stplyr->mo == NULL || P_MobjWasRemoved(stplyr->mo)) return;
+	// [Netcode] Read sneaker/drift/start boost timers from the predicted kart so gauges respond immediately
 	const player_t *hudplyr = CL_PredGetHudPlayer(stplyr);
 	// I love and hate you C++
 	std::vector<itimer_t> timers =

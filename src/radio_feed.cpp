@@ -640,6 +640,7 @@ static dboolean arePlayersValid(mobj_t *m1, mobj_t *m2) {
 	return isPlayerMoValid(m1) && isPlayerMoValid(m2);
 }
 
+// [Netcode] Guard HUD feed checks so dedicated servers (where stplyr is NULL) never crash on hits
 static dboolean isFeedUpdateAboutMainPlayer(player_t *p1, player_t* p2) {
 	return stplyr != NULL && stplyr->spectator == false && ((p1 == stplyr) || (p2 == stplyr));
 }
@@ -1172,6 +1173,7 @@ void RR_UpdateHudFeedConfig(void) {
 }
 
 static void dummyupdate(void) {
+	// [Netcode] Avoid null crash if called when there is no local display player
 	if (!netgame && stplyr != NULL)
 		RR_PushGlobalGradeEventToFeed(stplyr, RTIER_P);
 }

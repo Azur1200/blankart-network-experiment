@@ -1580,6 +1580,7 @@ static BlockItReturn_t PIT_CheckThing(mobj_t *thing)
 						P_DamageMobj(g_tm.thing, thing, thing, 1, DMG_WIPEOUT|DMG_STEAL);
 				}
 
+				// [Netcode] When softer kart pushing (cl_newcollision) is on, don't trigger old harsh pinball bounce here
 				if (!cv_cl_newcollision.value)
 					P_SetTarget(&g_tm.hitthing, thing);
 			}
@@ -2112,6 +2113,7 @@ static BlockItReturn_t PIT_CheckLine(line_t *ld)
 	}
 	else if (ld->special == 2001)
 	{
+		// [Netcode] Remember finish lines crossed during prediction so lap sounds trigger with zero lag
 		P_PredRecordCrossedFinishLine(ld);
 	}
 
@@ -2157,6 +2159,7 @@ static BlockItReturn_t PIT_CheckLine(line_t *ld)
 static const fixed_t hoopblockdist = 16*FRACUNIT + 8*FRACUNIT;
 static const fixed_t hoophalfheight = (56*FRACUNIT)/2;
 
+// [Netcode] Read-only check for placed dash-panel objects (MT_SNEAKERPANEL) during client prediction
 static BlockItReturn_t PIT_PredCheckSneakerPanel(mobj_t *thing)
 {
 	fixed_t blockdist;
@@ -5612,7 +5615,8 @@ P_VeryBottomOfFOF (ffloor_t *rover)
 }
 
 // =========================================================================
-// Read-only client movement prediction map-state save/restore
+// [Netcode] Save/restore temporary map collision globals and track touched
+// sectors privately during client prediction so real map state is untouched.
 // =========================================================================
 
 static tm_t pred_saved_tm;

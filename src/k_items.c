@@ -3096,6 +3096,7 @@ void K_UseItem_Grow(player_t *player, dboolean itemjustdown, dboolean onground, 
 
 			K_DoGrowShrink(player, false);
 
+			// [Netcode] Suppress duplicate Grow sound if prediction already played it early
 			if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_kc5a))
 				S_StartSound(player->mo, sfx_kc5a);
 		}
@@ -3128,6 +3129,7 @@ void K_UseItem_Mini(player_t *player, dboolean itemjustdown, dboolean onground, 
 	if (nohyudoro)
 	{
 		K_DoGrowShrink(player, true);
+		// [Netcode] Suppress duplicate Shrink sound if prediction already played it early
 		if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_kc46))
 			S_StartSound(player->mo, sfx_kc46);
 		K_DecrementAndCheckCurrentItem(player);
@@ -3217,7 +3219,7 @@ void K_HoldUseItem_AttractionShield(player_t *player, dboolean itemjustdown, dbo
 		fixed_t y = player->mo->y + (P_RandomRange(PR_ITEM_ATTRACT, r, -r)<<FRACBITS);
 		fixed_t z = player->mo->z + (P_RandomKey(PR_ITEM_ATTRACT, player->mo->height>>FRACBITS)<<FRACBITS);
 		mobj_t *spark = P_SpawnMobj(x, y, z, MT_WATERZAP);
-		P_SetTarget(&spark->target, player->mo);
+		P_SetTarget(&spark->target, player->mo); // [Netcode] Link spark to owner so it moves with the predicted kart
 		S_StartSound(spark, sfx_beelec);
 		spark->color = SKINCOLOR_YELLOW;
 		spark->colorized = true;
@@ -3337,6 +3339,7 @@ void K_HoldUseItem_FlameShield(player_t *player, dboolean itemjustdown, dboolean
 		{
 			if (player->flamestore == 0)
 			{
+				// [Netcode] Suppress duplicate Flame Shield dash sound if prediction already played it early
 				if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_s3k9b))
 					S_StartSound(player->mo, sfx_s3k9b);
 				K_PlayBoostTaunt(player->mo);
@@ -3429,6 +3432,7 @@ void K_UseItem_SuperRing(player_t *player, dboolean itemjustdown, dboolean ongro
 		}
 
 		// LOUDER!
+		// [Netcode] Suppress duplicate Super Ring boost sound if prediction already played it early
 		if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_turhit))
 		{
 			S_StartSound(player->mo, sfx_turhit);
@@ -3574,6 +3578,7 @@ void K_ItemThink_BubbleShield(player_t *player)
 				// If you're on the ground, you're going to
 				// immediately feel the effects of this boost.
 				// Play a sound to let everyone know!
+				// [Netcode] Suppress duplicate Bubble Shield bounce sound if prediction already played it early
 				if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_cdfm57))
 					S_StartSoundAtVolume(player->mo, sfx_cdfm57, 170);
 				K_PlayBoostTaunt(player->mo);

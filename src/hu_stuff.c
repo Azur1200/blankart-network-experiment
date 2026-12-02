@@ -2208,6 +2208,7 @@ Ping_gfx_colormap (uint32_t ping, uint32_t lag)
 	return colormap;
 }
 
+// [Netcode] Helpers to show ping in Frames, Milliseconds, or Both stacked under the ping icon
 static uint32_t
 Ping_to_ms (uint32_t lag)
 {
@@ -2278,6 +2279,7 @@ void HU_drawPingEx(int32_t x, int32_t y, uint32_t ping, uint32_t mindelay, uint3
 		V_DrawScaledPatch(x+2, y, flags, pinggfx[gfxnum]);
 	}
 
+	// [Netcode] When "Both" is chosen on the local HUD, draw frame delay on top and milliseconds underneath
 	if (cv_pingmeasurement.value == 2 && allow_both)
 	{
 		HU_drawPingLine(x, y+11, ping, lag, colormap, flags, 0);

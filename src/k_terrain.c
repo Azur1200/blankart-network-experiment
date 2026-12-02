@@ -609,6 +609,8 @@ void K_ProcessSpringTerrainEffect(player_t *player, terrain_t *terrain)
 		K_KillAirDrop(player, PAF_AIRDROP_HEAVY);
 
 		{
+			// [Netcode] During prediction, avoid editing real sector sound state and record the spring sound to play early;
+			// on confirmed ticks, skip the sound if prediction already played it.
 			const dboolean was_sprung = ((player->mo->eflags & MFE_SPRUNG) != 0);
 
 			P_DoSpringRR(player->mo, mapobjectscale,
@@ -661,6 +663,7 @@ void K_ProcessSpringTerrainEffect(player_t *player, terrain_t *terrain)
 
 		if (!terrain->springStrength)
 			K_DoPogoSpring(player->mo, 0, 1);
+		// [Netcode] Play spring panel sound once on prediction and silence the delayed server duplicate
 		else if (P_IsPredicting())
 			CL_PredNoteShadowSpringSound(player, sfx_kc2f);
 		else if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_kc2f))

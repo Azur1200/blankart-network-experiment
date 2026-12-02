@@ -1498,6 +1498,7 @@ void HWR_AddSprites(sector_t *sec)
 	limit_dist = (fixed_t)(cv_drawdist.value) * mapobjectscale;
 	for (thing = sec->thinglist; thing; thing = thing->snext)
 	{
+		// [Netcode] Skip objects that are hidden (e.g. predicted broken item boxes) or moved to a different sector by prediction
 		if (CL_PredShouldHideMobj(thing))
 		{
 			continue;
@@ -1532,6 +1533,7 @@ void HWR_AddSprites(sector_t *sec)
 		}
 	}
 
+	// [Netcode] Draw our predicted kart, its attached effects, and extrapolated items in their predicted map sector
 	if (playeringame[consoleplayer] && CL_PredShouldRenderMobj(players[consoleplayer].mo))
 	{
 		mobj_t *pred_mo = players[consoleplayer].mo;
@@ -1701,6 +1703,7 @@ static void HWR_ProjectSprite(mobj_t *thing)
 	dispoffset = thing->dispoffset;
 
 	// sprite offset
+	// [Netcode] Use predicted visual offsets (e.g. wobble/bounce) when drawing our local kart
 	if (CL_PredShouldRenderMobj(thing))
 	{
 		fixed_t ox, oy, oz, cz;
@@ -1763,6 +1766,7 @@ static void HWR_ProjectSprite(mobj_t *thing)
 #endif
 
 	{
+		// [Netcode] Use the predicted kart's animation frame (drifting, turning, spinning) instead of delayed server frame
 		uint8_t use_sprite2 = thing->sprite2;
 		uint32_t use_frame = thing->frame;
 		if (CL_PredShouldRenderMobj(thing))
@@ -2475,6 +2479,7 @@ nodeterminant:
 	}
 	*/
 	{
+		// [Netcode] Use the predicted kart's color/flashing state (invincibility, boost glow, etc.)
 		uint16_t use_color = thing->color;
 		dboolean use_colorized = thing->colorized;
 		if (CL_PredShouldRenderMobj(thing))
