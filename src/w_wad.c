@@ -732,16 +732,19 @@ typedef struct zlentry_s
 	uint16_t xtralen;
 } ATTRPACK zlentry_t;
 
-static uint8_t ressigbuffer[65536];
+#define RESSIGSIZE (65536)
+
+static uint8_t ressigbuffer[RESSIGSIZE];
 static uint8_t *zipfilebuf;
 static long zipfilebuflen = 0;
 
-static void ResReadToBuffer(FILE* handle, long* filesize)
+static dboolean ResReadToBuffer(FILE* handle, uint8_t** buffer, long* filesize)
 {
 	fseek(handle, 0, SEEK_END);
 	*filesize = ftell(handle);
+	fseek(handle, 0, SEEK_SET);
 	
-	if (*filesize > zipfilebuflen)
+	if (zipfilebuf == NULL || (*filesize) > zipfilebuflen)
 	{
 		if (zipfilebuf != NULL)
 		{
@@ -749,19 +752,20 @@ static void ResReadToBuffer(FILE* handle, long* filesize)
 		}
 
 		zipfilebuflen = *filesize;
-		zipfilebuf = malloc(zipfilebuflen);
+		zipfilebuf = malloc(*filesize);
 		if (zipfilebuf == NULL)
 		{
 			I_Error("ResReadToBuffer: Out of memory reading zip file!\n");
 		}
 	}
 	
-	fseek(handle, 0, SEEK_SET);
-	fread(zipfilebuf, 1, zipfilebuflen, handle);
+	fread(zipfilebuf, zipfilebuflen, 1, handle);
+	*buffer = zipfilebuf;
+	return true;
 }
 
 // https://codeandlife.com/2014/01/01/unzip-library-for-c/#section-1
-static dboolean ResFindSignature(FILE* handle, zend_t* endrecord, long* filesize)
+static dboolean ResFindSignature(FILE* handle, zend_t* zend, long* filesize)
 {
 	long readbytes, i = 0;
 	uint32_t* sig;
@@ -778,7 +782,7 @@ static dboolean ResFindSignature(FILE* handle, zend_t* endrecord, long* filesize
 		sig = (uint32_t *)(ressigbuffer + i);
         if((*sig) == EOCD_SIG)
 		{
-			memcpy(endrecord, ressigbuffer + i, 22);
+			memcpy(zend, ressigbuffer + i, 22);
 			return true;
 		}
     }
@@ -786,7 +790,29 @@ static dboolean ResFindSignature(FILE* handle, zend_t* endrecord, long* filesize
 	return false;
 }
 
-static dboolean ResGetCentralDirectory(FILE* handle, zend_t zend, uint8_t *cdbuf)
+// same as above but from a zip file fully loaded into memory (eg. via ResReadToBuffer)
+static dboolean ResFindSignatureFromBuffer(uint8_t* buffer, zend_t* zend, long* filesize)
+{
+	long readbytes, i = 0, bufptr = 0;
+	uint32_t* sig;
+
+	readbytes = ((*filesize) < RESSIGSIZE) ? (*filesize) : RESSIGSIZE;
+	bufptr = (*filesize)-readbytes;
+
+	for (i = readbytes - 22; i >= 0; i--) 
+	{
+		sig = (uint32_t *)(buffer + bufptr + i);
+        if((*sig) == EOCD_SIG)
+		{
+			memcpy(zend, buffer + bufptr + i, 22);
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static dboolean ResGetCentralDirectory(FILE* handle, zend_t zend, uint8_t* cdbuf)
 {
 	fseek(handle, zend.cdiroffset, SEEK_SET);
 
@@ -797,13 +823,19 @@ static dboolean ResGetCentralDirectory(FILE* handle, zend_t zend, uint8_t *cdbuf
 	return true;
 }
 
+static dboolean ResGetCentralDirectoryFromBuffer(uint8_t* buffer, zend_t* zend, uint8_t** cdbuf)
+{
+	*cdbuf = (buffer + zend->cdiroffset);
+	return true;
+}
+
 /** Create a lumpinfo_t array for a PKZip file.
  */
 static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 {
 	zend_t zend;
-    zentry_t zentry;
-	zlentry_t zlentry;
+    zentry_t *zentry;
+	zlentry_t *zlentry;
 
 	uint16_t numlumps = *nlmp;
 	lumpinfo_t* lumpinfo;
@@ -811,27 +843,26 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 	size_t i;
 
 	long filesize = 0;
-	uint8_t *cdbuf;
+	uint8_t *filebuf = NULL, *cdbuf = NULL;
+
+	if ((!ResReadToBuffer(handle, &filebuf, &filesize)) || filebuf == NULL)
+	{
+		CONS_Alert(CONS_ERROR, "Error reading ZIP file\n");
+		return NULL;
+	}
 
 	// Look for central directory end signature near end of file.
 	// Contains entry number (number of lumps), and central directory start offset.
-	if (!ResFindSignature(handle, &zend, &filesize))
+	if (!ResFindSignatureFromBuffer(filebuf, &zend, &filesize))
 	{
 		CONS_Alert(CONS_ERROR, "Missing central directory\n");
 		return NULL;
 	}
 
 	numlumps = zend.entries;
-	cdbuf = malloc(zend.cdirsize);
-	if (cdbuf == NULL)
-	{
-		I_Error("ResGetLumpsZip: Out of memory reading central directory!\n");
-	}
-
-	if (!ResGetCentralDirectory(handle, zend, cdbuf))
+	if ((!ResGetCentralDirectoryFromBuffer(filebuf, &zend, &cdbuf)) || cdbuf == NULL)
 	{
 		CONS_Alert(CONS_ERROR, "Failed to read central directory (%s)\n", M_FileError(handle));
-		free(cdbuf);
 		return NULL;
 	}
 
@@ -844,23 +875,22 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 		char* trimname;
 		char* dotpos;
 
-		memcpy(&zentry, cdbuf + lumpoffset, 46);
-		if (zentry.signature != CENTRAL_SIG)
+		zentry = (zentry_t *)(cdbuf + lumpoffset);
+		if (zentry->signature != CENTRAL_SIG)
 		{
 			CONS_Alert(CONS_ERROR, "Central directory is corrupt\n");
 			Z_Free(lumpinfo);
-			free(cdbuf);
 			return NULL;
 		}
 
-		namelen = zentry.namelen;
-		extralen = zentry.xtralen;
-		commentlen = zentry.commlen;
-		headeroffset = zentry.offset;
+		namelen = zentry->namelen;
+		extralen = zentry->xtralen;
+		commentlen = zentry->commlen;
+		headeroffset = zentry->offset;
 
-		lump_p->position = zentry.offset; // NOT ACCURATE YET: we still need to read the local entry to find our true position
-		lump_p->disksize = zentry.compsize;
-		lump_p->size = zentry.size;
+		lump_p->position = zentry->offset; // NOT ACCURATE YET: we still need to read the local entry to find our true position
+		lump_p->disksize = zentry->compsize;
+		lump_p->size = zentry->size;
 
 		fullname = (char *)malloc(namelen + 1);
 		if (fullname == NULL)
@@ -870,18 +900,15 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 		fullname[namelen] = 0;
 
 		// read local entry for data position
-		if ((fseek(handle, zentry.offset, SEEK_SET) != 0) 
-			|| (fread(&zlentry, 1, sizeof(zlentry_t), handle) < sizeof(zlentry_t))
-			|| (zlentry.signature != LOCAL_SIG)
-		)
+		zlentry = (zlentry_t *)(filebuf + zentry->offset);
+		if (zlentry->signature != LOCAL_SIG)
 		{
 			CONS_Alert(CONS_ERROR, "Local headers for lump %s are corrupt\n", fullname);
 			Z_Free(lumpinfo);
-			free(cdbuf);
 			free(fullname);
 			return NULL;
 		}
-		lump_p->position += sizeof(zlentry_t) + zlentry.namelen + zlentry.xtralen;
+		lump_p->position += sizeof(zlentry_t) + zlentry->namelen + zlentry->xtralen;
 
 		// Strip away file address and extension for the 8char name.
 		if ((trimname = strrchr(fullname, '/')) != 0)
@@ -902,12 +929,12 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 		lump_p->longnamelength = strlen(lump_p->longname);
 		lump_p->hash.longname = W_HashLumpName(lump_p->longname, lump_p->longnamelength);
 
-		lump_p->fullname = (char *)Z_Calloc(zentry.namelen + 1, PU_STATIC, NULL);
-		strncpy(lump_p->fullname, fullname, zentry.namelen);
-		lump_p->fullnamelength = zentry.namelen;
+		lump_p->fullname = (char *)Z_Calloc(namelen + 1, PU_STATIC, NULL);
+		strncpy(lump_p->fullname, fullname, namelen);
+		lump_p->fullnamelength = namelen;
 		lump_p->hash.fullname = W_HashLumpName(lump_p->fullname, lump_p->fullnamelength);
 
-		switch(zentry.compression)
+		switch(zentry->compression)
 		{
 		case 0:
 			lump_p->compression = CM_NOCOMPRESSION;
@@ -935,12 +962,10 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 		{
 			CONS_Alert(CONS_ERROR, "Central directory is corrupt\n");
 			Z_Free(lumpinfo);
-			free(cdbuf);
 			return NULL;
 		}
 	}
 
-	free(cdbuf);
 	*nlmp = numlumps;
 	return lumpinfo;
 }
@@ -2523,8 +2548,8 @@ W_VerifyPK3 (FILE *fp, lumpchecklist_t *checklist, dboolean status)
 	int verified = true;
 
     zend_t zend;
-    zentry_t zentry;
-	zlentry_t zlentry;
+    zentry_t *zentry;
+	zlentry_t *zlentry;
 
 	long filesize;/* size of zip file */
 	long datasize;/* size of data inside zip file */
@@ -2532,7 +2557,7 @@ W_VerifyPK3 (FILE *fp, lumpchecklist_t *checklist, dboolean status)
 	uint16_t numlumps;
 	size_t i;
 
-	uint8_t *cdbuf;
+	uint8_t *filebuf = NULL, *cdbuf = NULL;
 
 	char lumpname[9];
 
@@ -2541,18 +2566,15 @@ W_VerifyPK3 (FILE *fp, lumpchecklist_t *checklist, dboolean status)
 
 	// Central directory bullshit
 	datasize = sizeof zend;
+	
+	if ((!ResReadToBuffer(fp, &filebuf, &filesize)) || filebuf == NULL)
+		return true;
 
-	if (!ResFindSignature(fp, &zend, &filesize))
+	if (!ResFindSignatureFromBuffer(filebuf, &zend, &filesize))
 		return true;
 
 	numlumps = zend.entries;
-	cdbuf = malloc(zend.cdirsize);
-	if (cdbuf == NULL)
-	{
-		I_Error("W_VerifyPK3: No more free memory reading central directory!\n");
-	}
-
-	if (!ResGetCentralDirectory(fp, zend, cdbuf))
+	if ((!ResGetCentralDirectoryFromBuffer(filebuf, &zend, &cdbuf)) || cdbuf == NULL)
 	{
 		free(cdbuf);
 		return true;
@@ -2567,16 +2589,13 @@ W_VerifyPK3 (FILE *fp, lumpchecklist_t *checklist, dboolean status)
 		char* trimname;
 		char* dotpos;
 
-		memcpy(&zentry, cdbuf + lumpoffset, 46);
-		if (zentry.signature != CENTRAL_SIG)
-		{
-			free(cdbuf);
+		zentry = (zentry_t *)(cdbuf + lumpoffset);
+		if (zentry->signature != CENTRAL_SIG)
 			return true;
-		}
 
-		namelen = zentry.namelen;
-		extralen = zentry.xtralen;
-		commentlen = zentry.commlen;
+		namelen = zentry->namelen;
+		extralen = zentry->xtralen;
+		commentlen = zentry->commlen;
 
 		if (verified == true)
 		{
@@ -2622,25 +2641,18 @@ W_VerifyPK3 (FILE *fp, lumpchecklist_t *checklist, dboolean status)
 		}
 
 		datasize +=
-			sizeof zentry + namelen + extralen + commentlen;
+			sizeof *zentry + namelen + extralen + commentlen;
 		
-		if (fseek(fp, zentry.offset, SEEK_SET) != 0)
+		zlentry = (zlentry_t *)(filebuf + zentry->offset);
+		if (zlentry->signature != LOCAL_SIG)
 		{
-			free(cdbuf);
-			return true;
-		}
-
-		if (fread(&zlentry, 1, sizeof(zlentry_t), fp) < sizeof (zlentry_t))
-		{
-			free(cdbuf);
 			return true;
 		}
 
 		datasize +=
-			sizeof zlentry + zlentry.namelen + zlentry.xtralen + zlentry.compsize;
+			sizeof *zlentry + zlentry->namelen + zlentry->xtralen + zlentry->compsize;
 	}
 	
-	free(cdbuf);
 	if (datasize < filesize)
 	{
 		const char * error = "ZIP file has holes (%ld extra bytes)\n";
