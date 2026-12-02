@@ -734,7 +734,6 @@ typedef struct zlentry_s
 
 #define RESSIGSIZE (65536)
 
-static uint8_t ressigbuffer[RESSIGSIZE];
 static uint8_t *zipfilebuf;
 static long zipfilebuflen = 0;
 
@@ -750,7 +749,7 @@ static dboolean ResReadToBuffer(FILE* handle, uint8_t** buffer, long* filesize)
 		{
 			free(zipfilebuf);
 		}
-
+		
 		zipfilebuflen = *filesize;
 		zipfilebuf = malloc(*filesize);
 		if (zipfilebuf == NULL)
@@ -765,32 +764,7 @@ static dboolean ResReadToBuffer(FILE* handle, uint8_t** buffer, long* filesize)
 }
 
 // https://codeandlife.com/2014/01/01/unzip-library-for-c/#section-1
-static dboolean ResFindSignature(FILE* handle, zend_t* zend, long* filesize)
-{
-	long readbytes, i = 0;
-	uint32_t* sig;
-
-	fseek(handle, 0, SEEK_END);
-	*filesize = ftell(handle);
-	readbytes = ((*filesize) < (long)(sizeof(ressigbuffer))) ? (*filesize) : sizeof(ressigbuffer);
-
-	fseek(handle, (*filesize)-readbytes, SEEK_SET);
-    fread(ressigbuffer, 1, readbytes, handle);
-
-	for (i = readbytes - 22; i >= 0; i--) 
-	{
-		sig = (uint32_t *)(ressigbuffer + i);
-        if((*sig) == EOCD_SIG)
-		{
-			memcpy(zend, ressigbuffer + i, 22);
-			return true;
-		}
-    }
-
-	return false;
-}
-
-// same as above but from a zip file fully loaded into memory (eg. via ResReadToBuffer)
+// use ResReadToBuffer to load a zip into memory
 static dboolean ResFindSignatureFromBuffer(uint8_t* buffer, zend_t* zend, long* filesize)
 {
 	long readbytes, i = 0, bufptr = 0;
@@ -812,19 +786,10 @@ static dboolean ResFindSignatureFromBuffer(uint8_t* buffer, zend_t* zend, long* 
 	return false;
 }
 
-static dboolean ResGetCentralDirectory(FILE* handle, zend_t zend, uint8_t* cdbuf)
-{
-	fseek(handle, zend.cdiroffset, SEEK_SET);
-
-	if (fread(cdbuf, 1, zend.cdirsize, handle) != zend.cdirsize)
-	{
-		return false;
-	}
-	return true;
-}
-
+// use ResReadToBuffer to load a zip into memory and ResFindSignatureFromBuffer to find the EOCD
 static dboolean ResGetCentralDirectoryFromBuffer(uint8_t* buffer, zend_t* zend, uint8_t** cdbuf)
 {
+	// yeah that's it lol
 	*cdbuf = (buffer + zend->cdiroffset);
 	return true;
 }
