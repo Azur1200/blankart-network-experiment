@@ -1,6 +1,10 @@
-# BlanKart — Network Experiment
+# BlanKart — Network Experiment, what the hell is this?
 
-An experimental fork of **BlanKart** focused on making online racing feel instant and responsive even at higher ping, while keeping the server in full control of fairness and race results.
+An experimental fork of **BlanKart** focused on making online racing feel instant and responsive even at higher pings, heavily inspired by [darkplaces](https://github.com/darkplacesengine/darkplaces) netcode to make it work
+
+- It features 100% BLua compability
+- Ping tolerance up to 300ms
+- New collision system (toggleable)
 
 ---
 
@@ -10,10 +14,10 @@ An experimental fork of **BlanKart** focused on making online racing feel instan
 - [Introduction & Summary of Changes](#introduction-and-summary-of-changes)
 - [Server Commands](#new-commands-and-other-server-client-commands)
 - [Dependencies](#dependencies)
-- [Compiling the Normal Client (Debug Disabled)](#compiling-the-normal-client-debug-disabled)
-  - [Linux (Debug Disabled)](#linux-debug-disabled)
-  - [Windows MSYS2 (Debug Disabled)](#windows-msys2-debug-disabled)
-- [Compiling the Normal Client (Debug Enabled)](#compiling-the-normal-client-debug-enabled)
+- [Compiling](#compiling)
+  - [Linux](#linux-debug-disabled)
+  - [Windows MSYS2](#windows-msys2-debug-disabled)
+- [Compiling(Debug Enabled)](#compiling-the-normal-client-debug-enabled)
   - [Linux (Debug Enabled)](#linux-debug-enabled)
   - [Windows MSYS2 (Debug Enabled)](#windows-msys2-debug-enabled)
 - [Installing & Running](#installing--running)
@@ -23,9 +27,9 @@ An experimental fork of **BlanKart** focused on making online racing feel instan
 
 ## Introduction and Summary of Changes
 
-**BlanKart** is a major fork of SRB2Kart that brings modern features like UDMF maps, bots, waypoints, retooled rings, 4-tier drifting, boost stacking/chaining, custom items, and a dedicated server build while keeping classic SRB2Kart racing feel.
-
 In regular BlanKart (and original SRB2Kart), online play uses a classic **lockstep / input-delay** system: every time you steer, drift, or use an item, your game waits for the server to confirm your button press before your kart actually reacts. On a local or very low-ping connection that feels fine, but at medium or high ping your steering and boosts feel heavy and delayed.
+
+In this new netcode, online play instead uses **client-side prediction with smooth server reconciliation**: every time you steer, drift, or boost, your kart reacts immediately on your screen without waiting for the server to answer, while the server still verifies and confirms everything in the background. If the server's official position ever differs slightly from what your game predicted (such as a bump or item hit), your kart smoothly glides into place instead of snapping — keeping controls crisp and responsive even at higher ping (roughly 200–300 ms).
 
 **What changed in this Network Experiment:**
 
@@ -86,44 +90,33 @@ On Windows, CMake automatically downloads and builds most third-party libraries 
 
 ---
 
-## Compiling the Normal Client (Debug Disabled)
+## Compiling
 
 Use this build for **normal online play and best performance**. It compiles with full optimization (`-O3`), Link-Time Optimization (`LTO`), and **all debug checks, extra logging, and debug-only testing commands turned off** (`_DEBUG`, `ZDEBUG`, `PARANOIA`, `RANGECHECK`, `PACKETDROP`, `MOBJCONSISTANCY`, and `DEVELOP` are all disabled).
 
-### Linux (Debug Disabled)
+### Linux
 
 ```bash
 git clone --recursive -b rollback-nettest https://github.com/Azur1200/blankart-network-experiment.git
 cd blankart-network-experiment
-mkdir build && cd build
-cmake .. \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DSRB2_CONFIG_DEBUGMODE=OFF \
-  -DSRB2_CONFIG_MOBJCONSISTANCY=OFF \
-  -DSRB2_CONFIG_PACKETDROP=OFF \
-  -DSRB2_CONFIG_ZDEBUG=OFF \
-  -DSRB2_CONFIG_DEV_BUILD=OFF
+mkdir build
+cd build
+cmake ..
 make -j$(nproc)
 ```
 
 The compiled executable will be placed in `build/bin/`.
 
-### Windows MSYS2 (Debug Disabled)
+### Windows MSYS2
 
 Open an **MSYS2 MinGW64** (or **UCRT64**) terminal and run:
 
 ```bash
 git clone --recursive -b rollback-nettest https://github.com/Azur1200/blankart-network-experiment.git
 cd blankart-network-experiment
-mkdir build && cd build
-cmake -G "MSYS Makefiles" .. \
-  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DSRB2_CONFIG_DEBUGMODE=OFF \
-  -DSRB2_CONFIG_MOBJCONSISTANCY=OFF \
-  -DSRB2_CONFIG_PACKETDROP=OFF \
-  -DSRB2_CONFIG_ZDEBUG=OFF \
-  -DSRB2_CONFIG_DEV_BUILD=OFF
+mkdir build
+cd build
+cmake -G "MSYS Makefiles" .. -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 make -j$(nproc)
 ```
 
@@ -131,7 +124,7 @@ The compiled `.exe` will be placed in `build/bin/`.
 
 ---
 
-## Compiling the Normal Client (with debug Enabled)
+## Compiling(Debug Enabled)
 
 Use this build for **testing, crash reporting, and network debugging**. Turning on `SRB2_CONFIG_DEBUGMODE=ON` enables `_DEBUG`, `ZDEBUG` (memory checks), `PARANOIA` & `RANGECHECK` (extra safety assertions), and `PACKETDROP` (unlocking packet-loss simulation commands like `drop` and `droprate`, plus `causecfail` and other debug tools).
 
@@ -146,10 +139,9 @@ Use this build for **testing, crash reporting, and network debugging**. Turning 
 ```bash
 git clone --recursive -b rollback-nettest https://github.com/Azur1200/blankart-network-experiment.git
 cd blankart-network-experiment
-mkdir build-debug && cd build-debug
-cmake .. \
-  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DSRB2_CONFIG_DEBUGMODE=ON
+mkdir build-debug
+cd build-debug
+cmake .. -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSRB2_CONFIG_DEBUGMODE=ON
 make -j$(nproc)
 ```
 
@@ -162,11 +154,9 @@ Open an **MSYS2 MinGW64** (or **UCRT64**) terminal and run:
 ```bash
 git clone --recursive -b rollback-nettest https://github.com/Azur1200/blankart-network-experiment.git
 cd blankart-network-experiment
-mkdir build-debug && cd build-debug
-cmake -G "MSYS Makefiles" .. \
-  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DSRB2_CONFIG_DEBUGMODE=ON
+mkdir build-debug
+cd build-debug
+cmake -G "MSYS Makefiles" .. -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSRB2_CONFIG_DEBUGMODE=ON
 make -j$(nproc)
 ```
 
