@@ -1,94 +1,190 @@
-# BlanKart
+# BlanKart — Network Experiment
 
-BlanKart is a major modification of an in development version of SRB2Kart v2 to make it closer to SRB2Kart gameplay while adding new features, and techincal improvements.
+An experimental fork of **BlanKart** focused on making online racing feel instant and responsive even at higher ping, while keeping the server in full control of fairness and race results.
 
-If you're interested in helping out, theres a matrix room located [here](https://matrix.to/#/#blankart:matrix.org)!
+---
 
-# Notice
+## Contents
 
-This is still in active development and things are going to change. If you find any bugs besure to report to the [issue tracker](https://codeberg.org/NepDisk/blankart/issues)!
 
-## Techincal Features
-- Entire refactorings of internal systems such as the items, the menus, the demos and many more for easier maintainability.
-- Full Support for UDMF, Terrain, Bots, ACS, Waypoints and many other technical features backported from Ring Racers. Also includes some extensions to these features such as bot drifting, new terrain effects and map header toggles.
-- Ring Racers' software renderer and its multithreading as a base for the software renderer with many additions ported from SRB2Kart Saturn and SRB2Classic.
-- Improved OpenGL Renderer based on some changes from SRB2Kart Saturn and various other SRB2 builds with support for features such as palette rendering, support for portals and improved geometry pre-processing.
-- Native support for both SRB2Kart and Ring Racers custom skins and followers.
-- Backwards compatiblity with most SRB2Kart maps, assets* and scripts\*.
-- A map patching system to allow custom map things to be patched onto maps. Useful for adding rings, waypoints and other objects to existing maps.
-- Support for many SRB2Kart v1 custom client extensions from Saturn and other kart clients such as vote themes.
-- Better Lua and SOC exposure for things such as adding custom boosts, custom boost chains, custom items+item odds, custom menus, and many more things.
-- More Lua hooks for ease of scripting.
-- Most features from SRB2Kart Saturn.
-- New gameplay features that can be toggled such as Retooled Rings, New/Alternative Items, 4 tier drifting, stacking+chaining and many more!
-- Many cvars to allow server hosts to tune their own personal settings just right!
-- Proper dedicated server build for easier deployment in server hosting enviroments.
+- [Introduction & Summary of Changes](#introduction-and-summary-of-changes)
+- [Server Commands](#new-commands-and-other-server-client-commands)
+- [Dependencies](#dependencies)
+- [Compiling the Normal Client (Debug Disabled)](#compiling-the-normal-client-debug-disabled)
+  - [Linux (Debug Disabled)](#linux-debug-disabled)
+  - [Windows MSYS2 (Debug Disabled)](#windows-msys2-debug-disabled)
+- [Compiling the Normal Client (Debug Enabled)](#compiling-the-normal-client-debug-enabled)
+  - [Linux (Debug Enabled)](#linux-debug-enabled)
+  - [Windows MSYS2 (Debug Enabled)](#windows-msys2-debug-enabled)
+- [Installing & Running](#installing--running)
+- [Disclaimer](#disclaimer)
 
-*Art assets are remapped from the SRB2Kart v1 palette to the SRB2 2.2 palette automatically based on addon file name. This also affects scripts as well making them run as they would in SRB2Kart v1. Having the K prefix or the .kart extension triggers this. You can also do addfile -c to enable it or addfile -n to disable it.
+---
+
+## Introduction and Summary of Changes
+
+**BlanKart** is a major fork of SRB2Kart that brings modern features like UDMF maps, bots, waypoints, retooled rings, 4-tier drifting, boost stacking/chaining, custom items, and a dedicated server build while keeping classic SRB2Kart racing feel.
+
+In regular BlanKart (and original SRB2Kart), online play uses a classic **lockstep / input-delay** system: every time you steer, drift, or use an item, your game waits for the server to confirm your button press before your kart actually reacts. On a local or very low-ping connection that feels fine, but at medium or high ping your steering and boosts feel heavy and delayed.
+
+**What changed in this Network Experiment:**
+
+- **Instant controls ("0-ping feel"):** While waiting for the server's reply, your computer immediately drives a private local preview of your kart (a "shadow kart") using the exact same BlanKart physics. Steering, drifting, mini-turbos, dash panels, springs, the camera, and your HUD react right away instead of waiting on your ping.
+- **Smooth corrections instead of jarring teleports:** The server is still the official referee so nobody can cheat or desync. Whenever the server confirms an older moment and notices a small difference from your local preview (for example, another racer bumped you or an item hit you), your kart smoothly glides into the official position instead of snapping abruptly.
+- **Built-in packet-loss protection & smaller input packets:** Every time your game sends your current button presses to the server, it quietly attaches compressed backup copies of your last couple of inputs (`cl_netrepeatinput`). If Wi-Fi or the internet drops a packet, the server fills in the missing buttons automatically so your kart does not stall or eat your drift.
+- **Instant sounds & visual feedback without double audio:** Drift spark chimes, dash/sneaker boosts, spring panel bounces, wall/kart bumps, item boxes, self-used items, item hits, and lap crossings trigger right away on your screen — and the engine automatically mutes the late duplicate sound/effect when the server catches up a split-second later.
+- **Nearby racers, hazards & kart effects stay lined up:** Your kart's drift sparks, tire dust, boost flames, and held/orbiting shields move with your predicted kart instead of trailing behind. Nearby rival karts (`cl_movement_extrapplayers`) and thrown items like Orbinauts, Jawz, and Ballhogs (`cl_movement_extrapitems`) are also gently projected forward visually so passing, dodging, and hits match what you see.
+- **Softer online kart bumping (`cl_newcollision`):** A new server option (enabled by default) replaces harsh online bounce-teleports when two karts rub sides with a gentler side-by-side push that feels much cleaner with prediction.
+- **Upgraded ping display & inspection tools:** You can now set `pingmeasurement Both` to see both frame delay and milliseconds (`ms`) on the HUD at the same time, check live netcode stats with `cl_movement_status` or `cl_movement_debug`, and toggle every new netcode feature on or off via console variables (see [servercommands.md](servercommands.md#1-new-netcode-commands--options)).
+
+> **Multiplayer note:** Because this experiment upgrades the network packet format for numbered inputs and server confirmations, players using this build should connect to servers running the same build. Local split-screen falls back cleanly to standard behavior.
+
+---
+
+## New commands and other server/client commands
+
+All of the new commands and existing commands prior the experiment are in [servercommands.md](servercommands.md)
+
+[New Netcode Commands & Options](servercommands.md#1-new-netcode-commands--options)
+[BlanKart Unique Commands & Options](servercommands.md#2-blankart-unique-commands--options)
+[Original SRB2Kart Commands & Options](servercommands.md#3-original-srb2kart-commands--options)
 
 ## Dependencies
-- curl (Linux/OS X only)
-- zlib (Linux/OS X only)
-- libpng (Linux/OS X only)
-- libminiupnpc (Linux/OS X only)
-- libgme (Client only, Linux/OS X only)
-- libopenmpt (Client only, Linux/OS X only)
-- SDL3 (Client only, Linux/OS X only)
-- libsndfile (Client only, Windows/Linux/OS X)
-- OpenAL-Soft (Client only, Linux/OS X only)
-- patch (Client only, Windows Only, MSYS2)
 
-## Compiling
-MSVC is unsupported, so please use GCC, Clang or Zig as your compiler.
+> **Compiler requirement:** **MSVC is not supported.** Please use **GCC**, **Clang**, or **Zig** along with **Git** and **CMake 3.14+**.
 
-### Client
-Linux:
-```
-git clone --recursive https://codeberg.org/NepDisk/blankart.git
-cd blankart
-mkdir build
-cd build
-cmake ..
+### Linux
+
+On Linux, CMake uses your system's installed development libraries by default:
+
+- **Build tools:** `git`, `cmake`, `gcc`/`g++` (or `clang`), and `make` (or `ninja`)
+- **Required core libraries:**
+  - `curl` (libcurl)
+  - `zlib`
+  - `libpng`
+  - `libminiupnpc` (for UPnP port forwarding; can be skipped with `-DSRB2_CONFIG_UPNP=OFF`)
+- **Required client libraries (not needed for dedicated server builds):**
+  - `SDL3`
+  - `libsndfile`
+  - `OpenAL-Soft`
+  - `libopenmpt`
+  - `libgme` (can be skipped with `-DSRB2_CONFIG_USE_GME=OFF`)
+- **Optional:**
+  - `libbacktrace` (for detailed crash backtraces)
+  - `ccache` (speeds up rebuilds)
+
+### Windows (MSYS2)
+
+On Windows, CMake automatically downloads and builds most third-party libraries (SDL3, zlib-ng, libpng, curl, OpenMPT, libgme, OpenAL-Soft, and miniupnpc) internally. You only need an **MSYS2 MinGW64 (or UCRT64)** environment with:
+
+- `git`
+- `cmake`
+- `make` (MSYS Makefiles)
+- MinGW-w64 `gcc` / `g++` (or `clang`)
+- `libsndfile` (e.g., `mingw-w64-x86_64-libsndfile` or `mingw-w64-ucrt-x86_64-libsndfile`)
+- `patch` (MSYS2 `patch` package, used while preparing internal libraries)
+
+---
+
+## Compiling the Normal Client (Debug Disabled)
+
+Use this build for **normal online play and best performance**. It compiles with full optimization (`-O3`), Link-Time Optimization (`LTO`), and **all debug checks, extra logging, and debug-only testing commands turned off** (`_DEBUG`, `ZDEBUG`, `PARANOIA`, `RANGECHECK`, `PACKETDROP`, `MOBJCONSISTANCY`, and `DEVELOP` are all disabled).
+
+### Linux (Debug Disabled)
+
+```bash
+git clone --recursive -b rollback-nettest https://github.com/Azur1200/blankart-network-experiment.git
+cd blankart-network-experiment
+mkdir build && cd build
+cmake .. \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DSRB2_CONFIG_DEBUGMODE=OFF \
+  -DSRB2_CONFIG_MOBJCONSISTANCY=OFF \
+  -DSRB2_CONFIG_PACKETDROP=OFF \
+  -DSRB2_CONFIG_ZDEBUG=OFF \
+  -DSRB2_CONFIG_DEV_BUILD=OFF
 make -j$(nproc)
 ```
 
-Windows MSYS2:
-```
-git clone --recursive https://codeberg.org/NepDisk/blankart.git
-cd blankart
-mkdir build
-cd build
-cmake -G "MSYS Makefiles" .. -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+The compiled executable will be placed in `build/bin/`.
+
+### Windows MSYS2 (Debug Disabled)
+
+Open an **MSYS2 MinGW64** (or **UCRT64**) terminal and run:
+
+```bash
+git clone --recursive -b rollback-nettest https://github.com/Azur1200/blankart-network-experiment.git
+cd blankart-network-experiment
+mkdir build && cd build
+cmake -G "MSYS Makefiles" .. \
+  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DSRB2_CONFIG_DEBUGMODE=OFF \
+  -DSRB2_CONFIG_MOBJCONSISTANCY=OFF \
+  -DSRB2_CONFIG_PACKETDROP=OFF \
+  -DSRB2_CONFIG_ZDEBUG=OFF \
+  -DSRB2_CONFIG_DEV_BUILD=OFF
 make -j$(nproc)
 ```
 
-### Dedicated Server
-Linux:
-```
-git clone --recursive https://codeberg.org/NepDisk/blankart.git
-cd blankart
-mkdir build
-cd build
-cmake .. -DSRB2_CONFIG_DEDICATED=ON
+The compiled `.exe` will be placed in `build/bin/`.
+
+---
+
+## Compiling the Normal Client (with debug Enabled)
+
+Use this build for **testing, crash reporting, and network debugging**. Turning on `SRB2_CONFIG_DEBUGMODE=ON` enables `_DEBUG`, `ZDEBUG` (memory checks), `PARANOIA` & `RANGECHECK` (extra safety assertions), and `PACKETDROP` (unlocking packet-loss simulation commands like `drop` and `droprate`, plus `causecfail` and other debug tools).
+
+- Using `-DCMAKE_BUILD_TYPE=RelWithDebInfo` (shown below) keeps optimization enabled so the game stays smooth and playable while still including debug symbols for crash logs.
+- If you plan to step through code line-by-line in `gdb`, replace `RelWithDebInfo` with `-DCMAKE_BUILD_TYPE=Debug` (unoptimized `-O0 -g`, slower in-game).
+- Optional extra flags you can add if specifically hunting bugs:
+  - `-DSRB2_CONFIG_DEV_BUILD=ON` — enables developer build features (`DEVELOP`).
+  - `-DSRB2_CONFIG_MOBJCONSISTANCY=ON` — enables heavy per-object network sync checks (`MOBJCONSISTANCY`); only turn this on when diagnosing desyncs, as it adds network/CPU overhead in busy lobbies.
+
+### Linux (Debug Enabled)
+
+```bash
+git clone --recursive -b rollback-nettest https://github.com/Azur1200/blankart-network-experiment.git
+cd blankart-network-experiment
+mkdir build-debug && cd build-debug
+cmake .. \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DSRB2_CONFIG_DEBUGMODE=ON
 make -j$(nproc)
 ```
 
-Windows MSYS2:
-```
-git clone --recursive https://codeberg.org/NepDisk/blankart.git
-cd blankart
-mkdir build
-cd build
-cmake -G "MSYS Makefiles" .. -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DSRB2_CONFIG_DEDICATED=ON
+The compiled executable will be placed in `build-debug/bin/`.
+
+### Windows MSYS2 (Debug Enabled)
+
+Open an **MSYS2 MinGW64** (or **UCRT64**) terminal and run:
+
+```bash
+git clone --recursive -b rollback-nettest https://github.com/Azur1200/blankart-network-experiment.git
+cd blankart-network-experiment
+mkdir build-debug && cd build-debug
+cmake -G "MSYS Makefiles" .. \
+  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DSRB2_CONFIG_DEBUGMODE=ON
 make -j$(nproc)
 ```
 
-## How to install
-- Obtain an executable
-- Grab the assets from a release build or manually build them with the [blankart-assets repo](https://codeberg.org/NepDisk/blankart-assets) 
-- Copy the generated pk3s from the folder `out/` and your compiled executable into a folder with the [SRB2Kart 1.6 assets](https://github.com/STJr/Kart-Public/releases/download/v1.6/AssetsLinuxOnly.zip) (such as an existing install).
+The compiled `.exe` will be placed in `build-debug/bin/`.
 
-# Disclaimer
-BlanKart is in no way affiliated with Kart Krew Dev or Sonic Team Jr. This is just a project meant for fun. If you have any issues report to us not them.
+*(Tip: To build a headless **Dedicated Server** instead of a normal client on either OS, add `-DSRB2_CONFIG_DEDICATED=ON` to the `cmake` command above.)*
 
-We also do not claim ownership of any of SEGA's intellectual property used in BlanKart.
+---
+
+## Installing & Running
+
+1. Obtain or compile a client executable using the steps above.
+2. Grab the BlanKart `.pk3` assets from a BlanKart release or build them from the [blankart-assets repository](https://codeberg.org/NepDisk/blankart-assets).
+3. Copy your compiled executable and the BlanKart `.pk3` files into a folder containing the [SRB2Kart 1.6 base assets](https://github.com/STJr/Kart-Public/releases/download/v1.6/AssetsLinuxOnly.zip) (such as an existing SRB2Kart install).
+4. See [servercommands.md](servercommands.md) for all netcode, BlanKart, and SRB2Kart server/console commands.
+
+---
+
+## Disclaimer
+
+This project is an experimental fork of [BlanKart](https://codeberg.org/NepDisk/blankart) and is in no way affiliated with Kart Krew Dev, Sonic Team Jr., or SEGA. Please report issues specific to this netcode experiment on this repository rather than upstream.
