@@ -433,6 +433,9 @@ dboolean W_ResReadToWadBuffer(FILE* handle, uint8_t** buffer, size_t* filesize)
 		}
 		else
 		{
+			// lets this step ahead of reallocs so we don't do it constantly when using this in a loop
+			// eg. like in W_InitMultipleFiles or whatever the replay stuff does
+			// it's kinda like Unity's memory allocator pre-CoreCLR 😛
 			wadfilebuflen = 2 * newfilesize;
 			uint8_t *temp = realloc(wadfilebuf, wadfilebuflen);
 			if (temp == NULL)
