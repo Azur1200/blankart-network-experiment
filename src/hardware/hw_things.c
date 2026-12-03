@@ -1550,7 +1550,8 @@ void HWR_AddSprites(sector_t *sec)
 		mobj_t *pred_mo = players[consoleplayer].mo;
 		uint32_t att_count, att_i;
 
-		if (CL_PredGetRenderSector() == sec && (!pred_mo->subsector || pred_mo->subsector->sector != sec))
+		if (pred_mo && !P_MobjWasRemoved(pred_mo) && pred_mo->subsector
+			&& CL_PredGetRenderSector() == sec && pred_mo->subsector->sector != sec)
 		{
 			if (!(gl_rendering_skybox && (pred_mo->renderflags & RF_HIDEINSKYBOX)) && R_ThingVisible(pred_mo))
 			{
@@ -1563,7 +1564,8 @@ void HWR_AddSprites(sector_t *sec)
 		{
 			sector_t *vis_sec = NULL;
 			mobj_t *att_mo = CL_PredGetAttachedMobj(att_i, &vis_sec);
-			if (att_mo && vis_sec == sec && (!att_mo->subsector || att_mo->subsector->sector != sec))
+			if (att_mo && !P_MobjWasRemoved(att_mo) && att_mo->subsector
+				&& vis_sec == sec && att_mo->subsector->sector != sec)
 			{
 				if (!(gl_rendering_skybox && (att_mo->renderflags & RF_HIDEINSKYBOX)) && R_ThingVisible(att_mo))
 				{
@@ -1577,7 +1579,8 @@ void HWR_AddSprites(sector_t *sec)
 		{
 			sector_t *vis_sec = NULL;
 			mobj_t *ex_mo = CL_PredGetExtrapItemMobj(att_i, &vis_sec);
-			if (ex_mo && vis_sec == sec && (!ex_mo->subsector || ex_mo->subsector->sector != sec))
+			if (ex_mo && !P_MobjWasRemoved(ex_mo) && ex_mo->subsector
+				&& vis_sec == sec && ex_mo->subsector->sector != sec)
 			{
 				if (!(gl_rendering_skybox && (ex_mo->renderflags & RF_HIDEINSKYBOX)) && R_ThingVisible(ex_mo))
 				{
@@ -1698,7 +1701,7 @@ static void HWR_ProjectSprite(mobj_t *thing)
 	if (G_GamestateUsesLevel() == false)
 		return;
 
-	if (!thing)
+	if (!thing || P_MobjWasRemoved(thing) || !thing->subsector || !thing->subsector->sector)
 		return;
 
 	interptarg = thing;
@@ -2564,7 +2567,7 @@ static void HWR_ProjectPrecipitationSprite(precipmobj_t *thing)
 	unsigned rot = 0;
 	uint8_t flip;
 
-	if (!thing)
+	if (!thing || !thing->subsector || !thing->subsector->sector)
 		return;
 
 	// uncapped/interpolation
@@ -2683,7 +2686,7 @@ void HWR_ProjectBoundingBox(mobj_t *thing)
 	// uncapped/interpolation
 	interpmobjstate_t interp = {0};
 
-	if (!thing)
+	if (!thing || P_MobjWasRemoved(thing) || !thing->subsector || !thing->subsector->sector)
 		return;
 
 	if (!R_ThingBoundingBoxVisible(thing))

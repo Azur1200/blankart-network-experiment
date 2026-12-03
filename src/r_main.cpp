@@ -1627,6 +1627,10 @@ void R_RenderPlayerView(void)
 	// using sky portals on kart maps usually results in pretty bad performance
 	skyVisible = oldsky && skyVisiblePerPlayer[viewssnum];
 
+	// [Netcode] Refresh attached/predicted VFX list BEFORE skybox & main view so skybox never sees stale deleted mobjs
+	if (viewssnum == 0)
+		CL_PredPrepareAttachedFrame();
+
 	PS_START_TIMING(ps_skyboxtime);
 	if (skyVisible)
 	{
@@ -1649,9 +1653,6 @@ void R_RenderPlayerView(void)
 	PS_STOP_TIMING(ps_skyboxtime);
 
 	R_SetupFrame(viewssnum, skybox);
-	// [Netcode] Build the list of effects/items attached to predicted karts once per software frame
-	if (viewssnum == 0)
-		CL_PredPrepareAttachedFrame();
 	skyVisible = false;
 	framecount++;
 	validcount++;

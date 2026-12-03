@@ -225,10 +225,15 @@ static volatile sig_atomic_t g_in_exiting_signal_handler = false;
 
 static void I_PrintSignal(int32_t signal_num, dboolean core_dumped, char *signal_msg);
 
+#if defined (HAVE_LIBBACKTRACE) || (defined (__GLIBC__) && !defined (_WIN32))
+#define HAVE_CRASH_BACKTRACE
 #ifdef HAVE_LIBBACKTRACE
 #include <backtrace.h>
 // TODO - move this to some header file instead
 extern struct backtrace_state *bt_state;
+#else
+#include <execinfo.h>
+#endif
 
 typedef enum {
 	BTCRASH_SIGNAL,
@@ -244,9 +249,23 @@ typedef struct bt_crash_reason_s {
 	} value;
 } bt_crash_reason_t;
 
-#define BT_CRASH_REASON_SIGNAL(num) (bt_crash_reason_t){ .type = BTCRASH_SIGNAL, .value = { .signal = num } }
-#define BT_CRASH_REASON_ERRORMSG(msg) (bt_crash_reason_t){ .type = BTCRASH_ERRORMSG, .value = { .errormsg = msg } }
+static inline bt_crash_reason_t BT_CRASH_REASON_SIGNAL(int32_t num)
+{
+	bt_crash_reason_t r;
+	r.type = BTCRASH_SIGNAL;
+	r.value.signal = num;
+	return r;
+}
 
+static inline bt_crash_reason_t BT_CRASH_REASON_ERRORMSG(const char *msg)
+{
+	bt_crash_reason_t r;
+	r.type = BTCRASH_ERRORMSG;
+	r.value.errormsg = msg;
+	return r;
+}
+
+#ifdef HAVE_LIBBACKTRACE
 typedef struct bt_out_buf_s {
 	dboolean error;
 	char *pos;
@@ -315,6 +334,7 @@ static void bt_error_cb(void *data, const char *msg, int errnum)
 	if (errnum == -1)
 		buf->error = true;
 }
+#endif
 
 static void write_backtrace(bt_crash_reason_t reason)
 {
@@ -325,13 +345,15 @@ static void write_backtrace(bt_crash_reason_t reason)
 	time_t rawtime;
 	struct tm *timeinfo;
 
+#ifdef HAVE_LIBBACKTRACE
 	const size_t BUFSIZE = 8192;
-	char backtrace[BUFSIZE];
-
+	char backtrace_buf[BUFSIZE];
 	bt_out_buf_t buf;
+	backtrace_buf[0] = '\0';
 	buf.error = false;
-	buf.pos = backtrace;
+	buf.pos = backtrace_buf;
 	buf.size = BUFSIZE;
+#endif
 
 	if (!out)
 	{
@@ -384,6 +406,7 @@ static void write_backtrace(bt_crash_reason_t reason)
 
 	fprintf(out, "\nBacktrace:\n");
 
+#ifdef HAVE_LIBBACKTRACE
 	// Try to get full backtrace, it will print files and line numbers
 	backtrace_full(bt_state, 2, bt_full_cb, bt_error_cb, (void*)&buf);
 
@@ -393,7 +416,18 @@ static void write_backtrace(bt_crash_reason_t reason)
 		backtrace_simple(bt_state, 2, bt_simple_cb, NULL, (void*)&buf);
 	}
 
-	fputs(backtrace, out);
+	fputs(backtrace_buf, out);
+#else
+	// Signal-safe glibc fallback when libbacktrace is not installed
+	{
+		void *frames[64];
+		int nframes = backtrace(frames, 64);
+		int skip = (nframes > 2) ? 2 : 0;
+		fflush(out);
+		if (nframes > skip)
+			backtrace_symbols_fd(frames + skip, nframes - skip, fileno(out));
+	}
+#endif
 
 	if (out != stderr)
 	{
@@ -495,7 +529,7 @@ static ATTRNORETURN void signal_handler(int32_t num)
 
 	D_QuitNetGame(); // Fix server freezes
 	CL_AbortDownloadResume();
-#ifdef HAVE_LIBBACKTRACE
+#ifdef HAVE_CRASH_BACKTRACE
 	write_backtrace(BT_CRASH_REASON_SIGNAL(num));
 #endif
 	I_ReportSignal(num, 0);
@@ -897,7 +931,7 @@ static void I_RegisterSignals (void)
 #ifdef NEWSIGNALHANDLER
 static void signal_handler_child(int32_t num)
 {
-#ifdef HAVE_LIBBACKTRACE
+#ifdef HAVE_CRASH_BACKTRACE
 	write_backtrace(BT_CRASH_REASON_SIGNAL(num));
 #endif
 
@@ -1600,7 +1634,7 @@ FUNCIERROR void ATTRNORETURN I_Error(const char *error, ...)
 	I_OutputMsg("\nI_Error(): %s\n", buffer);
 	// ---
 
-#ifdef HAVE_LIBBACKTRACE
+#ifdef HAVE_CRASH_BACKTRACE
 	write_backtrace(BT_CRASH_REASON_ERRORMSG(buffer));
 #endif
 

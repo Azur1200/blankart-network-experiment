@@ -3540,7 +3540,8 @@ void R_AddSprites(sector_t *sec, int32_t lightlevel)
 		mobj_t *pred_mo = players[consoleplayer].mo;
 		uint32_t att_count, att_i;
 
-		if (CL_PredGetRenderSector() == sec && (!pred_mo->subsector || pred_mo->subsector->sector != sec))
+		if (pred_mo && !P_MobjWasRemoved(pred_mo) && pred_mo->subsector
+			&& CL_PredGetRenderSector() == sec && pred_mo->subsector->sector != sec)
 		{
 			if (!(rendering_skybox && (pred_mo->renderflags & RF_HIDEINSKYBOX)) && R_ThingVisible(pred_mo))
 			{
@@ -3553,7 +3554,8 @@ void R_AddSprites(sector_t *sec, int32_t lightlevel)
 		{
 			sector_t *vis_sec = NULL;
 			mobj_t *att_mo = CL_PredGetAttachedMobj(att_i, &vis_sec);
-			if (att_mo && vis_sec == sec && (!att_mo->subsector || att_mo->subsector->sector != sec))
+			if (att_mo && !P_MobjWasRemoved(att_mo) && att_mo->subsector
+				&& vis_sec == sec && att_mo->subsector->sector != sec)
 			{
 				if (!(rendering_skybox && (att_mo->renderflags & RF_HIDEINSKYBOX)) && R_ThingVisible(att_mo))
 				{
@@ -3567,7 +3569,8 @@ void R_AddSprites(sector_t *sec, int32_t lightlevel)
 		{
 			sector_t *vis_sec = NULL;
 			mobj_t *ex_mo = CL_PredGetExtrapItemMobj(att_i, &vis_sec);
-			if (ex_mo && vis_sec == sec && (!ex_mo->subsector || ex_mo->subsector->sector != sec))
+			if (ex_mo && !P_MobjWasRemoved(ex_mo) && ex_mo->subsector
+				&& vis_sec == sec && ex_mo->subsector->sector != sec)
 			{
 				if (!(rendering_skybox && (ex_mo->renderflags & RF_HIDEINSKYBOX)) && R_ThingVisible(ex_mo))
 				{

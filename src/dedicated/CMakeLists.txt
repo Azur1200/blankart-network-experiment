@@ -12,4 +12,6 @@ target_sources(BLANKART PRIVATE
 
 if(${SRB2_HAVE_LIBBACKTRACE})
 	target_link_libraries(BLANKART PRIVATE ${LIBBACKTRACE_LIBRARIES})
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	target_link_options(BLANKART PRIVATE -rdynamic)
 endif()

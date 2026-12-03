@@ -4011,24 +4011,53 @@ void CL_PredNoteExtrapChildBurst(mobj_t *vfx_mo, const mobj_t *extrap_parent)
 		CL_PredRegisterLockedTrail(vfx_mo, dx, dy, dz);
 }
 
-// [Netcode] Immediately evict removed mobjs from client-side visual tables so recycled heap addresses never alias
+static void CL_PredRecordDeadExtrapParent(const mobj_t *mo, fixed_t dx, fixed_t dy, fixed_t dz);
+
+// [Netcode] Immediately evict removed mobjs from EVERY client-side prediction/render table so
+// neither stale subsector=NULL pointers nor recycled heap addresses can ever reach the renderer
 void CL_PredOnMobjRemoved(const mobj_t *mo)
 {
 	int32_t slot;
+	uint32_t i;
 
-	if (!mo)
+	if (!mo || P_IsPredicting())
 		return;
+
+	if (cl_pred.vis_spawn_scope_owner == mo)
+		cl_pred.vis_spawn_scope_owner = NULL;
+
+	if (cl_pred.shadow_itembox_hit == mo)
+		cl_pred.shadow_itembox_hit = NULL;
 
 	if (cl_pred.vis_owner_count > 0)
 	{
+		dboolean rebuilt = false;
 		slot = CL_PredFindVisOwner(mo);
 		if (slot >= 0)
 		{
 			uint32_t last = --cl_pred.vis_owner_count;
 			if ((uint32_t)slot < last)
 				cl_pred.vis_owners[slot] = cl_pred.vis_owners[last];
-			CL_PredRebuildVisOwnerHash();
+			rebuilt = true;
 		}
+		if (mo->type == MT_PLAYER && cl_pred.vis_owner_count > 0)
+		{
+			uint32_t write_i = 0;
+			for (i = 0; i < cl_pred.vis_owner_count; i++)
+			{
+				if (cl_pred.vis_owners[i].owner_mo == mo)
+				{
+					rebuilt = true;
+					continue;
+				}
+				if (write_i != i)
+					cl_pred.vis_owners[write_i] = cl_pred.vis_owners[i];
+				write_i++;
+			}
+			cl_pred.vis_owner_count = write_i;
+		}
+		if (rebuilt)
+			CL_PredRebuildVisOwnerHash();
 	}
 
 	if (cl_pred.locked_trail_count > 0)
@@ -4045,16 +4074,160 @@ void CL_PredOnMobjRemoved(const mobj_t *mo)
 
 	if (cl_pred.unlinked_follower_count > 0)
 	{
-		uint32_t i;
+		uint32_t write_i = 0;
 		for (i = 0; i < cl_pred.unlinked_follower_count; i++)
 		{
-			if (cl_pred.unlinked_followers[i].mo == mo)
+			if (cl_pred.unlinked_followers[i].mo == mo || cl_pred.unlinked_followers[i].owner_mo == mo)
+				continue;
+			if (write_i != i)
+				cl_pred.unlinked_followers[write_i] = cl_pred.unlinked_followers[i];
+			write_i++;
+		}
+		cl_pred.unlinked_follower_count = write_i;
+	}
+
+	if (cl_pred.attached_count > 0)
+	{
+		for (i = 0; i < cl_pred.attached_count; )
+		{
+			if (cl_pred.attached[i].mo == mo)
 			{
-				uint32_t last = --cl_pred.unlinked_follower_count;
+				uint32_t last = --cl_pred.attached_count;
 				if (i < last)
-					cl_pred.unlinked_followers[i] = cl_pred.unlinked_followers[last];
-				break;
+					cl_pred.attached[i] = cl_pred.attached[last];
+				continue;
 			}
+			i++;
+		}
+	}
+
+	if (cl_pred.rival_attached_count > 0)
+	{
+		for (i = 0; i < cl_pred.rival_attached_count; )
+		{
+			if (cl_pred.rival_attached[i].mo == mo)
+			{
+				uint32_t last = --cl_pred.rival_attached_count;
+				if (i < last)
+					cl_pred.rival_attached[i] = cl_pred.rival_attached[last];
+				continue;
+			}
+			i++;
+		}
+	}
+
+	if (cl_pred.extrap_count > 0)
+	{
+		for (i = 0; i < cl_pred.extrap_count; )
+		{
+			if (cl_pred.extrap_items[i].mo == mo)
+			{
+				fixed_t dx = (cl_pred.extrap_items[i].new_x + cl_pred.extrap_items[i].smooth_err_x) - mo->x;
+				fixed_t dy = (cl_pred.extrap_items[i].new_y + cl_pred.extrap_items[i].smooth_err_y) - mo->y;
+				fixed_t dz = (cl_pred.extrap_items[i].new_z + cl_pred.extrap_items[i].smooth_err_z) - mo->z;
+				uint32_t last = --cl_pred.extrap_count;
+				if (dx != 0 || dy != 0 || dz != 0)
+					CL_PredRecordDeadExtrapParent(mo, dx, dy, dz);
+				if (i < last)
+					cl_pred.extrap_items[i] = cl_pred.extrap_items[last];
+				continue;
+			}
+			i++;
+		}
+	}
+
+	if (cl_pred.extrap_child_count > 0)
+	{
+		for (i = 0; i < cl_pred.extrap_child_count; )
+		{
+			if (cl_pred.extrap_children[i].mo == mo || cl_pred.extrap_children[i].parent == mo)
+			{
+				uint32_t last = --cl_pred.extrap_child_count;
+				if (i < last)
+					cl_pred.extrap_children[i] = cl_pred.extrap_children[last];
+				continue;
+			}
+			i++;
+		}
+	}
+
+	if (cl_pred.launch_count > 0)
+	{
+		for (i = 0; i < cl_pred.launch_count; )
+		{
+			if (cl_pred.launch_items[i].mo == mo)
+			{
+				uint32_t last = --cl_pred.launch_count;
+				if (i < last)
+					cl_pred.launch_items[i] = cl_pred.launch_items[last];
+				continue;
+			}
+			i++;
+		}
+	}
+
+	if (cl_pred.extrap_player_count > 0)
+	{
+		for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+		{
+			if (cl_pred.extrap_players[i].active && cl_pred.extrap_players[i].mo == mo)
+			{
+				uint32_t r;
+				cl_pred.extrap_players[i].active = false;
+				cl_pred.extrap_players[i].mo = NULL;
+				if (cl_pred.extrap_player_count > 0)
+					cl_pred.extrap_player_count--;
+				for (r = 0; r < cl_pred.rival_attached_count; )
+				{
+					if (cl_pred.rival_attached[r].rival_slot == (int32_t)i)
+					{
+						uint32_t last = --cl_pred.rival_attached_count;
+						if (r < last)
+							cl_pred.rival_attached[r] = cl_pred.rival_attached[last];
+						continue;
+					}
+					r++;
+				}
+			}
+		}
+	}
+
+	if (cl_pred.near_hazard_count > 0)
+	{
+		for (i = 0; i < cl_pred.near_hazard_count; )
+		{
+			if (cl_pred.near_hazards[i] == mo)
+			{
+				uint32_t last = --cl_pred.near_hazard_count;
+				if (i < last)
+					cl_pred.near_hazards[i] = cl_pred.near_hazards[last];
+				continue;
+			}
+			i++;
+		}
+	}
+
+	if (cl_pred.near_itembox_count > 0)
+	{
+		for (i = 0; i < cl_pred.near_itembox_count; )
+		{
+			if (cl_pred.near_itemboxes[i] == mo)
+			{
+				uint32_t last = --cl_pred.near_itembox_count;
+				if (i < last)
+					cl_pred.near_itemboxes[i] = cl_pred.near_itemboxes[last];
+				continue;
+			}
+			i++;
+		}
+	}
+
+	for (i = 0; i < CLPRED_MAX_BROKEN_BOXES; i++)
+	{
+		if (cl_pred.broken_boxes[i].mo == mo)
+		{
+			cl_pred.broken_boxes[i].mo = NULL;
+			cl_pred.broken_boxes[i].seq = 0;
 		}
 	}
 }
@@ -4890,7 +5063,7 @@ void CL_PredPrepareAttachedFrame(void)
 			continue;
 
 		mo = (mobj_t *)th;
-		if (P_MobjWasRemoved(mo) || mo == pmo)
+		if (P_MobjWasRemoved(mo) || !mo->subsector || mo == pmo)
 			continue;
 
 		// Already pinned to its predicted spawn spot on the track
@@ -5153,11 +5326,15 @@ uint32_t CL_PredGetAttachedCount(void)
 
 mobj_t *CL_PredGetAttachedMobj(uint32_t idx, sector_t **out_sec)
 {
+	mobj_t *mo;
 	if (idx >= cl_pred.attached_count)
+		return NULL;
+	mo = cl_pred.attached[idx].mo;
+	if (!mo || P_MobjWasRemoved(mo) || !mo->subsector)
 		return NULL;
 	if (out_sec)
 		*out_sec = cl_pred.attached[idx].vis_sec;
-	return cl_pred.attached[idx].mo;
+	return mo;
 }
 
 // =========================================================================
@@ -6674,66 +6851,81 @@ uint32_t CL_PredGetExtrapItemCount(void)
 mobj_t *CL_PredGetExtrapItemMobj(uint32_t idx, sector_t **out_sec)
 {
 	uint32_t i;
+	mobj_t *mo = NULL;
+	sector_t *sec = NULL;
 
 	if (idx < cl_pred.extrap_count)
 	{
-		if (out_sec)
-			*out_sec = cl_pred.extrap_items[idx].vis_sec;
-		return cl_pred.extrap_items[idx].mo;
+		mo = cl_pred.extrap_items[idx].mo;
+		sec = cl_pred.extrap_items[idx].vis_sec;
 	}
-	idx -= cl_pred.extrap_count;
-
-	if (idx < cl_pred.extrap_child_count)
+	else
 	{
-		if (out_sec)
-			*out_sec = cl_pred.extrap_children[idx].vis_sec;
-		return cl_pred.extrap_children[idx].mo;
-	}
-	idx -= cl_pred.extrap_child_count;
+		idx -= cl_pred.extrap_count;
 
-	if (idx < cl_pred.locked_trail_count)
-	{
-		if (out_sec)
-			*out_sec = cl_pred.locked_trails[idx].vis_sec;
-		return cl_pred.locked_trails[idx].mo;
-	}
-	idx -= cl_pred.locked_trail_count;
-
-	if (idx < cl_pred.launch_count)
-	{
-		if (out_sec)
-			*out_sec = cl_pred.launch_items[idx].vis_sec;
-		return cl_pred.launch_items[idx].mo;
-	}
-	idx -= cl_pred.launch_count;
-
-	if (idx < cl_pred.extrap_player_count)
-	{
-		uint32_t seen = 0;
-		for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+		if (idx < cl_pred.extrap_child_count)
 		{
-			if (!cl_pred.extrap_players[i].active)
-				continue;
-			if (seen == idx)
-			{
-				if (out_sec)
-					*out_sec = cl_pred.extrap_players[i].vis_sec;
-				return cl_pred.extrap_players[i].mo;
-			}
-			seen++;
+			mo = cl_pred.extrap_children[idx].mo;
+			sec = cl_pred.extrap_children[idx].vis_sec;
 		}
+		else
+		{
+			idx -= cl_pred.extrap_child_count;
+
+			if (idx < cl_pred.locked_trail_count)
+			{
+				mo = cl_pred.locked_trails[idx].mo;
+				sec = cl_pred.locked_trails[idx].vis_sec;
+			}
+			else
+			{
+				idx -= cl_pred.locked_trail_count;
+
+				if (idx < cl_pred.launch_count)
+				{
+					mo = cl_pred.launch_items[idx].mo;
+					sec = cl_pred.launch_items[idx].vis_sec;
+				}
+				else
+				{
+					idx -= cl_pred.launch_count;
+
+					if (idx < cl_pred.extrap_player_count)
+					{
+						uint32_t seen = 0;
+						for (i = 0; i < CLPRED_MAX_EXTRAP_PLAYERS; i++)
+						{
+							if (!cl_pred.extrap_players[i].active)
+								continue;
+							if (seen == idx)
+							{
+								mo = cl_pred.extrap_players[i].mo;
+								sec = cl_pred.extrap_players[i].vis_sec;
+								break;
+							}
+							seen++;
+						}
+					}
+					else
+					{
+						idx -= cl_pred.extrap_player_count;
+
+						if (idx < cl_pred.rival_attached_count)
+						{
+							mo = cl_pred.rival_attached[idx].mo;
+							sec = cl_pred.rival_attached[idx].vis_sec;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if (!mo || P_MobjWasRemoved(mo) || !mo->subsector)
 		return NULL;
-	}
-	idx -= cl_pred.extrap_player_count;
-
-	if (idx < cl_pred.rival_attached_count)
-	{
-		if (out_sec)
-			*out_sec = cl_pred.rival_attached[idx].vis_sec;
-		return cl_pred.rival_attached[idx].mo;
-	}
-
-	return NULL;
+	if (out_sec)
+		*out_sec = sec;
+	return mo;
 }
 
 static void CL_PredDrawTrackedMobjSprite(mobjtype_t type, uint32_t frame_idx,

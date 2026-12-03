@@ -66,7 +66,7 @@ extern char logfilename[1024];
 
 #define BOOTDEVNAG
 
-#if defined (HAVE_LIBBACKTRACE)
+#if defined (HAVE_LIBBACKTRACE) || (defined (__GLIBC__) && !defined (_WIN32))
 #define CRASH_LOGFILE_NAME "blankart-crash-log.txt"
 #elif defined (HAVE_DRMINGW)
 #define CRASH_LOGFILE_NAME "blankart-crash-log.RPT"

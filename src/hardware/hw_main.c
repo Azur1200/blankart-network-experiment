@@ -760,7 +760,11 @@ void HWR_RenderPlayerView(void)
 	}
 
 	if (viewssnum == 0) // Only do it if it's the first screen being rendered
+	{
 		GL_ClearBuffer(true, true, true, &ClearColor); // Clear the Color Buffer, stops HOMs. Also seems to fix the skybox issue on Intel GPUs.
+		// [Netcode] Refresh attached/predicted VFX list BEFORE skybox & main view so skybox never sees stale deleted mobjs
+		CL_PredPrepareAttachedFrame();
+	}
 
 	PS_START_TIMING(ps_skyboxtime);
 	if (skybox) // If there's a skybox and we should be drawing the sky, draw the skybox
@@ -778,9 +782,6 @@ void HWR_RenderPlayerView(void)
 
 	// Reset the shader state.
 	HWR_SetShaderState();
-	// [Netcode] Build the list of effects/items attached to our predicted kart once per OpenGL frame
-	if (viewssnum == 0)
-		CL_PredPrepareAttachedFrame();
 
 	// note: sets viewangle, viewx, viewy, viewz
 	R_SetupFrame(viewssnum, skybox);
