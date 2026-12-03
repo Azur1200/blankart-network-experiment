@@ -12,12 +12,12 @@ An experimental fork of **BlanKart** focused on making online racing feel instan
 
 
 - [Introduction & Summary of Changes](#introduction-and-summary-of-changes)
-- [Server Commands](#new-commands-and-other-server-client-commands)
+- [Server Commands](#new-commands-and-other-serverclient-commands)
 - [Dependencies](#dependencies)
 - [Compiling](#compiling)
-  - [Linux](#linux-debug-disabled)
-  - [Windows MSYS2](#windows-msys2-debug-disabled)
-- [Compiling(Debug Enabled)](#compiling-the-normal-client-debug-enabled)
+  - [Linux](#linux-1)
+  - [Windows MSYS2](#windows-msys2-1)
+- [Compiling (Debug Enabled)](#compilingdebug-enabled)
   - [Linux (Debug Enabled)](#linux-debug-enabled)
   - [Windows MSYS2 (Debug Enabled)](#windows-msys2-debug-enabled)
 - [Installing & Running](#installing--running)
