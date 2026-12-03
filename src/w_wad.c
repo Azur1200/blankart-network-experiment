@@ -1112,6 +1112,10 @@ uint16_t W_InitFile(const char *filename, dboolean mainfile, dboolean startup, d
 	else
 	{
 		important = W_VerifyNMUSbufferlumps(filebuffer, filesize, filename, startup);
+		if ((!startup) && (!important))
+		{
+			G_SetGameModified(true, false);
+		}
 
 		if (important == -1)
 		{
@@ -1281,9 +1285,8 @@ int32_t W_InitMultipleFiles(char **filenames, dboolean addons)
 	// will be realloced as lumps are added
 	for (; *filenames; filenames++)
 	{
-		//todo: re-look at this I messed up here
-		if (addons && !W_VerifyNMUSlumps(*filenames, !addons))
-			G_SetGameModified(true, false);
+		// if (addons && !W_VerifyNMUSlumps(*filenames, !addons))
+		// 	G_SetGameModified(true, false);
 
 		//CONS_Debug(DBG_SETUP, "Loading %s\n", *filenames);
 		rc = W_InitFile(*filenames, !addons, true, false, WC_AUTO);
