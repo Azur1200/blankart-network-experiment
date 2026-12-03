@@ -684,6 +684,8 @@ dboolean CL_LoadServerFiles(void)
 				fileneeded[i].status, s);
 		}
 	}
+	
+	W_ResFreeWadBuffer();
 	return true;
 }
 

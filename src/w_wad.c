@@ -400,6 +400,67 @@ static inline dboolean CheckCompatWad(uint16_t wadnum)
 	return false;
 }
 
+#define RESSIGSIZE (65536)
+
+static uint8_t *wadfilebuf = NULL;
+static size_t wadfilebuflen = 0;
+
+dboolean W_ResReadToWadBuffer(FILE* handle, uint8_t** buffer, size_t* filesize)
+{
+	size_t newfilesize;
+	fseek(handle, 0, SEEK_END);
+	newfilesize = (size_t)(ftell(handle));
+	fseek(handle, 0, SEEK_SET);
+
+	if (!newfilesize)
+	{
+		return false;
+	}
+	
+	if (wadfilebuf == NULL || newfilesize > wadfilebuflen)
+	{
+		if (wadfilebuf == NULL || wadfilebuflen == 0)
+		{
+			if (wadfilebuf != NULL) 
+				free(wadfilebuf);
+
+			wadfilebuflen = newfilesize;
+			wadfilebuf = malloc(wadfilebuflen);
+			if (wadfilebuf == NULL)
+			{
+				I_Error("W_ResReadToWadBuffer: Out of memory reading file!\n");
+			}
+		}
+		else
+		{
+			wadfilebuflen = 2 * newfilesize;
+			uint8_t *temp = realloc(wadfilebuf, wadfilebuflen);
+			if (temp == NULL)
+			{
+				I_Error("W_ResReadToWadBuffer: Out of memory reading file!\n");
+			}
+			wadfilebuf = (uint8_t *)(temp);
+		}
+	}
+	
+	fread(wadfilebuf, newfilesize, 1, handle);
+	*buffer = wadfilebuf;
+	*filesize = newfilesize;
+	return true;
+}
+
+dboolean W_ResFreeWadBuffer()
+{
+	if (wadfilebuf == NULL || wadfilebuflen == 0)
+		return false;
+	
+	free(wadfilebuf);
+	wadfilebuf = NULL;
+	wadfilebuflen = 0;
+
+	return true;
+}
+
 // adapted from the example in xxhash.h
 static uint64_t hashfile(FILE *f)
 {
@@ -415,6 +476,27 @@ static uint64_t hashfile(FILE *f)
 	while ((count = fread(buffer, 1, sizeof(buffer), f)) != 0)
 		XXH3_64bits_update(state, buffer, count);
 
+	return XXH3_64bits_digest(state);
+}
+
+static uint64_t hashbuffer(uint8_t *inbuffer, size_t buffersize)
+{
+	static XXH3_state_t *state;
+	char buffer[4096];
+	size_t count, offset = 0;
+
+	if (!state)
+		state = XXH3_createState();
+
+	XXH3_64bits_reset(state);
+	while (offset < buffersize)
+	{
+		count = min(sizeof(buffer), buffersize - offset);
+		memcpy(buffer, inbuffer + offset, count);
+		XXH3_64bits_update(state, buffer, count);
+
+		offset += count;
+	}
 	return XXH3_64bits_digest(state);
 }
 
@@ -444,6 +526,25 @@ dboolean W_MakeFileHash(const char *filename, dboolean openwad, uint64_t *ret)
 	CONS_Debug(DBG_SETUP, "Hashing file %s\n", filename);
 	*ret = hashfile(fhandle);
 	fclose(fhandle);
+	return true;
+#endif
+}
+
+dboolean W_MakeFileBufferHash(uint8_t *buffer, size_t buffersize, uint64_t *ret)
+{
+#ifdef NOFILEHASH
+	(void)buffer;
+	(void)openwad;
+	*ret = 0;
+	return true;
+#else
+	if (buffer == NULL || (!buffersize))
+	{
+		CONS_Alert(CONS_WARNING, "Could not read file buffer for hashing\n");
+		return false;
+	}
+
+	*ret = hashbuffer(buffer, buffersize);
 	return true;
 #endif
 }
@@ -511,50 +612,50 @@ static lumpinfo_t* ResGetLumpsStandalone (FILE* handle, uint16_t* numlumps, cons
 
 /** Create a lumpinfo_t array for a WAD file.
  */
-static lumpinfo_t* ResGetLumpsWad (FILE* handle, uint16_t* nlmp, const char* filename)
+static lumpinfo_t* ResGetLumpsWadBuffer(uint8_t *filebuf, size_t filesize, uint16_t* nlmp, const char* filename)
 {
 	uint16_t numlumps = *nlmp;
 	lumpinfo_t* lumpinfo;
 	size_t i;
 	int32_t compressed = 0;
 
-	wadinfo_t header;
+	wadinfo_t *header;
 	lumpinfo_t *lump_p;
 	filelump_t *fileinfo;
 	void *fileinfov;
 
 	// read the header
-	if (fread(&header, 1, sizeof header, handle) < sizeof header)
+	header = (wadinfo_t *)filebuf;
+	if (header == NULL)
 	{
-		CONS_Alert(CONS_ERROR, M_GetText("Can't read wad header because %s\n"), M_FileError(handle));
+		CONS_Alert(CONS_ERROR, M_GetText("Can't read wad header\n"));
 		return NULL;
 	}
 
-	if (memcmp(header.identification, "ZWAD", 4) == 0)
+	if (fastncmp(header->identification, "ZWAD", 4))
 		compressed = 1;
-	else if (memcmp(header.identification, "IWAD", 4) != 0
-		&& memcmp(header.identification, "PWAD", 4) != 0
-		&& memcmp(header.identification, "SDLL", 4) != 0)
+	else if (nfastncmp(header->identification, "IWAD", 4) != 0
+		&& nfastncmp(header->identification, "PWAD", 4) != 0
+		&& nfastncmp(header->identification, "SDLL", 4) != 0)
 	{
 		CONS_Alert(CONS_ERROR, M_GetText("Invalid WAD header\n"));
 		return NULL;
 	}
 
-	header.numlumps = LSBF_LONG(header.numlumps);
-	header.infotableofs = LSBF_LONG(header.infotableofs);
+	header->numlumps = LSBF_LONG(header->numlumps);
+	header->infotableofs = LSBF_LONG(header->infotableofs);
 
 	// read wad file directory
-	i = header.numlumps * sizeof (*fileinfo);
+	i = header->numlumps * sizeof (*fileinfo);
 	fileinfov = fileinfo = (filelump_t *)malloc(i);
-	if (fseek(handle, header.infotableofs, SEEK_SET) == -1
-		|| fread(fileinfo, 1, i, handle) < i)
+	if (memcpy(fileinfo, filebuf + header->infotableofs, i) != fileinfo)
 	{
-		CONS_Alert(CONS_ERROR, M_GetText("Corrupt wadfile directory (%s)\n"), M_FileError(handle));
+		CONS_Alert(CONS_ERROR, M_GetText("Corrupt wadfile directory\n"));
 		free(fileinfov);
 		return NULL;
 	}
 
-	numlumps = header.numlumps;
+	numlumps = header->numlumps;
 
 	// fill in lumpinfo for this wad
 	lump_p = lumpinfo = (lumpinfo_t *)Z_Malloc(numlumps * sizeof (*lumpinfo), PU_STATIC, NULL);
@@ -564,18 +665,16 @@ static lumpinfo_t* ResGetLumpsWad (FILE* handle, uint16_t* nlmp, const char* fil
 		lump_p->size = lump_p->disksize = LSBF_LONG(fileinfo->size);
 		if (compressed) // wad is compressed, lump might be
 		{
-			uint32_t realsize = 0;
-			if (fseek(handle, lump_p->position, SEEK_SET)
-				== -1 || fread(&realsize, 1, sizeof realsize,
-				handle) < sizeof realsize)
+			uint32_t *realsize = (uint32_t *)(filebuf + lump_p->position);
+			if ((size_t)(lump_p->position) > filesize)
 			{
-				I_Error("corrupt compressed file: %s; maybe %s", /// \todo Avoid the bailout?
-					filename, M_FileError(handle));
+				I_Error("corrupt compressed file: %s", /// \todo Avoid the bailout?
+					filename);
 			}
-			realsize = LSBF_LONG(realsize);
-			if (realsize != 0)
+			*realsize = LSBF_LONG(*realsize);
+			if (*realsize != 0)
 			{
-				lump_p->size = realsize;
+				lump_p->size = *realsize;
 				lump_p->compression = CM_LZF;
 			}
 			else
@@ -680,6 +779,17 @@ static lumpinfo_t* ResGetLumpsWad (FILE* handle, uint16_t* nlmp, const char* fil
 	return lumpinfo;
 }
 
+static lumpinfo_t* ResGetLumpsWad(FILE* handle, uint16_t* nlmp, const char* filename)
+{
+	uint8_t *filebuf = NULL;
+	size_t filesize;
+	
+	if ((!W_ResReadToWadBuffer(handle, &filebuf, &filesize)) || filebuf == NULL)
+		return NULL;
+
+	return ResGetLumpsWadBuffer(filebuf, filesize, nlmp, filename);
+}
+
 #define EOCD_SIG (0x06054b50)
 #define CENTRAL_SIG (0x02014b50)
 #define LOCAL_SIG (0x04034b50)
@@ -732,40 +842,9 @@ typedef struct zlentry_s
 	uint16_t xtralen;
 } ATTRPACK zlentry_t;
 
-#define RESSIGSIZE (65536)
-
-static uint8_t *zipfilebuf;
-static long zipfilebuflen = 0;
-
-static dboolean ResReadToBuffer(FILE* handle, uint8_t** buffer, long* filesize)
-{
-	fseek(handle, 0, SEEK_END);
-	*filesize = ftell(handle);
-	fseek(handle, 0, SEEK_SET);
-	
-	if (zipfilebuf == NULL || (*filesize) > zipfilebuflen)
-	{
-		if (zipfilebuf != NULL)
-		{
-			free(zipfilebuf);
-		}
-		
-		zipfilebuflen = *filesize;
-		zipfilebuf = malloc(*filesize);
-		if (zipfilebuf == NULL)
-		{
-			I_Error("ResReadToBuffer: Out of memory reading zip file!\n");
-		}
-	}
-	
-	fread(zipfilebuf, zipfilebuflen, 1, handle);
-	*buffer = zipfilebuf;
-	return true;
-}
-
 // https://codeandlife.com/2014/01/01/unzip-library-for-c/#section-1
 // use ResReadToBuffer to load a zip into memory
-static dboolean ResFindSignatureFromBuffer(uint8_t* buffer, zend_t* zend, long* filesize)
+static dboolean ResFindZipSignatureFromBuffer(uint8_t* buffer, zend_t* zend, size_t* filesize)
 {
 	long readbytes, i = 0, bufptr = 0;
 	uint32_t* sig;
@@ -779,6 +858,7 @@ static dboolean ResFindSignatureFromBuffer(uint8_t* buffer, zend_t* zend, long* 
         if((*sig) == EOCD_SIG)
 		{
 			memcpy(zend, buffer + bufptr + i, 22);
+			// apparently there's another check related to the loction of the name info will check
 			return true;
 		}
 	}
@@ -786,8 +866,8 @@ static dboolean ResFindSignatureFromBuffer(uint8_t* buffer, zend_t* zend, long* 
 	return false;
 }
 
-// use ResReadToBuffer to load a zip into memory and ResFindSignatureFromBuffer to find the EOCD
-static dboolean ResGetCentralDirectoryFromBuffer(uint8_t* buffer, zend_t* zend, uint8_t** cdbuf)
+// use ResReadToBuffer to load a zip into memory and ResFindZipSignatureFromBuffer to find the EOCD
+static dboolean ResGetZipCentralDirectoryFromBuffer(uint8_t* buffer, zend_t* zend, uint8_t** cdbuf)
 {
 	// yeah that's it lol
 	*cdbuf = (buffer + zend->cdiroffset);
@@ -796,7 +876,7 @@ static dboolean ResGetCentralDirectoryFromBuffer(uint8_t* buffer, zend_t* zend, 
 
 /** Create a lumpinfo_t array for a PKZip file.
  */
-static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
+static lumpinfo_t* ResGetLumpsFromZipBuffer(uint8_t *filebuf, size_t filesize, uint16_t* nlmp)
 {
 	zend_t zend;
     zentry_t *zentry;
@@ -807,10 +887,9 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 	lumpinfo_t* lump_p;
 	size_t i;
 
-	long filesize = 0;
-	uint8_t *filebuf = NULL, *cdbuf = NULL;
+	uint8_t *cdbuf = NULL;
 
-	if ((!ResReadToBuffer(handle, &filebuf, &filesize)) || filebuf == NULL)
+	if (filebuf == NULL)
 	{
 		CONS_Alert(CONS_ERROR, "Error reading ZIP file\n");
 		return NULL;
@@ -818,16 +897,16 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 
 	// Look for central directory end signature near end of file.
 	// Contains entry number (number of lumps), and central directory start offset.
-	if (!ResFindSignatureFromBuffer(filebuf, &zend, &filesize))
+	if (!ResFindZipSignatureFromBuffer(filebuf, &zend, &filesize))
 	{
 		CONS_Alert(CONS_ERROR, "Missing central directory\n");
 		return NULL;
 	}
 
 	numlumps = zend.entries;
-	if ((!ResGetCentralDirectoryFromBuffer(filebuf, &zend, &cdbuf)) || cdbuf == NULL)
+	if ((!ResGetZipCentralDirectoryFromBuffer(filebuf, &zend, &cdbuf)) || cdbuf == NULL)
 	{
-		CONS_Alert(CONS_ERROR, "Failed to read central directory (%s)\n", M_FileError(handle));
+		CONS_Alert(CONS_ERROR, "Failed to read central directory\n");
 		return NULL;
 	}
 
@@ -935,6 +1014,20 @@ static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
 	return lumpinfo;
 }
 
+static lumpinfo_t* ResGetLumpsZip(FILE* handle, uint16_t* nlmp)
+{
+	size_t filesize = 0;
+	uint8_t *filebuf = NULL;
+
+	if ((!W_ResReadToWadBuffer(handle, &filebuf, &filesize)) || filebuf == NULL)
+	{
+		CONS_Alert(CONS_ERROR, "Error reading ZIP file\n");
+		return NULL;
+	}
+
+	return ResGetLumpsFromZipBuffer(filebuf, filesize, nlmp);
+}
+
 static uint16_t W_InitFileError (const char *filename, dboolean exitworthy)
 {
 	if (exitworthy)
@@ -964,6 +1057,10 @@ static uint16_t W_InitFileError (const char *filename, dboolean exitworthy)
 uint16_t W_InitFile(const char *filename, dboolean mainfile, dboolean startup, dboolean local, wadcompat_t compat)
 {
 	FILE *handle;
+
+	uint8_t *filebuffer;
+	size_t filesize = 0;
+
 	lumpinfo_t *lumpinfo = NULL;
 	wadfile_t *wadfile;
 	restype_t type;
@@ -998,12 +1095,16 @@ uint16_t W_InitFile(const char *filename, dboolean mainfile, dboolean startup, d
 	// open wad file
 	if ((handle = W_OpenWadFile(&filename, true)) == NULL)
 		return W_InitFileError(filename, startup);
+		
+	// load into buffer
+	if (!W_ResReadToWadBuffer(handle, &filebuffer, &filesize) || filebuffer == NULL)
+		return W_InitFileError(filename, startup);
 
 	if (local)
 		important = false;
 	else
 	{
-		important = W_VerifyNMUSlumps(filename, startup);
+		important = W_VerifyNMUSbufferlumps(filebuffer, filesize, filename, startup);
 
 		if (important == -1)
 		{
@@ -1020,7 +1121,7 @@ uint16_t W_InitFile(const char *filename, dboolean mainfile, dboolean startup, d
 	// Let's not add a wad file if the hash matches
 	// the hash of an already added WAD file!
 	//
-	if (!W_MakeFileHash(filename, false, &filehash))
+	if (!W_MakeFileBufferHash(filebuffer, filesize, &filehash))
 		filehash = 0;
 
 	for (size_t i = 0; i < numwadfiles; i++)
@@ -1044,10 +1145,10 @@ uint16_t W_InitFile(const char *filename, dboolean mainfile, dboolean startup, d
 		lumpinfo = ResGetLumpsStandalone(handle, &numlumps, "LUA_INIT");
 		break;
 	case RET_PK3:
-		lumpinfo = ResGetLumpsZip(handle, &numlumps);
+		lumpinfo = ResGetLumpsFromZipBuffer(filebuffer, filesize, &numlumps);
 		break;
 	case RET_WAD:
-		lumpinfo = ResGetLumpsWad(handle, &numlumps, filename);
+		lumpinfo = ResGetLumpsWadBuffer(filebuffer, filesize, &numlumps, filename);
 		break;
 	default:
 		CONS_Alert(CONS_ERROR, "Unsupported file format\n");
@@ -1174,15 +1275,27 @@ int32_t W_InitMultipleFiles(char **filenames, dboolean addons)
 	// will be realloced as lumps are added
 	for (; *filenames; filenames++)
 	{
-		if (addons && !W_VerifyNMUSlumps(*filenames, !addons))
-			G_SetGameModified(true, false);
+		// if (addons && !W_VerifyNMUSlumps(*filenames, !addons))
+		// 	G_SetGameModified(true, false);
 
 		//CONS_Debug(DBG_SETUP, "Loading %s\n", *filenames);
 		rc = W_InitFile(*filenames, !addons, true, false, WC_AUTO);
 		if (rc == INT16_MAX)
-			CONS_Printf(M_GetText("Errors occurred while loading %s; not added.\n"), *filenames);
+		{
+			if (addons)
+			{
+				G_SetGameModified(true, false);
+			}
+			else
+			{
+				CONS_Printf(M_GetText("Errors occurred while loading %s; not added.\n"), *filenames);
+			}
+		}
 		overallrc &= (rc != INT16_MAX) ? 1 : 0;
 	}
+
+	// frees the file buffer allocated in W_InitFile
+	W_ResFreeWadBuffer();
 
 	if (!numwadfiles)
 		I_Error("W_InitMultipleFiles: no files found");
@@ -2448,50 +2561,65 @@ W_VerifyName (const char *name, lumpchecklist_t *checklist, dboolean status)
 	return false;
 }
 
-static int
-W_VerifyWAD (FILE *fp, lumpchecklist_t *checklist, dboolean status)
+static int W_VerifyWADBuffer(uint8_t *filebuf, size_t filesize, lumpchecklist_t *checklist, dboolean status)
 {
 	size_t i;
 
 	// assume wad file
-	wadinfo_t header;
-	filelump_t lumpinfo;
+	wadinfo_t *header;
+	filelump_t *lumpinfo;
 
 	// read the header
-	if (fread(&header, 1, sizeof header, fp) == sizeof header
-			&& header.numlumps < INT16_MAX
-			&& strncmp(header.identification, "ZWAD", 4)
-			&& strncmp(header.identification, "IWAD", 4)
-			&& strncmp(header.identification, "PWAD", 4)
-			&& strncmp(header.identification, "SDLL", 4))
+	header = (wadinfo_t *)filebuf;
+	if (header != NULL
+			&& header->numlumps < INT16_MAX
+			&& nfastncmp(header->identification, "ZWAD", 4)
+			&& nfastncmp(header->identification, "IWAD", 4)
+			&& nfastncmp(header->identification, "PWAD", 4)
+			&& nfastncmp(header->identification, "SDLL", 4))
 	{
 		return true;
 	}
 
-	header.numlumps = LSBF_LONG(header.numlumps);
-	header.infotableofs = LSBF_LONG(header.infotableofs);
+	header->numlumps = LSBF_LONG(header->numlumps);
+	header->infotableofs = LSBF_LONG(header->infotableofs);
 
 	// let seek to the lumpinfo list
-	if (fseek(fp, header.infotableofs, SEEK_SET) == -1)
+	if (header->infotableofs > filesize)
 		return true;
 
-	for (i = 0; i < header.numlumps; i++)
+	for (i = 0; i < header->numlumps; i++)
 	{
 		// fill in lumpinfo for this wad file directory
-		if (fread(&lumpinfo, sizeof (lumpinfo), 1 , fp) != 1)
+		lumpinfo = (filelump_t *)(filebuf + sizeof *header + (i * sizeof *lumpinfo));
+		if (lumpinfo == NULL)
+			return true;
+			
+		lumpinfo->filepos = LSBF_LONG(lumpinfo->filepos);
+		lumpinfo->size = LSBF_LONG(lumpinfo->size);
+
+		if (lumpinfo->filepos + lumpinfo->size >= filesize)
 			return true;
 
-		lumpinfo.filepos = LSBF_LONG(lumpinfo.filepos);
-		lumpinfo.size = LSBF_LONG(lumpinfo.size);
-
-		if (lumpinfo.size == 0)
+		if (lumpinfo->size == 0)
 			continue;
 
-		if (! W_VerifyName(lumpinfo.name, checklist, status))
+		if (!W_VerifyName(lumpinfo->name, checklist, status))
 			return false;
 	}
 
 	return true;
+}
+
+static int W_VerifyWAD(FILE *fp, lumpchecklist_t *checklist, dboolean status)
+{
+	uint8_t *filebuf = NULL;
+	size_t filesize;
+	
+	if ((!W_ResReadToWadBuffer(fp, &filebuf, &filesize)) || filebuf == NULL)
+		return true;
+
+	return W_VerifyWADBuffer(filebuf, filesize, checklist, status);
 }
 
 // List of blacklisted folders to use when checking the PK3
@@ -2507,8 +2635,7 @@ static lumpchecklist_t folderblacklist[] =
 	{NULL, 0},
 };
 
-static int
-W_VerifyPK3 (FILE *fp, lumpchecklist_t *checklist, dboolean status)
+static int W_VerifyPK3Buffer(uint8_t *filebuf, size_t filesize, lumpchecklist_t *checklist, dboolean status)
 {
 	int verified = true;
 
@@ -2516,13 +2643,11 @@ W_VerifyPK3 (FILE *fp, lumpchecklist_t *checklist, dboolean status)
     zentry_t *zentry;
 	zlentry_t *zlentry;
 
-	long filesize;/* size of zip file */
-	long datasize;/* size of data inside zip file */
-
-	uint16_t numlumps;
+	size_t datasize;/* size of data inside zip file */
 	size_t i;
 
-	uint8_t *filebuf = NULL, *cdbuf = NULL;
+	uint16_t numlumps;
+	uint8_t *cdbuf = NULL;
 
 	char lumpname[9];
 
@@ -2531,15 +2656,12 @@ W_VerifyPK3 (FILE *fp, lumpchecklist_t *checklist, dboolean status)
 
 	// Central directory bullshit
 	datasize = sizeof zend;
-	
-	if ((!ResReadToBuffer(fp, &filebuf, &filesize)) || filebuf == NULL)
-		return true;
 
-	if (!ResFindSignatureFromBuffer(filebuf, &zend, &filesize))
+	if (!ResFindZipSignatureFromBuffer(filebuf, &zend, &filesize))
 		return true;
 
 	numlumps = zend.entries;
-	if ((!ResGetCentralDirectoryFromBuffer(filebuf, &zend, &cdbuf)) || cdbuf == NULL)
+	if ((!ResGetZipCentralDirectoryFromBuffer(filebuf, &zend, &cdbuf)) || cdbuf == NULL)
 	{
 		free(cdbuf);
 		return true;
@@ -2636,10 +2758,20 @@ W_VerifyPK3 (FILE *fp, lumpchecklist_t *checklist, dboolean status)
 	}
 }
 
+static int W_VerifyPK3(FILE *fp, lumpchecklist_t *checklist, dboolean status)
+{
+	uint8_t *filebuf = NULL;
+	size_t filesize;
+	
+	if ((!W_ResReadToWadBuffer(fp, &filebuf, &filesize)) || filebuf == NULL)
+		return true;
+
+	return W_VerifyPK3Buffer(filebuf, filesize, checklist, status);
+}
+
 // Note: This never opens lumps themselves and therefore doesn't have to
 // deal with compressed lumps.
-static int W_VerifyFile(const char *filename, lumpchecklist_t *checklist,
-	dboolean status)
+static int W_VerifyFile(const char *filename, lumpchecklist_t *checklist, dboolean status)
 {
 	FILE *handle;
 	int goodfile = false;
@@ -2665,6 +2797,87 @@ static int W_VerifyFile(const char *filename, lumpchecklist_t *checklist,
 	return goodfile;
 }
 
+static int W_VerifyFileBuffer(uint8_t *buffer, size_t buffersize, const char *filename, lumpchecklist_t *checklist,
+	dboolean status)
+{
+	int goodfile = false;
+
+	if (!checklist)
+		I_Error("No checklist for %s\n", filename);
+
+	// check buffer
+	if (buffer == NULL || (!buffersize))
+		return -1;
+
+	if (fasticmp(&filename[strlen(filename) - 4], ".pk3"))
+		goodfile = W_VerifyPK3Buffer(buffer, buffersize, checklist, status);
+	else
+	{
+		// detect wad file by the absence of the other supported extensions
+		if (!fasticmp(&filename[strlen(filename) - 4], ".soc")
+		&& !fasticmp(&filename[strlen(filename) - 4], ".lua"))
+		{
+			goodfile = W_VerifyWADBuffer(buffer, buffersize, checklist, status);
+		}
+	}
+	return goodfile;
+}
+
+static lumpchecklist_t NMUSlist[] =
+{
+	{"D_", 2}, // MIDI music
+	{"O_", 2}, // Digital music
+	{"DS", 2}, // Sound effects
+
+	{"ENDOOM", 6}, // ENDOOM text lump
+	{"PLAYPAL", 7}, // Palette
+	{"COLORMAP", 8}, // Colormap
+	{"PAL", 3}, // Palette changes
+	{"CLM", 3}, // Colormap changes
+	{"TRANS", 5}, // Translucency map
+	{"FADE", 4}, // Fades
+
+	{"CONSBACK", 8}, // Console Background graphic
+
+	{"SAVE", 4}, // Save Select graphics here and below
+	{"BLACXLVL", 8},
+	{"GAMEDONE", 8},
+	{"CONT", 4}, // Continue icons on saves (probably not used anymore)
+	{"STNONEX", 7}, // "X" graphic
+	{"ULTIMATE", 8}, // Ultimate no-save
+
+	{"CRFNT", 5}, // Sonic 1 font changes
+	{"NTFNT", 5}, // Character Select font changes
+	{"NTFNO", 5}, // Character Select font (outline)
+	{"LTFNT", 5}, // Level title font changes
+	{"TTL", 3}, // Act number changes
+	{"STCFN", 5}, // Console font changes
+	{"TNYFN", 5}, // Tiny console font changes
+
+	{"STLIVE", 6}, // Life graphics, background and the "X" that shows under skin's HUDNAME
+	{"CROSHAI", 7}, // First person crosshairs
+	{"INTERSC", 7}, // Default intermission backgrounds (co-op)
+	{"STT", 3}, // Acceptable HUD changes (Score Time Rings)
+	{"YB_", 3}, // Intermission graphics, goes with the above
+	{"M_", 2}, // As does menu stuff
+	{"MKFNT", 5}, // Kart font changes
+	{"K_", 2}, // Kart graphic changes
+	{"MUSICDEF", 8}, // Kart song definitions
+	{"SP_", 3}, // Speedometer changes do not count either.
+	{"SC_", 3}, // Colored speedometer stuff too.
+	{"SPRTINFO", 8}, // Sprite info
+	{"MMAPDOT", 7},  // Minimap Dot
+	{"MMAPHDLT", 8}, // Minimap Headlight
+	{"JOYBCK", 6}, // Joystick graphic
+	{"JOYKNB", 6}, // ^
+	{"JOYSHD", 6}, // ^
+
+#ifdef HWRENDER
+	{"SHADERS", 7},
+	{"SH_", 3},
+#endif
+	{NULL, 0},
+};
 
 /** Checks a wad for lumps other than music and sound.
   * Used during game load to verify music.dta is a good file and during a
@@ -2680,63 +2893,17 @@ static int W_VerifyFile(const char *filename, lumpchecklist_t *checklist,
   */
 int W_VerifyNMUSlumps(const char *filename, dboolean exit_on_error)
 {
-	lumpchecklist_t NMUSlist[] =
-	{
-		{"D_", 2}, // MIDI music
-		{"O_", 2}, // Digital music
-		{"DS", 2}, // Sound effects
-
-		{"ENDOOM", 6}, // ENDOOM text lump
-		{"PLAYPAL", 7}, // Palette
-		{"COLORMAP", 8}, // Colormap
-		{"PAL", 3}, // Palette changes
-		{"CLM", 3}, // Colormap changes
-		{"TRANS", 5}, // Translucency map
-		{"FADE", 4}, // Fades
-
-		{"CONSBACK", 8}, // Console Background graphic
-
-		{"SAVE", 4}, // Save Select graphics here and below
-		{"BLACXLVL", 8},
-		{"GAMEDONE", 8},
-		{"CONT", 4}, // Continue icons on saves (probably not used anymore)
-		{"STNONEX", 7}, // "X" graphic
-		{"ULTIMATE", 8}, // Ultimate no-save
-
-		{"CRFNT", 5}, // Sonic 1 font changes
-		{"NTFNT", 5}, // Character Select font changes
-		{"NTFNO", 5}, // Character Select font (outline)
-		{"LTFNT", 5}, // Level title font changes
-		{"TTL", 3}, // Act number changes
-		{"STCFN", 5}, // Console font changes
-		{"TNYFN", 5}, // Tiny console font changes
-
-		{"STLIVE", 6}, // Life graphics, background and the "X" that shows under skin's HUDNAME
-		{"CROSHAI", 7}, // First person crosshairs
-		{"INTERSC", 7}, // Default intermission backgrounds (co-op)
-		{"STT", 3}, // Acceptable HUD changes (Score Time Rings)
-		{"YB_", 3}, // Intermission graphics, goes with the above
-		{"M_", 2}, // As does menu stuff
-		{"MKFNT", 5}, // Kart font changes
-		{"K_", 2}, // Kart graphic changes
-		{"MUSICDEF", 8}, // Kart song definitions
-		{"SP_", 3}, // Speedometer changes do not count either.
-		{"SC_", 3}, // Colored speedometer stuff too.
-		{"SPRTINFO", 8}, // Sprite info
-		{"MMAPDOT", 7},  // Minimap Dot
-		{"MMAPHDLT", 8}, // Minimap Headlight
-		{"JOYBCK", 6}, // Joystick graphic
-		{"JOYKNB", 6}, // ^
-		{"JOYSHD", 6}, // ^
-
-#ifdef HWRENDER
-		{"SHADERS", 7},
-		{"SH_", 3},
-#endif
-		{NULL, 0},
-	};
-
 	int status = W_VerifyFile(filename, NMUSlist, false);
+
+	if (status == -1)
+		W_InitFileError(filename, exit_on_error);
+
+	return status;
+}
+
+int W_VerifyNMUSbufferlumps(uint8_t *buffer, size_t buffersize, const char *filename, dboolean exit_on_error)
+{
+	int status = W_VerifyFileBuffer(buffer, buffersize, filename, NMUSlist, false);
 
 	if (status == -1)
 		W_InitFileError(filename, exit_on_error);
