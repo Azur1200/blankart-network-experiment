@@ -1105,7 +1105,10 @@ uint16_t W_InitFile(const char *filename, dboolean mainfile, dboolean startup, d
 		
 	// load into buffer
 	if (!W_ResReadToWadBuffer(handle, &filebuffer, &filesize) || filebuffer == NULL)
+	{
+		fclose(handle);
 		return W_InitFileError(filename, startup);
+	}
 
 	if (local)
 		important = false;
