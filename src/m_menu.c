@@ -2542,25 +2542,30 @@ static void handle_dpad(event_t* ev, int32_t device, dboolean keyup)
 {
 	int8_t pid = G_GetDevicePlayer(device);
 
-	if (pid == 0)
+	if (pid == -1)
+		return;
+
+	if (keyboardcontrolled)
 	{
 		switch (ev->data1)
 		{
 			case KEY_UPARROW:
 				menucmd[0].ev_dpad_ud =  keyup ? 0 : -1;
-				return;
+				break;
 			case KEY_DOWNARROW:
 				menucmd[0].ev_dpad_ud = keyup ? 0 : 1;
-				return;
+				break;;
 			case KEY_LEFTARROW:
 				menucmd[0].ev_dpad_lr = keyup ? 0 : -1;
-				return;
+				break;
 			case KEY_RIGHTARROW:
 				menucmd[0].ev_dpad_lr = keyup ? 0 : 1;
-				return;
+				break;
 			default:
 				break;
 		}
+
+		return;
 	}
 
 	switch (ev->data1)
@@ -2586,8 +2591,8 @@ void M_HandleDpadEvent(event_t* ev)
 {
 	int32_t device = ev->device;
 
-	//if (ev->data1 < KEY_JOY1 || ev->data1 >= JOYINPUTEND)
-		//return;
+	if (ev->data1 < 0 || ev->data1 >= JOYINPUTEND)
+		return;
 
 	switch (ev->type)
 	{
@@ -2632,13 +2637,13 @@ void M_UpdateMenuCMD(uint8_t i, dboolean bailrequired)
 
 	if (keyboardcontrolled && i == 0 && (menustack[0] || messagebox.active))
 	{
-		if (menustack[0] && menucmd[i].ev_dpad_ud < 0) { menucmd[i].dpad_ud--; }
+		if (menucmd[i].ev_dpad_ud < 0) { menucmd[i].dpad_ud--; }
 
-		if (menustack[0] && menucmd[i].ev_dpad_ud > 0) { menucmd[i].dpad_ud++; }
+		if (menucmd[i].ev_dpad_ud > 0) { menucmd[i].dpad_ud++; }
 
-		if (menustack[0] && menucmd[i].ev_dpad_lr < 0) { menucmd[i].dpad_lr--; }
+		if (menucmd[i].ev_dpad_lr < 0) { menucmd[i].dpad_lr--; }
 
-		if (menustack[0] && menucmd[i].ev_dpad_lr > 0) { menucmd[i].dpad_lr++; }
+		if (menucmd[i].ev_dpad_lr > 0) { menucmd[i].dpad_lr++; }
 
 		switch (thisMenuKey)
 		{
