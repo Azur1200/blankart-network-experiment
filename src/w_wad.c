@@ -383,7 +383,7 @@ static inline dboolean CheckCompatSkins(uint16_t wadnum)
 // try to figure out if a PK3 file needs compatmode enabled (palette remap)
 static inline dboolean CheckCompatZip(uint16_t wadnum)
 {
-	if (CheckCompatFilename(wadfiles[wadnum]->filename) || CheckCompatSkins(wadnum))
+	if (CheckCompatFilename(wadfiles[wadnum]->filename))
 		return true;
 
 	// assume RR/2.2 for PK3s so basegame assets work
@@ -393,7 +393,7 @@ static inline dboolean CheckCompatZip(uint16_t wadnum)
 // ditto, but for WADs
 static inline dboolean CheckCompatWad(uint16_t wadnum)
 {
-	if (CheckCompatFilename(wadfiles[wadnum]->filename) || CheckCompatSkins(wadnum)
+	if (CheckCompatFilename(wadfiles[wadnum]->filename)
 		|| CheckCompatExtension(wadfiles[wadnum]->filename))
 		return true;
 
@@ -446,7 +446,13 @@ dboolean W_ResReadToWadBuffer(FILE* handle, uint8_t** buffer, size_t* filesize)
 		}
 	}
 	
-	fread(wadfilebuf, newfilesize, 1, handle);
+	if (fread(wadfilebuf, newfilesize, 1, handle) != 1)
+	{
+		*buffer = wadfilebuf;
+		*filesize = newfilesize;
+		return false;
+	}
+
 	*buffer = wadfilebuf;
 	*filesize = newfilesize;
 	return true;
@@ -454,7 +460,7 @@ dboolean W_ResReadToWadBuffer(FILE* handle, uint8_t** buffer, size_t* filesize)
 
 dboolean W_ResFreeWadBuffer()
 {
-	if (wadfilebuf == NULL || wadfilebuflen == 0)
+	if (wadfilebuf == NULL)
 		return false;
 	
 	free(wadfilebuf);
@@ -584,13 +590,11 @@ static restype_t ResourceFileDetect (const char* filename)
 
 /** Create a 1-lump lumpinfo_t for standalone files.
  */
-static lumpinfo_t* ResGetLumpsStandalone (FILE* handle, uint16_t* numlumps, const char* lumpname)
+static lumpinfo_t* ResGetLumpsStandalone (size_t filelen, uint16_t* numlumps, const char* lumpname)
 {
 	lumpinfo_t* lumpinfo = (lumpinfo_t *)Z_Calloc(sizeof (*lumpinfo), PU_STATIC, NULL);
 	lumpinfo->position = 0;
-	fseek(handle, 0, SEEK_END);
-	lumpinfo->size = ftell(handle);
-	fseek(handle, 0, SEEK_SET);
+	lumpinfo->size = filelen;
 	strlcpy(lumpinfo->name, lumpname, sizeof(lumpinfo->name));
 	lumpinfo->namelength = strlen(lumpinfo->name);
 	lumpinfo->hash.name = W_HashLumpName(lumpname, lumpinfo->namelength);
@@ -1142,10 +1146,10 @@ uint16_t W_InitFile(const char *filename, dboolean mainfile, dboolean startup, d
 	switch(type = ResourceFileDetect(filename))
 	{
 	case RET_SOC:
-		lumpinfo = ResGetLumpsStandalone(handle, &numlumps, "OBJCTCFG");
+		lumpinfo = ResGetLumpsStandalone(filesize, &numlumps, "OBJCTCFG");
 		break;
 	case RET_LUA:
-		lumpinfo = ResGetLumpsStandalone(handle, &numlumps, "LUA_INIT");
+		lumpinfo = ResGetLumpsStandalone(filesize, &numlumps, "LUA_INIT");
 		break;
 	case RET_PK3:
 		lumpinfo = ResGetLumpsFromZipBuffer(filebuffer, filesize, &numlumps);
@@ -1179,8 +1183,7 @@ uint16_t W_InitFile(const char *filename, dboolean mainfile, dboolean startup, d
 	wadfile->numlumps = (uint16_t)numlumps;
 	wadfile->lumpinfo = lumpinfo;
 	wadfile->important = important;
-	fseek(handle, 0, SEEK_END);
-	wadfile->filesize = (unsigned)ftell(handle);
+	wadfile->filesize = (uint32_t)filesize;
 	wadfile->type = type;
 	wadfile->startfolders = (FolderCache *)malloc(sizeof(FolderCache));
 	folder_map_init(&wadfile->startfolders->map);
@@ -1278,21 +1281,15 @@ int32_t W_InitMultipleFiles(char **filenames, dboolean addons)
 	// will be realloced as lumps are added
 	for (; *filenames; filenames++)
 	{
-		// if (addons && !W_VerifyNMUSlumps(*filenames, !addons))
-		// 	G_SetGameModified(true, false);
+		//todo: re-look at this I messed up here
+		if (addons && !W_VerifyNMUSlumps(*filenames, !addons))
+			G_SetGameModified(true, false);
 
 		//CONS_Debug(DBG_SETUP, "Loading %s\n", *filenames);
 		rc = W_InitFile(*filenames, !addons, true, false, WC_AUTO);
 		if (rc == INT16_MAX)
 		{
-			if (addons)
-			{
-				G_SetGameModified(true, false);
-			}
-			else
-			{
-				CONS_Printf(M_GetText("Errors occurred while loading %s; not added.\n"), *filenames);
-			}
+			CONS_Printf(M_GetText("Errors occurred while loading %s; not added.\n"), *filenames);
 		}
 		overallrc &= (rc != INT16_MAX) ? 1 : 0;
 	}
