@@ -2231,18 +2231,19 @@ static void R_ProjectSprite(mobj_t *thing)
 		I_Error("R_ProjectSprite: invalid sprite number %d ", thing->sprite);
 #endif
 
-	// [Netcode] Use the predicted kart's animation frame in the software renderer
+	// [Netcode] Use the predicted kart's animation sprite/frame (including Lua mod overrides) in the software renderer
+	spritenum_t use_sprite = thing->sprite;
 	uint8_t use_sprite2 = thing->sprite2;
 	uint32_t use_frame = thing->frame;
 	if (CL_PredShouldRenderMobj(thing))
 	{
-		CL_PredGetRenderSprite(thing, &use_sprite2, &use_frame);
+		CL_PredGetRenderSprite(thing, &use_sprite, &use_sprite2, &use_frame);
 	}
 
 	frame = use_frame&FF_FRAMEMASK;
 
 	//Fab : 02-08-98: 'skin' override spritedef currently used for skin
-	if (thing->skin && thing->sprite == SPR_PLAY)
+	if (thing->skin && use_sprite == SPR_PLAY)
 	{
 		sprdef = &((skin_t *)thing->skin)->sprites[use_sprite2];
 #ifdef ROTSPRITE
@@ -2259,7 +2260,7 @@ static void R_ProjectSprite(mobj_t *thing)
 			frame = thing->frame&FF_FRAMEMASK;
 		}
 	}
-	else if (thing->sprite == SPR_ITEM)
+	else if (use_sprite == SPR_ITEM)
 	{
 		int32_t item = thing->threshold > 0 && thing->threshold < numkartitems ? thing->threshold : 0;
 		dboolean alt = item > 0 && K_IsKartItemAlternate((kartitemtype_e)item);
@@ -2280,15 +2281,15 @@ static void R_ProjectSprite(mobj_t *thing)
 	}
 	else
 	{
-		sprdef = &sprites[thing->sprite];
+		sprdef = &sprites[use_sprite];
 #ifdef ROTSPRITE
-		sprinfo = &spriteinfo[thing->sprite];
+		sprinfo = &spriteinfo[use_sprite];
 #endif
 
 		if (frame >= sprdef->numframes)
 		{
 			CONS_Alert(CONS_ERROR, M_GetText("R_ProjectSprite: invalid sprite frame %s/%s for %s\n"),
-				sizeu1(frame), sizeu2(sprdef->numframes), sprnames[thing->sprite]);
+				sizeu1(frame), sizeu2(sprdef->numframes), sprnames[use_sprite]);
 			if (thing->sprite == thing->state->sprite && thing->frame == thing->state->frame)
 			{
 				thing->state->sprite = states[S_UNKNOWN].sprite;
@@ -2372,7 +2373,7 @@ static void R_ProjectSprite(mobj_t *thing)
 			rollangle = R_GetRollAngle(spriterotangle);
 		}
 
-		rotsprite = Patch_GetRotatedSprite(sprframe, (thing->frame & FF_FRAMEMASK), rot, flip, false, (thing->renderflags2 & RF2_PIVOTATOFFSETS), sprinfo, rollangle);
+		rotsprite = Patch_GetRotatedSprite(sprframe, frame, rot, flip, false, (thing->renderflags2 & RF2_PIVOTATOFFSETS), sprinfo, rollangle);
 
 		if (rotsprite != NULL)
 		{

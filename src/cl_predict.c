@@ -565,13 +565,123 @@ typedef struct cl_pred_pose_s
 	fixed_t crash_zoffset;
 	angle_t angle;
 	angle_t drawangle;
+	angle_t rollangle;
 	angle_t pitch, roll, slopepitch, sloperoll;
+	spritenum_t sprite;
 	uint8_t sprite2;
 	uint32_t frame;
 	uint16_t color;
 	dboolean colorized;
 	subsector_t *subsector;
 } cl_pred_pose_t;
+
+// [Netcode] Before/after Lua snapshots on each confirmed tic so client prediction preserves
+// mod character animations, tilts, colors, speed/boost tweaks, and sudden mod launches
+typedef struct cl_pred_lua_snap_s
+{
+	dboolean pre_valid;
+	dboolean post_nat_valid;
+	dboolean post_luapt_valid;
+	dboolean has_nat_fullbright;
+	dboolean has_afterthink;
+	mobj_t *mo;
+
+	// Captured right before native P_PlayerThink (after Lua PreThinkFrame)
+	fixed_t pre_boostpower, pre_speedboost, pre_accelboost;
+	fixed_t pre_scale;
+	fixed_t pre_momx, pre_momy, pre_momz;
+
+	// Captured right after native P_PlayerThink (before Lua PlayerThink)
+	angle_t nat_drawangle;
+	angle_t nat_rollangle;
+	angle_t nat_pitch, nat_roll;
+	spritenum_t nat_sprite;
+	uint8_t nat_sprite2;
+	uint32_t nat_frame;
+	uint32_t nat_frame_bright;
+	uint16_t nat_color;
+	dboolean nat_colorized;
+	fixed_t nat_spritexscale, nat_spriteyscale;
+	fixed_t nat_spritexoffset, nat_spriteyoffset;
+	fixed_t nat_sprxoff, nat_spryoff, nat_sprzoff;
+	fixed_t nat_boostpower, nat_speedboost, nat_accelboost;
+	fixed_t nat_scale;
+	fixed_t nat_momx, nat_momy, nat_momz;
+	dboolean nat_onground;
+
+	// Captured right after Lua PlayerThink (isolates PlayerThink changes from P_MobjThinker)
+	dboolean luapt_changed_sprite;
+	dboolean luapt_launch;
+
+	// Captured right after P_PlayerAfterThink (after native P_MobjThinker anims/gravity/springs, before ThinkFrame)
+	spritenum_t afterthink_sprite;
+	uint8_t afterthink_sprite2;
+	uint32_t afterthink_frame;
+	fixed_t afterthink_momx, afterthink_momy, afterthink_momz;
+
+	// End-of-previous-tic confirmed state (used to detect temporary PreThinkFrame tweaks & PreThinkFrame launches)
+	dboolean prev_valid;
+	mobj_t *prev_mo;
+	fixed_t prev_post_boostpower, prev_post_speedboost, prev_post_accelboost;
+	fixed_t prev_post_scale;
+	fixed_t prev_post_momx, prev_post_momy, prev_post_momz;
+} cl_pred_lua_snap_t;
+
+typedef struct cl_pred_lua_vis_s
+{
+	dboolean valid;
+	mobj_t *mo;
+
+	// Visual overrides written by BLua mods on the last confirmed tic
+	dboolean has_drawangle_delta;
+	int32_t drawangle_delta;
+	int32_t drawangle_vel;
+	uint8_t spin_streak;
+	dboolean drawangle_airborne;
+
+	dboolean has_rollangle;
+	angle_t rollangle;
+
+	dboolean has_pitch;
+	angle_t pitch;
+	dboolean has_roll;
+	angle_t roll;
+
+	dboolean has_sprite;
+	spritenum_t sprite;
+	uint8_t sprite2;
+	uint32_t frame;
+
+	dboolean has_fullbright;
+	uint32_t frame_bright;
+
+	dboolean has_color;
+	uint16_t color;
+	dboolean has_colorized;
+	dboolean colorized;
+
+	dboolean has_sprscale;
+	fixed_t spritexscale, spriteyscale;
+
+	dboolean has_sproffset;
+	fixed_t spritexoffset, spriteyoffset;
+
+	dboolean has_sprxyzoff;
+	fixed_t sprxoff, spryoff, sprzoff;
+
+	// Physics/boost tweaks written by BLua mods (applied read-only inside shadow lookahead)
+	dboolean has_pre_accelboost;
+	fixed_t pre_accelboost_delta;
+	dboolean has_pre_scale;
+	fixed_t pre_scale_override;
+
+	dboolean has_post_boostpower;
+	fixed_t post_boostpower_delta;
+	dboolean has_post_speedboost;
+	fixed_t post_speedboost_delta;
+	dboolean has_post_accelboost;
+	fixed_t post_accelboost_delta;
+} cl_pred_lua_vis_t;
 
 #define CLPRED_SEQ_SLOTS 4
 
@@ -739,15 +849,16 @@ typedef struct cl_pred_state_s
 	uint32_t attached_count;
 
 	// Nearby moving offensive items extrapolated by RTT (cl_movement_extrapitems)
-#define CLPRED_MAX_EXTRAP_ITEMS    32
-#define CLPRED_MAX_EXTRAP_DEAD     16
-#define CLPRED_MAX_EXTRAP_CHILDREN 160
-#define CLPRED_MAX_LOCKED_TRAILS   256
-#define CLPRED_MAX_LAUNCH_ITEMS    16
-#define CLPRED_MAX_NEAR_BOXES      24
-#define CLPRED_EXTRAP_STEPS        16
-#define CLPRED_MAX_EXTRAP_PLAYERS  12
-#define CLPRED_MAX_RIVAL_ATTACHED  224
+#define CLPRED_MAX_EXTRAP_ITEMS       32
+#define CLPRED_MAX_EXTRAP_DEAD        16
+#define CLPRED_MAX_EXTRAP_CHILDREN    160
+#define CLPRED_MAX_LOCKED_TRAILS      384
+#define CLPRED_MAX_LAUNCH_ITEMS       16
+#define CLPRED_MAX_NEAR_BOXES         24
+#define CLPRED_EXTRAP_STEPS           16
+#define CLPRED_MAX_EXTRAP_PLAYERS     12
+#define CLPRED_MAX_RIVAL_ATTACHED     224
+#define CLPRED_MAX_UNLINKED_FOLLOWERS 32
 	struct
 	{
 		mobj_t *mo;
@@ -835,6 +946,22 @@ typedef struct cl_pred_state_s
 		sector_t *vis_sec;
 	} rival_attached[CLPRED_MAX_RIVAL_ATTACHED];
 	uint32_t rival_attached_count;
+
+	// [Netcode] Per-player Lua visual/boost override tracking & sudden mod-launch catch-up timer
+	cl_pred_lua_snap_t lua_snap[MAXPLAYERS];
+	cl_pred_lua_vis_t lua_vis[MAXPLAYERS];
+	uint8_t fast_catchup_tics;
+
+	// [Netcode] Unlinked persistent visual mod objects (e.g. warning icons teleported onto a kart without setting target)
+	struct
+	{
+		mobj_t *mo;
+		const mobj_t *owner_mo;
+		int32_t rival_slot; // -1 = local player, >=0 = rival slot
+		uint8_t streak;
+		tic_t last_seen_tic;
+	} unlinked_followers[CLPRED_MAX_UNLINKED_FOLLOWERS];
+	uint32_t unlinked_follower_count;
 } cl_pred_state_t;
 
 static cl_pred_state_t cl_pred;
@@ -1003,6 +1130,11 @@ static void CL_PredResetVisualState(void)
 	memset(cl_pred.extrap_players, 0, sizeof(cl_pred.extrap_players));
 	cl_pred.extrap_player_count = 0;
 	cl_pred.rival_attached_count = 0;
+	memset(cl_pred.lua_snap, 0, sizeof(cl_pred.lua_snap));
+	memset(cl_pred.lua_vis, 0, sizeof(cl_pred.lua_vis));
+	cl_pred.fast_catchup_tics = 0;
+	memset(cl_pred.unlinked_followers, 0, sizeof(cl_pred.unlinked_followers));
+	cl_pred.unlinked_follower_count = 0;
 }
 
 void CL_PredResetSession(void)
@@ -1218,6 +1350,477 @@ static void CL_PredDetachShadowMobj(mobj_t *mo, player_t *owner)
 
 static void CL_PredCapturePose(const player_t *p, const mobj_t *mo, cl_pred_pose_t *out);
 
+// =========================================================================
+// [Netcode] BLua mod visual & boost-tweak preservation (100% generic, zero mod hardcoding)
+// Compares each kart right before/after native C physics vs. after all Lua hooks finish:
+//   - Any visual change made by a mod (Acrobatics spin, color flash, trick pose, rollangle,
+//     squash/stretch, offsets) is carried onto the rendered predicted kart (local & rivals).
+//   - Any boost/accel/scale tweak made by a mod (Acrobatics, Frontrun, UniStat, Microbalance)
+//     is mirrored cleanly inside our read-only shadow replay for smoother mod driving.
+//   - Any sudden non-pain velocity launch made by a mod triggers brief crisp visual catch-up.
+// =========================================================================
+
+void CL_PredCapturePreNativePlayer(player_t *player)
+{
+	int32_t pidx;
+	cl_pred_lua_snap_t *snap;
+
+	if (P_IsPredicting() || !client || !netgame || demo.playback || splitscreen
+		|| gamestate != GS_LEVEL || !player || !player->mo || P_MobjWasRemoved(player->mo))
+	{
+		return;
+	}
+
+	pidx = (int32_t)(player - players);
+	if (pidx < 0 || pidx >= MAXPLAYERS)
+		return;
+
+	snap = &cl_pred.lua_snap[pidx];
+	snap->pre_valid = true;
+	snap->mo = player->mo;
+	snap->pre_boostpower = player->boostpower;
+	snap->pre_speedboost = player->speedboost;
+	snap->pre_accelboost = player->accelboost;
+	snap->pre_scale = player->mo->scale;
+	snap->pre_momx = player->mo->momx;
+	snap->pre_momy = player->mo->momy;
+	snap->pre_momz = player->mo->momz;
+}
+
+void CL_PredCapturePostNativePlayer(player_t *player)
+{
+	int32_t pidx;
+	cl_pred_lua_snap_t *snap;
+	const mobj_t *mo;
+
+	if (P_IsPredicting() || !client || !netgame || demo.playback || splitscreen
+		|| gamestate != GS_LEVEL || !player || !player->mo || P_MobjWasRemoved(player->mo))
+	{
+		return;
+	}
+
+	pidx = (int32_t)(player - players);
+	if (pidx < 0 || pidx >= MAXPLAYERS)
+		return;
+
+	mo = player->mo;
+	snap = &cl_pred.lua_snap[pidx];
+	snap->post_nat_valid = true;
+	snap->mo = player->mo;
+	snap->nat_drawangle = player->drawangle;
+	snap->nat_rollangle = mo->rollangle;
+	snap->nat_pitch = mo->pitch;
+	snap->nat_roll = mo->roll;
+	snap->nat_sprite = mo->sprite;
+	snap->nat_sprite2 = mo->sprite2;
+	snap->nat_frame = mo->frame;
+	snap->nat_color = mo->color;
+	snap->nat_colorized = mo->colorized;
+	snap->nat_spritexscale = mo->spritexscale;
+	snap->nat_spriteyscale = mo->spriteyscale;
+	snap->nat_spritexoffset = mo->spritexoffset;
+	snap->nat_spriteyoffset = mo->spriteyoffset;
+	snap->nat_sprxoff = mo->sprxoff;
+	snap->nat_spryoff = mo->spryoff;
+	snap->nat_sprzoff = mo->sprzoff;
+	snap->nat_boostpower = player->boostpower;
+	snap->nat_speedboost = player->speedboost;
+	snap->nat_accelboost = player->accelboost;
+	snap->nat_scale = mo->scale;
+	snap->nat_momx = mo->momx;
+	snap->nat_momy = mo->momy;
+	snap->nat_momz = mo->momz;
+	snap->nat_onground = P_IsObjectOnGround(mo);
+	snap->post_luapt_valid = false;
+	snap->luapt_changed_sprite = false;
+	snap->luapt_launch = false;
+}
+
+void CL_PredCapturePostLuaPlayerThink(player_t *player)
+{
+	int32_t pidx;
+	cl_pred_lua_snap_t *snap;
+	const mobj_t *mo;
+
+	if (P_IsPredicting() || !client || !netgame || demo.playback || splitscreen
+		|| gamestate != GS_LEVEL || !player || !player->mo || P_MobjWasRemoved(player->mo))
+	{
+		return;
+	}
+
+	pidx = (int32_t)(player - players);
+	if (pidx < 0 || pidx >= MAXPLAYERS)
+		return;
+
+	mo = player->mo;
+	snap = &cl_pred.lua_snap[pidx];
+	if (!snap->post_nat_valid || snap->mo != player->mo)
+		return;
+
+	snap->post_luapt_valid = true;
+	snap->luapt_changed_sprite = (mo->sprite != snap->nat_sprite
+		|| mo->sprite2 != snap->nat_sprite2
+		|| (mo->frame & FF_FRAMEMASK) != (snap->nat_frame & FF_FRAMEMASK));
+
+	if (pidx == consoleplayer && !P_PlayerInPain(player))
+	{
+		fixed_t scale = (mo->scale > 0) ? mo->scale : FRACUNIT;
+		fixed_t dv_xy = R_PointToDist2(mo->momx - snap->nat_momx, mo->momy - snap->nat_momy, 0, 0);
+		fixed_t dv_z = abs(mo->momz - snap->nat_momz);
+		snap->luapt_launch = (dv_xy >= FixedMul(10 * FRACUNIT, scale) || dv_z >= FixedMul(8 * FRACUNIT, scale));
+	}
+}
+
+void CL_PredCapturePostFullbrightPlayer(player_t *player)
+{
+	int32_t pidx;
+	cl_pred_lua_snap_t *snap;
+	const mobj_t *mo;
+
+	if (P_IsPredicting() || !client || !netgame || demo.playback || splitscreen
+		|| gamestate != GS_LEVEL || !player || !player->mo || P_MobjWasRemoved(player->mo))
+	{
+		return;
+	}
+
+	pidx = (int32_t)(player - players);
+	if (pidx < 0 || pidx >= MAXPLAYERS)
+		return;
+
+	mo = player->mo;
+	snap = &cl_pred.lua_snap[pidx];
+	if (snap->mo != player->mo)
+		return;
+
+	snap->nat_frame_bright = (mo->frame & FF_BRIGHTMASK);
+	snap->has_nat_fullbright = true;
+	snap->afterthink_sprite = mo->sprite;
+	snap->afterthink_sprite2 = mo->sprite2;
+	snap->afterthink_frame = mo->frame;
+	snap->afterthink_momx = mo->momx;
+	snap->afterthink_momy = mo->momy;
+	snap->afterthink_momz = mo->momz;
+	snap->has_afterthink = true;
+}
+
+void CL_PredFinalizeLuaDeltas(void)
+{
+	int32_t i;
+
+	if (P_IsPredicting() || !client || !netgame || demo.playback || splitscreen
+		|| gamestate != GS_LEVEL)
+	{
+		return;
+	}
+
+	for (i = 0; i < MAXPLAYERS; i++)
+	{
+		cl_pred_lua_snap_t *snap = &cl_pred.lua_snap[i];
+		cl_pred_lua_vis_t *vis = &cl_pred.lua_vis[i];
+		const player_t *p = &players[i];
+		const mobj_t *mo = playeringame[i] ? p->mo : NULL;
+		dboolean prev_had_da, prev_air;
+		int32_t prev_da;
+		uint8_t prev_streak;
+
+		if (!mo || P_MobjWasRemoved(mo) || !snap->post_nat_valid || snap->mo != mo)
+		{
+			memset(vis, 0, sizeof(*vis));
+			snap->pre_valid = false;
+			snap->post_nat_valid = false;
+			snap->post_luapt_valid = false;
+			snap->has_nat_fullbright = false;
+			snap->has_afterthink = false;
+			snap->prev_valid = false;
+			continue;
+		}
+
+		prev_had_da = (vis->valid && vis->mo == mo && vis->has_drawangle_delta);
+		prev_da = vis->drawangle_delta;
+		prev_streak = vis->spin_streak;
+		prev_air = vis->drawangle_airborne;
+
+		memset(vis, 0, sizeof(*vis));
+		vis->valid = true;
+		vis->mo = p->mo;
+
+		// 1. Kart spin / yaw visual override (e.g. Acrobatics trick spinning)
+		{
+			int32_t da_delta = (int32_t)(p->drawangle - snap->nat_drawangle);
+			if (da_delta != 0)
+			{
+				vis->has_drawangle_delta = true;
+				vis->drawangle_delta = da_delta;
+				if (prev_had_da)
+				{
+					vis->drawangle_vel = (int32_t)((uint32_t)da_delta - (uint32_t)prev_da);
+					vis->spin_streak = (prev_streak < 255) ? (uint8_t)(prev_streak + 1) : 255;
+					vis->drawangle_airborne = prev_air || !snap->nat_onground;
+				}
+				else
+				{
+					vis->drawangle_vel = 0;
+					vis->spin_streak = 1;
+					vis->drawangle_airborne = !snap->nat_onground;
+				}
+			}
+		}
+
+		// 2. Roll/tilt/pitch visual overrides (e.g. MiniTech, barrel-roll & flip mods)
+		if (mo->rollangle != snap->nat_rollangle)
+		{
+			vis->has_rollangle = true;
+			vis->rollangle = mo->rollangle;
+		}
+		if (mo->pitch != snap->nat_pitch)
+		{
+			vis->has_pitch = true;
+			vis->pitch = mo->pitch;
+		}
+		if (mo->roll != snap->nat_roll)
+		{
+			vis->has_roll = true;
+			vis->roll = mo->roll;
+		}
+
+		// 3. Sprite / animation frame / fullbright overrides (only when Lua PlayerThink/ThinkFrame/PostThinkFrame changed them,
+		// NOT when native P_MobjThinker merely ticked the normal driving animation frame!)
+		{
+			dboolean tf_changed = snap->has_afterthink
+				&& (mo->sprite != snap->afterthink_sprite
+					|| mo->sprite2 != snap->afterthink_sprite2
+					|| (mo->frame & FF_FRAMEMASK) != (snap->afterthink_frame & FF_FRAMEMASK));
+			if (snap->luapt_changed_sprite || tf_changed)
+			{
+				vis->has_sprite = true;
+				vis->sprite = mo->sprite;
+				vis->sprite2 = mo->sprite2;
+				vis->frame = mo->frame;
+			}
+		}
+		{
+			uint32_t nat_fb = snap->has_nat_fullbright ? snap->nat_frame_bright : (snap->nat_frame & FF_BRIGHTMASK);
+			if ((mo->frame & FF_BRIGHTMASK) != nat_fb)
+			{
+				vis->has_fullbright = true;
+				vis->frame_bright = (mo->frame & FF_BRIGHTMASK);
+			}
+		}
+
+		// 4. Color & colorized flash overrides (e.g. Acrobatics trick sparkles & buff glows)
+		if (mo->color != snap->nat_color)
+		{
+			vis->has_color = true;
+			vis->color = mo->color;
+		}
+		if (mo->colorized != snap->nat_colorized)
+		{
+			vis->has_colorized = true;
+			vis->colorized = mo->colorized;
+		}
+
+		// 5. Squash/stretch & sprite offset overrides
+		if (mo->spritexscale != snap->nat_spritexscale || mo->spriteyscale != snap->nat_spriteyscale)
+		{
+			vis->has_sprscale = true;
+			vis->spritexscale = mo->spritexscale;
+			vis->spriteyscale = mo->spriteyscale;
+		}
+		if (mo->spritexoffset != snap->nat_spritexoffset || mo->spriteyoffset != snap->nat_spriteyoffset)
+		{
+			vis->has_sproffset = true;
+			vis->spritexoffset = mo->spritexoffset;
+			vis->spriteyoffset = mo->spriteyoffset;
+		}
+		if (mo->sprxoff != snap->nat_sprxoff || mo->spryoff != snap->nat_spryoff || mo->sprzoff != snap->nat_sprzoff)
+		{
+			vis->has_sprxyzoff = true;
+			vis->sprxoff = mo->sprxoff;
+			vis->spryoff = mo->spryoff;
+			vis->sprzoff = mo->sprzoff;
+		}
+
+		// 6. Temporary PreThinkFrame physics tweaks (e.g. UniStat accelboost, Microbalance Grow scale)
+		if (snap->pre_valid && snap->prev_valid && snap->prev_mo == mo)
+		{
+			fixed_t pre_acc_d = snap->pre_accelboost - snap->prev_post_accelboost;
+			if (pre_acc_d != 0)
+			{
+				vis->has_pre_accelboost = true;
+				vis->pre_accelboost_delta = CLAMP(pre_acc_d, -2 * FRACUNIT, 4 * FRACUNIT);
+			}
+
+			if (snap->pre_scale != snap->prev_post_scale
+				&& snap->pre_scale > 0
+				&& snap->nat_scale == snap->pre_scale
+				&& mo->scale != snap->pre_scale)
+			{
+				vis->has_pre_scale = true;
+				vis->pre_scale_override = snap->pre_scale;
+			}
+		}
+
+		// 7. Post-native Lua boost tweaks (e.g. Acrobatics trickboost/augment, Frontrun comeback)
+		{
+			fixed_t post_bp_d = p->boostpower - snap->nat_boostpower;
+			fixed_t post_sb_d = p->speedboost - snap->nat_speedboost;
+			fixed_t post_ab_d = p->accelboost - snap->nat_accelboost;
+
+			if (post_bp_d != 0)
+			{
+				vis->has_post_boostpower = true;
+				vis->post_boostpower_delta = CLAMP(post_bp_d, -(FRACUNIT >> 1), 2 * FRACUNIT);
+			}
+			if (post_sb_d != 0)
+			{
+				vis->has_post_speedboost = true;
+				vis->post_speedboost_delta = CLAMP(post_sb_d, -(FRACUNIT >> 1), 2 * FRACUNIT);
+			}
+			if (post_ab_d != 0)
+			{
+				vis->has_post_accelboost = true;
+				vis->post_accelboost_delta = CLAMP(post_ab_d, -2 * FRACUNIT, 4 * FRACUNIT);
+			}
+		}
+
+		// 8. Sudden Lua velocity launch/jump detection (PreThinkFrame, PlayerThink, ThinkFrame, or PostThinkFrame)
+		// Only compares exact Lua hook boundaries so native gravity, friction, and springs never false-trigger
+		if (i == consoleplayer && !P_PlayerInPain(p))
+		{
+			fixed_t scale = (mo->scale > 0) ? mo->scale : FRACUNIT;
+			fixed_t thresh_xy = FixedMul(10 * FRACUNIT, scale);
+			fixed_t thresh_z = FixedMul(8 * FRACUNIT, scale);
+			dboolean lua_launched = snap->luapt_launch;
+
+			if (!lua_launched && snap->pre_valid && snap->prev_valid && snap->prev_mo == mo)
+			{
+				fixed_t dv_xy = R_PointToDist2(snap->pre_momx - snap->prev_post_momx, snap->pre_momy - snap->prev_post_momy, 0, 0);
+				fixed_t dv_z = abs(snap->pre_momz - snap->prev_post_momz);
+				if (dv_xy >= thresh_xy || dv_z >= thresh_z)
+					lua_launched = true;
+			}
+			if (!lua_launched && snap->has_afterthink)
+			{
+				fixed_t dv_xy = R_PointToDist2(mo->momx - snap->afterthink_momx, mo->momy - snap->afterthink_momy, 0, 0);
+				fixed_t dv_z = abs(mo->momz - snap->afterthink_momz);
+				if (dv_xy >= thresh_xy || dv_z >= thresh_z)
+					lua_launched = true;
+			}
+			if (lua_launched)
+			{
+				cl_pred.fast_catchup_tics = 6;
+			}
+		}
+
+		// Save end-of-tic values for next tic's PreThinkFrame delta check
+		snap->prev_valid = true;
+		snap->prev_mo = p->mo;
+		snap->prev_post_boostpower = p->boostpower;
+		snap->prev_post_speedboost = p->speedboost;
+		snap->prev_post_accelboost = p->accelboost;
+		snap->prev_post_scale = mo->scale;
+		snap->prev_post_momx = mo->momx;
+		snap->prev_post_momy = mo->momy;
+		snap->prev_post_momz = mo->momz;
+		snap->pre_valid = false;
+		snap->post_nat_valid = false;
+		snap->post_luapt_valid = false;
+		snap->has_nat_fullbright = false;
+		snap->has_afterthink = false;
+	}
+}
+
+// [Netcode] Layer any Lua-modified kart visuals (spins, colors, poses, tilts, squash/stretch)
+// back onto a predicted pose so native C shadow replay never erases mod animations
+static void CL_PredApplyLuaVisualOverrides(
+	int32_t pidx,
+	const player_t *conf_p,
+	const player_t *shadow_p,
+	const mobj_t *shadow_mo,
+	uint32_t lead_tics,
+	cl_pred_pose_t *pose)
+{
+	const cl_pred_lua_vis_t *vis;
+	dboolean fresh_native_pain, fresh_native_pogo, fresh_native_color;
+
+	if (!pose || !pose->valid || pidx < 0 || pidx >= MAXPLAYERS
+		|| !conf_p || !conf_p->mo || !shadow_p || !shadow_mo)
+	{
+		return;
+	}
+
+	vis = &cl_pred.lua_vis[pidx];
+	if (!vis->valid || vis->mo != conf_p->mo)
+		return;
+
+	// If the predicted shadow kart freshly entered a native override state, let native C win immediately
+	fresh_native_pain = (P_PlayerInPain(shadow_p) && !P_PlayerInPain(conf_p));
+	fresh_native_pogo = (shadow_p->pogospring != 0 && conf_p->pogospring == 0);
+	fresh_native_color = ((shadow_p->invincibilitytimer && !conf_p->invincibilitytimer)
+		|| (shadow_p->growshrinktimer != 0 && conf_p->growshrinktimer == 0)
+		|| (shadow_p->ringboost && !conf_p->ringboost));
+
+	// Spin / yaw visual override + smooth spin catch-up + instant landing stop for airborne spins
+	if (vis->has_drawangle_delta && !fresh_native_pain && !fresh_native_pogo)
+	{
+		dboolean landed_early = (vis->drawangle_airborne && P_IsObjectOnGround(shadow_mo));
+		if (!landed_early)
+		{
+			int32_t delta = vis->drawangle_delta;
+			if (vis->spin_streak >= 2 && vis->drawangle_vel != 0
+				&& abs(vis->drawangle_vel) <= (int32_t)ANGLE_90 && lead_tics > 0)
+			{
+				uint32_t clamp_lead = min(lead_tics, 6u);
+				delta += (int32_t)((int64_t)vis->drawangle_vel * (int64_t)clamp_lead);
+			}
+			pose->drawangle += (angle_t)delta;
+		}
+	}
+
+	if (vis->has_rollangle && !fresh_native_pain)
+		pose->rollangle = vis->rollangle;
+	if (vis->has_pitch && !fresh_native_pain)
+		pose->pitch = vis->pitch;
+	if (vis->has_roll && !fresh_native_pain)
+		pose->roll = vis->roll;
+
+	if (vis->has_sprite && !fresh_native_pain)
+	{
+		pose->sprite = vis->sprite;
+		pose->sprite2 = vis->sprite2;
+		pose->frame = (pose->frame & ~FF_FRAMEMASK) | (vis->frame & FF_FRAMEMASK);
+	}
+	if (vis->has_fullbright && !fresh_native_color)
+	{
+		pose->frame = (pose->frame & ~FF_BRIGHTMASK) | (vis->frame_bright & FF_BRIGHTMASK);
+	}
+
+	if (!fresh_native_color)
+	{
+		if (vis->has_color)
+			pose->color = vis->color;
+		if (vis->has_colorized)
+			pose->colorized = vis->colorized;
+	}
+
+	if (vis->has_sprscale && !fresh_native_pain)
+	{
+		pose->spritexscale = vis->spritexscale;
+		pose->spriteyscale = vis->spriteyscale;
+	}
+	if (vis->has_sproffset)
+	{
+		pose->spritexoffset = vis->spritexoffset;
+		pose->spriteyoffset = vis->spriteyoffset;
+	}
+	if (vis->has_sprxyzoff)
+	{
+		pose->sprxoff = vis->sprxoff;
+		pose->spryoff = vis->spryoff;
+		pose->sprzoff = vis->sprzoff;
+	}
+}
+
 // [Netcode] Core shadow simulator: temporarily steps our kart forward for N unconfirmed inputs,
 // then restores the real server-confirmed player, RNG, and map globals bit-for-bit
 static void CL_PredReplayOnConsolePlayer(
@@ -1277,6 +1880,11 @@ static void CL_PredReplayOnConsolePlayer(
 	CL_PredDetachShadowMobj(&work_mo, &players[consoleplayer]);
 	players[consoleplayer].mo = &work_mo;
 
+	const cl_pred_lua_vis_t *lvis = (allow_dynamic_extrap
+		&& cl_pred.lua_vis[consoleplayer].valid
+		&& cl_pred.lua_vis[consoleplayer].mo == base_mo)
+		? &cl_pred.lua_vis[consoleplayer] : NULL;
+
 	if (out_recon_pose && recon_steps == 0)
 		CL_PredCapturePose(&players[consoleplayer], &work_mo, out_recon_pose);
 
@@ -1285,14 +1893,53 @@ static void CL_PredReplayOnConsolePlayer(
 		ticcmd_t *pcmd = &players[consoleplayer].cmd;
 		fixed_t prev_x = work_mo.x, prev_y = work_mo.y;
 		uint32_t step_seq = cmd_seqs ? cmd_seqs[k] : 0;
+		fixed_t saved_pre_scale = work_mo.scale;
+		dboolean applied_pre_scale = false;
 		leveltime = start_leveltime + k;
 		cl_pred.recording_step_seq = step_seq;
 
 		*pcmd = cmds[k];
 		pcmd->latency = min(((leveltime & TICCMD_LATENCYMASK) - pcmd->latency) & TICCMD_LATENCYMASK, MAXPREDICTTICS - 1);
 
+		// [Netcode] Mirror temporary PreThinkFrame mod tweaks (e.g. UniStat accelboost, Microbalance Grow scale)
+		if (lvis && !P_PlayerInPain(&players[consoleplayer]))
+		{
+			if (lvis->has_pre_accelboost)
+				players[consoleplayer].accelboost += lvis->pre_accelboost_delta;
+			if (lvis->has_pre_scale && lvis->pre_scale_override > 0 && work_mo.scale > lvis->pre_scale_override)
+			{
+				work_mo.scale = lvis->pre_scale_override;
+				applied_pre_scale = true;
+			}
+		}
+
 		P_PredClearCrossedFinishLines();
 		P_PredPlayerThink(&players[consoleplayer]);
+
+		if (applied_pre_scale)
+			work_mo.scale = saved_pre_scale;
+
+		// [Netcode] Mirror post-native Lua boost tweaks (e.g. Acrobatics, Frontrun) into the next shadow step
+		if (lvis && !P_PlayerInPain(&players[consoleplayer]))
+		{
+			if (lvis->has_post_boostpower)
+			{
+				players[consoleplayer].boostpower += lvis->post_boostpower_delta;
+				if (players[consoleplayer].boostpower < (FRACUNIT >> 2))
+					players[consoleplayer].boostpower = (FRACUNIT >> 2);
+			}
+			if (lvis->has_post_speedboost)
+			{
+				players[consoleplayer].speedboost += lvis->post_speedboost_delta;
+				if (players[consoleplayer].speedboost < 0)
+					players[consoleplayer].speedboost = 0;
+			}
+			if (lvis->has_post_accelboost)
+			{
+				players[consoleplayer].accelboost += lvis->post_accelboost_delta;
+			}
+		}
+
 		P_PredPlayerMobjThink(&work_mo);
 
 		if (allow_dynamic_extrap)
@@ -1335,7 +1982,11 @@ static void CL_PredReplayOnConsolePlayer(
 		players[consoleplayer].oldcmd = *pcmd;
 
 		if (out_recon_pose && (k + 1) == recon_steps)
+		{
 			CL_PredCapturePose(&players[consoleplayer], &work_mo, out_recon_pose);
+			if (allow_dynamic_extrap)
+				CL_PredApplyLuaVisualOverrides(consoleplayer, base_player, &players[consoleplayer], &work_mo, recon_steps, out_recon_pose);
+		}
 	}
 	cl_pred.recording_step_seq = 0;
 
@@ -1401,10 +2052,12 @@ static void CL_PredCapturePose(const player_t *p, const mobj_t *mo, cl_pred_pose
 	out->crash_zoffset = p->crash_zoffset;
 	out->angle = mo->angle;
 	out->drawangle = p->drawangle;
+	out->rollangle = mo->rollangle;
 	out->pitch = mo->pitch;
 	out->roll = mo->roll;
 	out->slopepitch = mo->slopepitch;
 	out->sloperoll = mo->sloperoll;
+	out->sprite = mo->sprite;
 	out->sprite2 = mo->sprite2;
 	out->frame = mo->frame;
 	out->color = mo->color;
@@ -2434,8 +3087,13 @@ void CL_PredOnLocalTic(tic_t realtics)
 	if (do_recon && recon_pose.valid)
 		CL_PredApplyReconcilePose(p, &recon_pose);
 
+	if (cl_pred.fast_catchup_tics > 0)
+		cl_pred.fast_catchup_tics--;
+
 	head_seq = (n > 0) ? cl_pred.queue[n - 1].seq : cl_pred.confirmed_seq;
 	CL_PredCapturePose(&cl_pred.shadow_player, &cl_pred.shadow_mo, &next_pose);
+	if (cl_pred.predicted_tics > 0)
+		CL_PredApplyLuaVisualOverrides(consoleplayer, p, &cl_pred.shadow_player, &cl_pred.shadow_mo, cl_pred.predicted_tics, &next_pose);
 
 	force_snap = (!cl_pred.pose_new.valid
 		|| !cv_cl_movement_smooth.value
@@ -2745,10 +3403,22 @@ void CL_PredUpdateVisualSmoothing(fixed_t deltatics_fixed)
 	if (rate < 1.0)
 		rate = 1.0;
 
-	// 6A: Use a gentler hit-anchor bleed rate during P_PlayerInPain spinouts (~0.35s convergence)
+	// 6A: Use a gentler hit-anchor bleed rate during P_PlayerInPain spinouts (~0.35s convergence),
+	// and briefly speed up catch-up after a sudden non-pain Lua velocity launch/jump (e.g. Acrobatics zip-boost)
 	local_rate = rate;
-	if (playeringame[consoleplayer] && P_PlayerInPain(&players[consoleplayer]) && local_rate > 9.0)
-		local_rate = 9.0;
+	if (playeringame[consoleplayer] && P_PlayerInPain(&players[consoleplayer]))
+	{
+		if (local_rate > 9.0)
+			local_rate = 9.0;
+	}
+	else if (cl_pred.fast_catchup_tics > 0)
+	{
+		double boost_rate = rate * 2.5;
+		if (boost_rate < 42.0)
+			boost_rate = 42.0;
+		if (local_rate < boost_rate)
+			local_rate = boost_rate;
+	}
 
 	if (cl_pred.smooth_err_x || cl_pred.smooth_err_y || cl_pred.smooth_err_z
 		|| cl_pred.smooth_err_angle || cl_pred.smooth_err_drawangle)
@@ -2969,19 +3639,47 @@ void CL_PredGetRenderOffsets(const mobj_t *mobj, fixed_t *sprxoff, fixed_t *spry
 	}
 }
 
-void CL_PredGetRenderSprite(const mobj_t *mobj, uint8_t *out_sprite2, uint32_t *out_frame)
+void CL_PredGetRenderSprite(const mobj_t *mobj, spritenum_t *out_sprite, uint8_t *out_sprite2, uint32_t *out_frame)
 {
 	if (CL_PredShouldRenderMobj(mobj))
 	{
-		*out_sprite2 = cl_pred.pose_new.sprite2;
-		*out_frame = (mobj->frame & ~(FF_FRAMEMASK | FF_BRIGHTMASK))
-			| (cl_pred.pose_new.frame & (FF_FRAMEMASK | FF_BRIGHTMASK));
+		if (out_sprite)
+			*out_sprite = cl_pred.pose_new.sprite;
+		if (out_sprite2)
+			*out_sprite2 = cl_pred.pose_new.sprite2;
+		if (out_frame)
+			*out_frame = (mobj->frame & ~(FF_FRAMEMASK | FF_BRIGHTMASK))
+				| (cl_pred.pose_new.frame & (FF_FRAMEMASK | FF_BRIGHTMASK));
 	}
 	else
 	{
-		*out_sprite2 = mobj->sprite2;
-		*out_frame = mobj->frame;
+		if (out_sprite)
+			*out_sprite = mobj->sprite;
+		if (out_sprite2)
+			*out_sprite2 = mobj->sprite2;
+		if (out_frame)
+			*out_frame = mobj->frame;
 	}
+}
+
+angle_t CL_PredGetRenderRollAngle(const mobj_t *mobj)
+{
+	if (!mobj)
+		return 0;
+
+	if (CL_PredShouldRenderMobj(mobj))
+	{
+		const cl_pred_pose_t *a = cl_pred.pose_old.valid ? &cl_pred.pose_old : &cl_pred.pose_new;
+		const cl_pred_pose_t *b = &cl_pred.pose_new;
+		fixed_t frac = R_GetTimeFrac(RTF_LEVEL);
+		if (frac >= FRACUNIT || a->rollangle == b->rollangle)
+			return b->rollangle;
+		if (frac < 0)
+			frac = 0;
+		return CL_PredLerpAngle(a->rollangle, b->rollangle, frac);
+	}
+
+	return mobj->rollangle;
 }
 
 void CL_PredGetRenderColor(const mobj_t *mobj, uint16_t *out_color, dboolean *out_colorized)
@@ -3110,6 +3808,63 @@ static dboolean CL_PredFindExtrapParentOffset(const mobj_t *parent, fixed_t frac
 	return false;
 }
 
+// [Netcode] True if this object is a purely visual, non-collidable mod effect (custom Lua freeslot,
+// sparkle, thok, or ghost) that is safe to shift visually onto its owning kart
+static dboolean CL_PredIsGenericVisualModMobj(const mobj_t *mobj)
+{
+	if (!mobj || mobj->type == MT_PLAYER)
+		return false;
+
+	if (mobj->flags & (MF_SOLID | MF_SPECIAL | MF_MISSILE | MF_SHOOTABLE
+		| MF_ENEMY | MF_BOSS | MF_SPRING | MF_MONITOR | MF_PUSHABLE | MF_AMBIENT))
+	{
+		return false;
+	}
+
+	return (mobj->type >= MT_FIRSTFREESLOT
+		|| mobj->type == MT_SIGNSPARKLE
+		|| mobj->type == MT_THOK
+		|| mobj->type == MT_GHOST
+		|| mobj->type == MT_SPARK);
+}
+
+static int32_t CL_PredFindLockedTrail(const mobj_t *mo);
+
+static int32_t CL_PredFindUnlinkedFollower(const mobj_t *mo)
+{
+	uint32_t i;
+
+	for (i = 0; i < cl_pred.unlinked_follower_count; i++)
+	{
+		if (cl_pred.unlinked_followers[i].mo == mo)
+			return (int32_t)i;
+	}
+	return -1;
+}
+
+static void CL_PredPruneUnlinkedFollowers(void)
+{
+	uint32_t i, write_i = 0;
+
+	for (i = 0; i < cl_pred.unlinked_follower_count; i++)
+	{
+		mobj_t *mo = cl_pred.unlinked_followers[i].mo;
+		const mobj_t *owner = cl_pred.unlinked_followers[i].owner_mo;
+		if (!mo || P_MobjWasRemoved(mo) || mo->thinker.function == (actionf_p1)P_RemoveThinkerDelayed
+			|| !owner || P_MobjWasRemoved(owner)
+			|| (leveltime > cl_pred.unlinked_followers[i].last_seen_tic + 3))
+		{
+			continue;
+		}
+		if (R_PointToDist2(mo->x, mo->y, owner->x, owner->y) > FixedMul(320 * FRACUNIT, owner->scale > 0 ? owner->scale : FRACUNIT))
+			continue;
+		if (write_i != i)
+			cl_pred.unlinked_followers[write_i] = cl_pred.unlinked_followers[i];
+		write_i++;
+	}
+	cl_pred.unlinked_follower_count = write_i;
+}
+
 static dboolean CL_PredIsKartAttachableType(const mobj_t *mobj)
 {
 	switch (mobj->type)
@@ -3121,7 +3876,7 @@ static dboolean CL_PredIsKartAttachableType(const mobj_t *mobj)
 			// Detach dropped Rocket Sneakers once timer expired so they tumble freely
 			return (mobj->extravalue2 == 0);
 		case MT_THOK:
-			return CL_PredIsKartBoundThokState(mobj);
+			return (CL_PredIsKartBoundThokState(mobj) || CL_PredIsGenericVisualModMobj(mobj));
 		case MT_RING:
 			// Only attach kart-orbiting ring-collect / ring-use animations (leave track rings untouched)
 			return (mobj->extravalue1 > 0);
@@ -3133,6 +3888,7 @@ static dboolean CL_PredIsKartAttachableType(const mobj_t *mobj)
 		case MT_BOOSTSMOKE:
 		case MT_WIPEOUTTRAIL:
 		case MT_SPARKLETRAIL:
+		case MT_SIGNSPARKLE:
 		case MT_WATERZAP:
 		case MT_GHOST:
 		case MT_BRAKEDRIFT:
@@ -3164,24 +3920,28 @@ static dboolean CL_PredIsKartAttachableType(const mobj_t *mobj)
 		case MT_BUBBLESHIELD:
 			return true;
 		default:
-			return false;
+			// [Netcode] Allow any purely visual, non-collidable custom Lua mobj (e.g. auras, cues, sparkles)
+			return CL_PredIsGenericVisualModMobj(mobj);
 	}
 }
 
 static dboolean CL_PredIsOwnedByKart(const mobj_t *mobj, const mobj_t *kmo)
 {
 	dboolean owned = false;
+	dboolean is_mod_vfx;
 
 	if (!mobj || !kmo || mobj == kmo)
 		return false;
+
+	is_mod_vfx = CL_PredIsGenericVisualModMobj(mobj);
 
 	if (mobj->target == kmo)
 	{
 		owned = true;
 	}
-	else if (mobj->type == MT_THOK && mobj->tracer == kmo)
+	else if ((mobj->type == MT_THOK || is_mod_vfx) && mobj->tracer == kmo)
 	{
-		// Attraction dash S_KSPARK1 trail uses tracer to avoid A_LightningFollowPlayer teleport
+		// Attraction dash S_KSPARK1 trail and tracer-linked Lua mod effects
 		owned = true;
 	}
 	else if (mobj->type == MT_KARMAWHEEL)
@@ -3200,9 +3960,10 @@ static dboolean CL_PredIsOwnedByKart(const mobj_t *mobj, const mobj_t *kmo)
 			hops++;
 		}
 	}
-	else if (mobj->target && !P_MobjWasRemoved(mobj->target) && mobj->target->target == kmo)
+	else if (mobj->target && !P_MobjWasRemoved(mobj->target)
+		&& (mobj->target->target == kmo || mobj->target->tracer == kmo))
 	{
-		// 2-hop child overlays & rocket exhaust (MT_ROCKETSNEAKER flames/smoke, MT_EGGMINE_SHIELD face, MT_BUBBLESHIELD cracks)
+		// 2-hop child overlays, rocket exhaust & Lua aura child effects (e.g. aura afterimages)
 		if ((mobj->type == MT_BOOSTFLAME || mobj->type == MT_BOOSTSMOKE) && mobj->target->type == MT_ROCKETSNEAKER)
 		{
 			owned = true;
@@ -3212,15 +3973,36 @@ static dboolean CL_PredIsOwnedByKart(const mobj_t *mobj, const mobj_t *kmo)
 		{
 			owned = true;
 		}
+		else if (is_mod_vfx && CL_PredIsGenericVisualModMobj(mobj->target))
+		{
+			owned = true;
+		}
+	}
+	else if ((is_mod_vfx || mobj->type == MT_OVERLAY) && cl_pred.unlinked_follower_count > 0)
+	{
+		// [Netcode] Unlinked persistent kart followers (e.g. warning icons teleported onto a kart without target)
+		int32_t fslot = CL_PredFindUnlinkedFollower(mobj);
+		if (fslot >= 0 && cl_pred.unlinked_followers[fslot].streak >= 2
+			&& cl_pred.unlinked_followers[fslot].owner_mo == kmo)
+		{
+			owned = true;
+		}
 	}
 
 	if (!owned)
 		return false;
 
-	// Don't swing distant stray dust/fastlines that already drifted far away from the kart
+	// Don't swing distant stray dust/fastlines/mod particles that already drifted far away from the kart
 	if (mobj->type == MT_DRIFTDUST || mobj->type == MT_FASTLINE)
 	{
 		fixed_t maxd = FixedMul(180 * FRACUNIT, kmo->scale);
+		if (R_PointToDist2(mobj->x, mobj->y, kmo->x, kmo->y) > maxd)
+			return false;
+	}
+	else if (mobj->type >= MT_FIRSTFREESLOT || mobj->type == MT_SIGNSPARKLE
+		|| (mobj->type == MT_THOK && !CL_PredIsKartBoundThokState(mobj)))
+	{
+		fixed_t maxd = FixedMul(300 * FRACUNIT, kmo->scale > 0 ? kmo->scale : FRACUNIT);
 		if (R_PointToDist2(mobj->x, mobj->y, kmo->x, kmo->y) > maxd)
 			return false;
 	}
@@ -3243,6 +4025,10 @@ dboolean CL_PredShouldAttachMobj(const mobj_t *mobj)
 	if (!pmo || P_MobjWasRemoved(pmo) || !mobj || P_MobjWasRemoved(mobj) || mobj == pmo)
 		return false;
 
+	// [Netcode] Spawn-locked trails/ghosts/bursts render via locked_trails so they stay pinned on the track
+	if (cl_pred.locked_trail_count > 0 && CL_PredFindLockedTrail(mobj) >= 0)
+		return false;
+
 	if (!CL_PredIsKartAttachableType(mobj))
 		return false;
 
@@ -3260,6 +4046,7 @@ static dboolean CL_PredIsWorldSpaceAttached(const mobj_t *mobj)
 		case MT_KARMAWHEEL:
 		case MT_RING:
 		case MT_SPARKLETRAIL:
+		case MT_SIGNSPARKLE:
 		case MT_FASTDUST:
 		case MT_BOOSTSMOKE:
 		case MT_WIPEOUTTRAIL:
@@ -3271,10 +4058,11 @@ static dboolean CL_PredIsWorldSpaceAttached(const mobj_t *mobj)
 		case MT_PLAYERWANTED:
 			return true;
 		case MT_THOK:
-			// Attraction dash trail (tracer-linked) translates without yaw-whipping
-			return (mobj->target == NULL && mobj->tracer != NULL);
+			// Attraction dash trail and custom Lua thok effects translate without yaw-whipping
+			return ((mobj->target == NULL && mobj->tracer != NULL) || !CL_PredIsKartBoundThokState(mobj));
 		default:
-			return false;
+			// Custom Lua visual mobjs translate in world space so overhead icons, cues, and sparkles never yaw-whip
+			return (mobj->type >= MT_FIRSTFREESLOT);
 	}
 }
 
@@ -3431,8 +4219,12 @@ static void CL_PredPruneLockedTrails(void)
 	for (i = 0; i < cl_pred.locked_trail_count; i++)
 	{
 		mobj_t *mo = cl_pred.locked_trails[i].mo;
+		subsector_t *ss;
 		if (!mo || P_MobjWasRemoved(mo) || mo->thinker.function == (actionf_p1)P_RemoveThinkerDelayed)
 			continue;
+		// Keep render sector fresh for moving pinned bursts (e.g. sparkle rings, speed lines)
+		ss = R_PointInSubsector(mo->x + cl_pred.locked_trails[i].dx, mo->y + cl_pred.locked_trails[i].dy);
+		cl_pred.locked_trails[i].vis_sec = ss ? ss->sector : (mo->subsector ? mo->subsector->sector : NULL);
 		if (write_i != i)
 			cl_pred.locked_trails[write_i] = cl_pred.locked_trails[i];
 		write_i++;
@@ -3489,6 +4281,139 @@ static void CL_PredRegisterLockedTrail(mobj_t *mo, fixed_t dx, fixed_t dy, fixed
 	cl_pred.locked_trails[slot].vis_sec = ss ? ss->sector : (mo->subsector ? mo->subsector->sector : NULL);
 }
 
+// [Netcode] Confirm this kart is strictly the closest active player to an unlinked mod visual effect
+static dboolean CL_PredIsClosestPlayerToMobj(const mobj_t *mo, const mobj_t *kmo, fixed_t kdist)
+{
+	int32_t j;
+
+	for (j = 0; j < MAXPLAYERS; j++)
+	{
+		const mobj_t *omo;
+		if (!playeringame[j] || players[j].spectator)
+			continue;
+		omo = players[j].mo;
+		if (!omo || omo == kmo || P_MobjWasRemoved(omo))
+			continue;
+		if (R_PointToDist2(mo->x, mo->y, omo->x, omo->y) <= kdist)
+			return false;
+	}
+	return true;
+}
+
+// [Netcode] Detect & pin brand-new unlinked mod VFX (e.g. starbursts, speed lines, rings spawned without .target)
+// Requires tight kart proximity PLUS exact-origin OR shared forward motion so track scenery is never grabbed
+static dboolean CL_PredTrySpawnLockUnlinkedKartVFX(mobj_t *mo, const mobj_t *kmo,
+	fixed_t pred_x, fixed_t pred_y, fixed_t pred_z)
+{
+	fixed_t scale, dist_xy, dz;
+	dboolean exact_origin, shared_motion;
+
+	if (!mo || !kmo || mo->mobjlifetime > 2 || mo->target != NULL || mo->tracer != NULL)
+		return false;
+	if (!CL_PredIsGenericVisualModMobj(mo))
+		return false;
+	// Only short-lived VFX (ignore permanent map props that have fuse == 0 and tics == -1)
+	if (mo->fuse == 0 && (mo->tics <= 0 || mo->tics > 3 * TICRATE))
+		return false;
+
+	scale = (kmo->scale > 0) ? kmo->scale : FRACUNIT;
+	dist_xy = R_PointToDist2(mo->x, mo->y, kmo->x, kmo->y);
+	dz = abs(mo->z - kmo->z);
+	if (dist_xy > FixedMul(64 * FRACUNIT, scale) || dz > kmo->height + FixedMul(48 * FRACUNIT, scale))
+		return false;
+
+	exact_origin = (dist_xy <= FixedMul(12 * FRACUNIT, scale) && dz <= kmo->height);
+	shared_motion = false;
+	if (!exact_origin)
+	{
+		fixed_t kspd = R_PointToDist2(kmo->momx, kmo->momy, 0, 0);
+		fixed_t mspd = R_PointToDist2(mo->momx, mo->momy, 0, 0);
+		int64_t dot = (int64_t)mo->momx * (int64_t)kmo->momx + (int64_t)mo->momy * (int64_t)kmo->momy;
+		if (kspd > FixedMul(4 * FRACUNIT, scale) && mspd >= (kspd >> 2) && dot > 0)
+			shared_motion = true;
+	}
+
+	if (!exact_origin && !shared_motion)
+		return false;
+	if (!CL_PredIsClosestPlayerToMobj(mo, kmo, dist_xy))
+		return false;
+
+	CL_PredRegisterLockedTrail(mo, pred_x - kmo->x, pred_y - kmo->y, pred_z - kmo->z);
+	return true;
+}
+
+// [Netcode] Detect persistent unlinked visual mod objects that teleport along with a kart across ticks
+// (e.g. Elimination warning icons orbiting a player without setting mobj->target)
+static void CL_PredTrackUnlinkedFollowerForKart(mobj_t *mo, const mobj_t *kmo, int32_t rival_slot)
+{
+	fixed_t scale, dist_xy, kdx, kdy, kstep, mstep, diff;
+	int32_t slot;
+
+	if (!mo || !kmo || mo->target != NULL || mo->tracer != NULL)
+		return;
+	if (mo->type < MT_FIRSTFREESLOT && mo->type != MT_THOK && mo->type != MT_OVERLAY)
+		return;
+	if (mo->flags & (MF_SOLID | MF_SPECIAL | MF_MISSILE | MF_SHOOTABLE
+		| MF_ENEMY | MF_BOSS | MF_SPRING | MF_MONITOR | MF_PUSHABLE | MF_AMBIENT))
+	{
+		return;
+	}
+
+	scale = (kmo->scale > 0) ? kmo->scale : FRACUNIT;
+	dist_xy = R_PointToDist2(mo->x, mo->y, kmo->x, kmo->y);
+	if (dist_xy > FixedMul(280 * FRACUNIT, scale) || abs(mo->z - kmo->z) > FixedMul(200 * FRACUNIT, scale))
+		return;
+
+	kdx = kmo->x - kmo->old_x;
+	kdy = kmo->y - kmo->old_y;
+	kstep = R_PointToDist2(kdx, kdy, 0, 0);
+	if (kstep <= FixedMul(4 * FRACUNIT, scale))
+		return;
+
+	mstep = R_PointToDist2(mo->x - mo->old_x, mo->y - mo->old_y, 0, 0);
+	if (mstep <= FixedMul(2 * FRACUNIT, scale))
+		return;
+
+	diff = R_PointToDist2((mo->x - mo->old_x) - kdx, (mo->y - mo->old_y) - kdy, 0, 0);
+	if (diff > FixedMul(64 * FRACUNIT, scale))
+		return;
+	if (!CL_PredIsClosestPlayerToMobj(mo, kmo, dist_xy))
+		return;
+
+	slot = CL_PredFindUnlinkedFollower(mo);
+	if (slot >= 0)
+	{
+		if (cl_pred.unlinked_followers[slot].owner_mo == kmo)
+		{
+			if (cl_pred.unlinked_followers[slot].last_seen_tic != leveltime)
+			{
+				if (cl_pred.unlinked_followers[slot].streak < 255)
+					cl_pred.unlinked_followers[slot].streak++;
+				cl_pred.unlinked_followers[slot].last_seen_tic = leveltime;
+			}
+			cl_pred.unlinked_followers[slot].rival_slot = rival_slot;
+		}
+		else
+		{
+			cl_pred.unlinked_followers[slot].owner_mo = kmo;
+			cl_pred.unlinked_followers[slot].rival_slot = rival_slot;
+			cl_pred.unlinked_followers[slot].streak = 1;
+			cl_pred.unlinked_followers[slot].last_seen_tic = leveltime;
+		}
+		return;
+	}
+
+	if (cl_pred.unlinked_follower_count < CLPRED_MAX_UNLINKED_FOLLOWERS)
+	{
+		uint32_t idx = cl_pred.unlinked_follower_count++;
+		cl_pred.unlinked_followers[idx].mo = mo;
+		cl_pred.unlinked_followers[idx].owner_mo = kmo;
+		cl_pred.unlinked_followers[idx].rival_slot = rival_slot;
+		cl_pred.unlinked_followers[idx].streak = 1;
+		cl_pred.unlinked_followers[idx].last_seen_tic = leveltime;
+	}
+}
+
 // [Netcode] Scan once per frame to list all kart-attached effects and map each one to its predicted render sector
 void CL_PredPrepareAttachedFrame(void)
 {
@@ -3497,6 +4422,7 @@ void CL_PredPrepareAttachedFrame(void)
 	dboolean have_extrap;
 	dboolean have_rivals;
 	const mobj_t *pmo;
+	fixed_t local_pred_x, local_pred_y, local_pred_z;
 
 	cl_pred.attached_count = 0;
 	cl_pred.extrap_child_count = 0;
@@ -3505,15 +4431,20 @@ void CL_PredPrepareAttachedFrame(void)
 	if (!playeringame[consoleplayer] || !CL_PredShouldRenderMobj(players[consoleplayer].mo))
 	{
 		cl_pred.locked_trail_count = 0;
+		cl_pred.unlinked_follower_count = 0;
 		return;
 	}
 
 	CL_PredPruneLockedTrails();
+	CL_PredPruneUnlinkedFollowers();
 
 	pmo = players[consoleplayer].mo;
 	frac = R_GetTimeFrac(RTF_LEVEL);
 	have_extrap = (cv_cl_movement_extrapitems.value != 0);
 	have_rivals = (cv_cl_movement_extrapplayers.value != 0 && cl_pred.extrap_player_count > 0);
+	local_pred_x = cl_pred.pose_new.x + cl_pred.smooth_err_x;
+	local_pred_y = cl_pred.pose_new.y + cl_pred.smooth_err_y;
+	local_pred_z = cl_pred.pose_new.z + cl_pred.smooth_err_z;
 
 	for (th = thlist[THINK_MOBJ].next; th != &thlist[THINK_MOBJ]; th = th->next)
 	{
@@ -3523,28 +4454,29 @@ void CL_PredPrepareAttachedFrame(void)
 			continue;
 
 		mo = (mobj_t *)th;
-		if (P_MobjWasRemoved(mo))
+		if (P_MobjWasRemoved(mo) || mo == pmo)
+			continue;
+
+		// Already pinned to its predicted spawn spot on the track
+		if (cl_pred.locked_trail_count > 0 && CL_PredFindLockedTrail(mo) >= 0)
 			continue;
 
 		// Spawn-lock ground boost fire trails (MT_SNEAKERTRAIL) behind predicted local & rival karts
 		if (mo->type == MT_SNEAKERTRAIL && mo->target != NULL)
 		{
-			if (CL_PredFindLockedTrail(mo) < 0 && mo->mobjlifetime <= 3)
+			if (mo->mobjlifetime <= 3)
 			{
 				if (mo->target == pmo && cl_pred.pose_new.valid)
 				{
-					fixed_t pred_x = cl_pred.pose_new.x + cl_pred.smooth_err_x;
-					fixed_t pred_y = cl_pred.pose_new.y + cl_pred.smooth_err_y;
-					fixed_t pred_z = cl_pred.pose_new.z + cl_pred.smooth_err_z;
 					angle_t pred_ang = cl_pred.pose_new.angle + (angle_t)cl_pred.smooth_err_angle;
 					angle_t delta_ang = pred_ang - pmo->angle;
 					fixed_t rx = mo->x - pmo->x;
 					fixed_t ry = mo->y - pmo->y;
 					fixed_t cos_d = FINECOSINE((delta_ang >> ANGLETOFINESHIFT) & FINEMASK);
 					fixed_t sin_d = FINESINE((delta_ang >> ANGLETOFINESHIFT) & FINEMASK);
-					fixed_t tx = pred_x + FixedMul(rx, cos_d) - FixedMul(ry, sin_d);
-					fixed_t ty = pred_y + FixedMul(rx, sin_d) + FixedMul(ry, cos_d);
-					CL_PredRegisterLockedTrail(mo, tx - mo->x, ty - mo->y, pred_z - pmo->z);
+					fixed_t tx = local_pred_x + FixedMul(rx, cos_d) - FixedMul(ry, sin_d);
+					fixed_t ty = local_pred_y + FixedMul(rx, sin_d) + FixedMul(ry, cos_d);
+					CL_PredRegisterLockedTrail(mo, tx - mo->x, ty - mo->y, local_pred_z - pmo->z);
 				}
 				else if (have_rivals)
 				{
@@ -3575,6 +4507,82 @@ void CL_PredPrepareAttachedFrame(void)
 				}
 			}
 			continue;
+		}
+
+		// [Netcode] Pin fading ghost afterimages (MT_GHOST) and sparkle bursts (MT_SIGNSPARKLE) to the track
+		// at spawn so boosting trails curve naturally along the road instead of sliding sideways on corners
+		if (((mo->type == MT_GHOST && mo->fuse > 0) || mo->type == MT_SIGNSPARKLE) && mo->mobjlifetime <= 2)
+		{
+			if (CL_PredIsOwnedByKart(mo, pmo))
+			{
+				CL_PredRegisterLockedTrail(mo, local_pred_x - pmo->x, local_pred_y - pmo->y, local_pred_z - pmo->z);
+				continue;
+			}
+			if (have_rivals)
+			{
+				int32_t rslot;
+				dboolean pinned_rival = false;
+				for (rslot = 0; rslot < CLPRED_MAX_EXTRAP_PLAYERS; rslot++)
+				{
+					const mobj_t *rmo;
+					if (!cl_pred.extrap_players[rslot].active || !cl_pred.extrap_players[rslot].pose_new.valid)
+						continue;
+					rmo = cl_pred.extrap_players[rslot].mo;
+					if (rmo && CL_PredIsOwnedByKart(mo, rmo))
+					{
+						fixed_t rpx = cl_pred.extrap_players[rslot].pose_new.x + cl_pred.extrap_players[rslot].smooth_err_x;
+						fixed_t rpy = cl_pred.extrap_players[rslot].pose_new.y + cl_pred.extrap_players[rslot].smooth_err_y;
+						fixed_t rpz = cl_pred.extrap_players[rslot].pose_new.z + cl_pred.extrap_players[rslot].smooth_err_z;
+						CL_PredRegisterLockedTrail(mo, rpx - rmo->x, rpy - rmo->y, rpz - rmo->z);
+						pinned_rival = true;
+						break;
+					}
+				}
+				if (pinned_rival)
+					continue;
+			}
+		}
+
+		// [Netcode] Catch unlinked mod VFX spawned without .target (bursts/speed-lines pinned at spawn,
+		// and persistent kart-following icons tracked across ticks)
+		if (mo->target == NULL && mo->tracer == NULL)
+		{
+			if (CL_PredTrySpawnLockUnlinkedKartVFX(mo, pmo, local_pred_x, local_pred_y, local_pred_z))
+				continue;
+			if (have_rivals)
+			{
+				int32_t rslot;
+				dboolean pinned_unlinked = false;
+				for (rslot = 0; rslot < CLPRED_MAX_EXTRAP_PLAYERS; rslot++)
+				{
+					const mobj_t *rmo;
+					if (!cl_pred.extrap_players[rslot].active || !cl_pred.extrap_players[rslot].pose_new.valid)
+						continue;
+					rmo = cl_pred.extrap_players[rslot].mo;
+					if (rmo && CL_PredTrySpawnLockUnlinkedKartVFX(mo, rmo,
+						cl_pred.extrap_players[rslot].pose_new.x + cl_pred.extrap_players[rslot].smooth_err_x,
+						cl_pred.extrap_players[rslot].pose_new.y + cl_pred.extrap_players[rslot].smooth_err_y,
+						cl_pred.extrap_players[rslot].pose_new.z + cl_pred.extrap_players[rslot].smooth_err_z))
+					{
+						pinned_unlinked = true;
+						break;
+					}
+				}
+				if (pinned_unlinked)
+					continue;
+			}
+
+			CL_PredTrackUnlinkedFollowerForKart(mo, pmo, -1);
+			if (have_rivals)
+			{
+				int32_t rslot;
+				for (rslot = 0; rslot < CLPRED_MAX_EXTRAP_PLAYERS; rslot++)
+				{
+					if (!cl_pred.extrap_players[rslot].active || !cl_pred.extrap_players[rslot].mo)
+						continue;
+					CL_PredTrackUnlinkedFollowerForKart(mo, cl_pred.extrap_players[rslot].mo, rslot);
+				}
+			}
 		}
 
 		if (CL_PredShouldAttachMobj(mo))
@@ -4344,6 +5352,11 @@ static void CL_PredReplayRivalPlayer(
 	CL_PredDetachShadowMobj(&work_mo, &players[pidx]);
 	players[pidx].mo = &work_mo;
 
+	const cl_pred_lua_vis_t *lvis = (pidx >= 0 && pidx < MAXPLAYERS
+		&& cl_pred.lua_vis[pidx].valid
+		&& cl_pred.lua_vis[pidx].mo == saved_player.mo)
+		? &cl_pred.lua_vis[pidx] : NULL;
+
 	if (out_recon_pose && recon_steps == 0)
 		CL_PredCapturePose(&players[pidx], &work_mo, out_recon_pose);
 
@@ -4353,11 +5366,48 @@ static void CL_PredReplayRivalPlayer(
 
 	for (k = 0; k < steps; k++)
 	{
+		fixed_t saved_pre_scale = work_mo.scale;
+		dboolean applied_pre_scale = false;
 		leveltime = saved_leveltime + k;
 		players[pidx].cmd = held_cmd;
 
+		if (lvis && !P_PlayerInPain(&players[pidx]))
+		{
+			if (lvis->has_pre_accelboost)
+				players[pidx].accelboost += lvis->pre_accelboost_delta;
+			if (lvis->has_pre_scale && lvis->pre_scale_override > 0 && work_mo.scale > lvis->pre_scale_override)
+			{
+				work_mo.scale = lvis->pre_scale_override;
+				applied_pre_scale = true;
+			}
+		}
+
 		P_PredClearCrossedFinishLines();
 		P_PredPlayerThink(&players[pidx]);
+
+		if (applied_pre_scale)
+			work_mo.scale = saved_pre_scale;
+
+		if (lvis && !P_PlayerInPain(&players[pidx]))
+		{
+			if (lvis->has_post_boostpower)
+			{
+				players[pidx].boostpower += lvis->post_boostpower_delta;
+				if (players[pidx].boostpower < (FRACUNIT >> 2))
+					players[pidx].boostpower = (FRACUNIT >> 2);
+			}
+			if (lvis->has_post_speedboost)
+			{
+				players[pidx].speedboost += lvis->post_speedboost_delta;
+				if (players[pidx].speedboost < 0)
+					players[pidx].speedboost = 0;
+			}
+			if (lvis->has_post_accelboost)
+			{
+				players[pidx].accelboost += lvis->post_accelboost_delta;
+			}
+		}
+
 		P_PredPlayerMobjThink(&work_mo);
 
 		if (P_IsObjectOnGround(&work_mo))
@@ -4379,10 +5429,14 @@ static void CL_PredReplayRivalPlayer(
 		players[pidx].oldcmd = held_cmd;
 
 		if (out_recon_pose && (k + 1) == recon_steps)
+		{
 			CL_PredCapturePose(&players[pidx], &work_mo, out_recon_pose);
+			CL_PredApplyLuaVisualOverrides(pidx, &saved_player, &players[pidx], &work_mo, recon_steps, out_recon_pose);
+		}
 	}
 
 	CL_PredCapturePose(&players[pidx], &work_mo, out_pose);
+	CL_PredApplyLuaVisualOverrides(pidx, &saved_player, &players[pidx], &work_mo, steps, out_pose);
 	if (out_recon_pose && !out_recon_pose->valid)
 		*out_recon_pose = *out_pose;
 
@@ -4937,8 +5991,9 @@ dboolean CL_PredShouldExtrapItem(const mobj_t *mobj)
 		}
 	}
 
-	// Spawn-locked ground boost fire trails (MT_SNEAKERTRAIL) & projectile ghost afterimages (MT_GHOST)
-	if ((mobj->type == MT_SNEAKERTRAIL || mobj->type == MT_GHOST) && cl_pred.locked_trail_count > 0)
+	// Spawn-locked ground boost fire trails, pinned ghost afterimages, sparkle bursts & unlinked mod VFX
+	if (cl_pred.locked_trail_count > 0
+		&& (mobj->type == MT_SNEAKERTRAIL || CL_PredIsGenericVisualModMobj(mobj)))
 	{
 		if (CL_PredFindLockedTrail(mobj) >= 0)
 			return true;
@@ -5020,8 +6075,9 @@ dboolean CL_PredApplyExtrapItemState(const mobj_t *mobj, fixed_t frac, interpmob
 		}
 	}
 
-	// Spawn-locked ground boost fire trails & projectile ghost afterimages
-	if ((mobj->type == MT_SNEAKERTRAIL || mobj->type == MT_GHOST) && cl_pred.locked_trail_count > 0)
+	// Spawn-locked ground boost fire trails, pinned ghost afterimages, sparkle bursts & unlinked mod VFX
+	if (cl_pred.locked_trail_count > 0
+		&& (mobj->type == MT_SNEAKERTRAIL || CL_PredIsGenericVisualModMobj(mobj)))
 	{
 		int32_t tslot = CL_PredFindLockedTrail(mobj);
 		if (tslot >= 0)
@@ -5121,7 +6177,8 @@ sector_t *CL_PredGetExtrapItemRenderSector(const mobj_t *mobj)
 			return cl_pred.extrap_children[i].vis_sec;
 	}
 
-	if ((mobj->type == MT_SNEAKERTRAIL || mobj->type == MT_GHOST) && cl_pred.locked_trail_count > 0)
+	if (cl_pred.locked_trail_count > 0
+		&& (mobj->type == MT_SNEAKERTRAIL || CL_PredIsGenericVisualModMobj(mobj)))
 	{
 		int32_t tslot = CL_PredFindLockedTrail(mobj);
 		if (tslot >= 0)

@@ -4359,6 +4359,9 @@ void P_PlayerThink(player_t *player)
 		I_Error("p_playerthink: players[%s].mo == NULL", sizeu1(playeri));
 #endif
 
+	// [Netcode] Record PreThinkFrame mod tweaks (such as custom acceleration or Grow scale) before native kart physics runs
+	CL_PredCapturePreNativePlayer(player);
+
 	player->driftlevel = 0; // idk where to put this
 
 	// todo: Figure out what is actually causing these problems in the first place...
@@ -4924,7 +4927,13 @@ void P_PlayerThink(player_t *player)
 	if (player->carry == CR_SLIDING)
 		player->carry = CR_NONE;
 
+	// [Netcode] Snapshot native kart visuals & boost values right before Lua PlayerThink/ThinkFrame hooks run
+	CL_PredCapturePostNativePlayer(player);
+
 	LUA_HookPlayerThink(player);
+
+	// [Netcode] Record exact Lua PlayerThink changes before P_MobjThinker advances normal animation/gravity
+	CL_PredCapturePostLuaPlayerThink(player);
 
 	TracyCZoneEnd(__zone);
 }

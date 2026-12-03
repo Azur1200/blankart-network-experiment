@@ -987,7 +987,11 @@ void P_Ticker(dboolean run)
 		// Run any "after all the other thinkers" stuff
 		for (i = 0; i < MAXPLAYERS; i++)
 			if (playeringame[i] && players[i].mo && !P_MobjWasRemoved(players[i].mo))
+			{
 				P_PlayerAfterThink(&players[i]);
+				// [Netcode] Record native fullbright flag after K_KartResetPlayerFullbright so Lua fullbright overrides are detected cleanly
+				CL_PredCapturePostFullbrightPlayer(&players[i]);
+			}
 
 		// Apply rumble to local players
 		if (!demo.playback)
@@ -1206,6 +1210,9 @@ void P_Ticker(dboolean run)
 		PS_START_TIMING(ps_lua_postthinkframe_time);
 		LUA_HookPostThinkFrame();
 		PS_STOP_TIMING(ps_lua_postthinkframe_time);
+
+		// [Netcode] Compare final post-Lua player state against native C snapshot to preserve mod animations & boost tweaks
+		CL_PredFinalizeLuaDeltas();
 
 		R_UpdateLevelInterpolators();
 

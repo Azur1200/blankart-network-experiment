@@ -145,13 +145,22 @@ const player_t *CL_PredGetHudPlayer(const player_t *stplyr);
 dboolean CL_PredIsDrivingCamera0(void);
 dboolean CL_PredIsSteppingCamera0(void);
 
+// [Netcode] Snapshot native vs. Lua-modified kart visuals and boost tweaks on each confirmed tic
+// so client prediction preserves mod animations, colors, tilts, and boost feel with 100% BLua compatibility
+void CL_PredCapturePreNativePlayer(player_t *player);
+void CL_PredCapturePostNativePlayer(player_t *player);
+void CL_PredCapturePostLuaPlayerThink(player_t *player);
+void CL_PredCapturePostFullbrightPlayer(player_t *player);
+void CL_PredFinalizeLuaDeltas(void);
+
 void CL_PredUpdateVisualSmoothing(fixed_t deltatics_fixed);
 dboolean CL_PredShouldRenderMobj(const mobj_t *mobj);
 void CL_PredInterpolateMobjState(fixed_t frac, struct interpmobjstate_t *out);
 dboolean CL_PredGetInterpolatedMobjPos(const mobj_t *mobj, fixed_t frac, fixed_t *out_x, fixed_t *out_y, fixed_t *out_z);
 void CL_PredGetRenderOffsets(const mobj_t *mobj, fixed_t *sprxoff, fixed_t *spryoff, fixed_t *sprzoff, fixed_t *crash_zoffset);
-void CL_PredGetRenderSprite(const mobj_t *mobj, uint8_t *out_sprite2, uint32_t *out_frame);
+void CL_PredGetRenderSprite(const mobj_t *mobj, spritenum_t *out_sprite, uint8_t *out_sprite2, uint32_t *out_frame);
 void CL_PredGetRenderColor(const mobj_t *mobj, uint16_t *out_color, dboolean *out_colorized);
+angle_t CL_PredGetRenderRollAngle(const mobj_t *mobj);
 dboolean CL_PredGetRenderFullBright(const mobj_t *mobj, dboolean *out_fullbright);
 struct sector_t *CL_PredGetRenderSector(void);
 void CL_PredGetSmoothViewOffset(uint8_t viewnum, fixed_t *ox, fixed_t *oy, fixed_t *oz);

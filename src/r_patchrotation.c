@@ -19,6 +19,7 @@
 #include "typedef.h"
 #include "r_fps.h"
 #include "k_items.h"
+#include "cl_predict.h" // [Netcode] Use predicted & Lua-preserved rollangle for local kart rendering
 
 #ifdef ROTSPRITE
 fixed_t rollcosang[ROTANGLES];
@@ -109,7 +110,8 @@ dboolean R_IsOverlayingSMonitorPlayer(mobj_t* mobj)
 
 angle_t R_ModelRotationAngle(mobj_t *mobj, player_t *viewPlayer, dboolean fliptilt)
 {
-	angle_t rollAngle = mobj->rollangle;
+	// [Netcode] Read predicted/Lua-preserved rollangle for the local kart so roll/tilt mods stay visible
+	angle_t rollAngle = CL_PredGetRenderRollAngle(mobj);
 
 	if (mobj->player)
 	{

@@ -832,7 +832,7 @@ static void HWR_DrawSprite(gl_vissprite_t *spr)
 			angle = viewangle;
 
 		if (!spr->rotated)
-			angle += spr->mobj->rollangle;
+			angle += CL_PredGetRenderRollAngle(spr->mobj);
 
 		angle = -angle;
 		angle += ANGLE_90;
@@ -1765,26 +1765,29 @@ static void HWR_ProjectSprite(mobj_t *thing)
 		I_Error("HWR_ProjectSprite: invalid sprite number %i ", thing->sprite);
 #endif
 
+	uint32_t cl_pred_rot_frame = thing->frame & FF_FRAMEMASK;
 	{
-		// [Netcode] Use the predicted kart's animation frame (drifting, turning, spinning) instead of delayed server frame
+		// [Netcode] Use the predicted kart's animation sprite/frame (including Lua mod overrides) instead of delayed server frame
+		spritenum_t use_sprite = thing->sprite;
 		uint8_t use_sprite2 = thing->sprite2;
 		uint32_t use_frame = thing->frame;
 		if (CL_PredShouldRenderMobj(thing))
 		{
-			CL_PredGetRenderSprite(thing, &use_sprite2, &use_frame);
+			CL_PredGetRenderSprite(thing, &use_sprite, &use_sprite2, &use_frame);
 		}
 
 		rot = use_frame&FF_FRAMEMASK;
+		cl_pred_rot_frame = rot;
 
 		//Fab : 02-08-98: 'skin' override spritedef currently used for skin
-		if (thing->skin && thing->sprite == SPR_PLAY)
+		if (thing->skin && use_sprite == SPR_PLAY)
 		{
 			sprdef = &((skin_t *)thing->skin)->sprites[use_sprite2];
 #ifdef ROTSPRITE
 			sprinfo = &((skin_t *)thing->skin)->sprinfo[use_sprite2];
 #endif
 		}
-		else if (thing->sprite == SPR_ITEM)
+		else if (use_sprite == SPR_ITEM)
 		{
 			int32_t item = thing->threshold > 0 && thing->threshold < numkartitems ? thing->threshold : 0;
 			dboolean alt = item > 0 && K_IsKartItemAlternate(item);
@@ -1796,9 +1799,9 @@ static void HWR_ProjectSprite(mobj_t *thing)
 		}
 		else
 		{
-			sprdef = &sprites[thing->sprite];
+			sprdef = &sprites[use_sprite];
 #ifdef ROTSPRITE
-			sprinfo = &spriteinfo[thing->sprite];
+			sprinfo = &spriteinfo[use_sprite];
 #endif
 		}
 	}
@@ -1887,7 +1890,7 @@ static void HWR_ProjectSprite(mobj_t *thing)
 	{
 		rollangle = R_GetRollAngle(papersprite == vflip
 				? spriterotangle : InvAngle(spriterotangle));
-		rotsprite = Patch_GetRotatedSprite(sprframe, (thing->frame & FF_FRAMEMASK), rot, flip, false, (thing->renderflags2 & RF2_PIVOTATOFFSETS), sprinfo, rollangle);
+		rotsprite = Patch_GetRotatedSprite(sprframe, (CL_PredShouldRenderMobj(thing) ? (cl_pred_rot_frame) : (thing->frame & FF_FRAMEMASK)), rot, flip, false, (thing->renderflags2 & RF2_PIVOTATOFFSETS), sprinfo, rollangle);
 
 		if (rotsprite != NULL)
 		{
