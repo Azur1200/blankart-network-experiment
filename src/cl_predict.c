@@ -537,7 +537,7 @@ uint32_t SV_PredGetAckSeqForTic(int32_t node, tic_t tic)
 // lists of attached effects, nearby items, and nearby rival karts.
 // =========================================================================
 
-#define CLPRED_MAX_ATTACHED 256
+#define CLPRED_MAX_ATTACHED 384
 #define CLPRED_SNAP_THRESHOLD (256 * FRACUNIT)
 #define CLPRED_PAIN_SNAP_THRESHOLD (512 * FRACUNIT)
 
@@ -852,13 +852,16 @@ typedef struct cl_pred_state_s
 #define CLPRED_MAX_EXTRAP_ITEMS       32
 #define CLPRED_MAX_EXTRAP_DEAD        16
 #define CLPRED_MAX_EXTRAP_CHILDREN    160
-#define CLPRED_MAX_LOCKED_TRAILS      384
+#define CLPRED_MAX_LOCKED_TRAILS      1024
+#define CLPRED_LOCKED_HASH_SIZE       2048
+#define CLPRED_MAX_VIS_OWNERS         1024
+#define CLPRED_VIS_OWNER_HASH_SIZE    2048
 #define CLPRED_MAX_LAUNCH_ITEMS       16
 #define CLPRED_MAX_NEAR_BOXES         24
 #define CLPRED_EXTRAP_STEPS           16
 #define CLPRED_MAX_EXTRAP_PLAYERS     12
-#define CLPRED_MAX_RIVAL_ATTACHED     224
-#define CLPRED_MAX_UNLINKED_FOLLOWERS 32
+#define CLPRED_MAX_RIVAL_ATTACHED     384
+#define CLPRED_MAX_UNLINKED_FOLLOWERS 64
 	struct
 	{
 		mobj_t *mo;
@@ -873,7 +876,7 @@ typedef struct cl_pred_state_s
 	} extrap_items[CLPRED_MAX_EXTRAP_ITEMS];
 	uint32_t extrap_count;
 
-	// Spawn-locked ground boost fire trails (MT_SNEAKERTRAIL) & projectile ghost afterimages (MT_GHOST)
+	// Spawn-locked trails, splashes, shatter shards, explosions & unlinked bursts pinned at their predicted spot
 	struct
 	{
 		mobj_t *mo;
@@ -881,6 +884,21 @@ typedef struct cl_pred_state_s
 		sector_t *vis_sec;
 	} locked_trails[CLPRED_MAX_LOCKED_TRAILS];
 	uint32_t locked_trail_count;
+	int16_t locked_trail_hash[CLPRED_LOCKED_HASH_SIZE];
+
+	// [Netcode] Purely client-side visual owner table for built-in VFX spawned without mobj->target
+	// (sliptide dust/sparks, water wakes/splashes, bubbles, bubble shatter, SPB/Eggman/F-Zero/Karma blasts)
+	// Touches ZERO game-state fields so BLua hooks, demos, and vanilla sync stay 100% bit-exact
+	struct
+	{
+		mobj_t *mo;
+		const mobj_t *owner_mo;
+		dboolean spawn_lock;
+		dboolean locked_done;
+	} vis_owners[CLPRED_MAX_VIS_OWNERS];
+	uint32_t vis_owner_count;
+	int16_t vis_owner_hash[CLPRED_VIS_OWNER_HASH_SIZE];
+	const mobj_t *vis_spawn_scope_owner;
 
 	// 1B: Recently thrown/dropped local player items shifted smoothly from predicted kart rear to world spot
 	struct
@@ -1122,6 +1140,9 @@ static void CL_PredResetVisualState(void)
 	cl_pred.attached_count = 0;
 	cl_pred.extrap_count = 0;
 	cl_pred.locked_trail_count = 0;
+	memset(cl_pred.locked_trail_hash, 0xFF, sizeof(cl_pred.locked_trail_hash));
+	cl_pred.vis_owner_count = 0;
+	memset(cl_pred.vis_owner_hash, 0xFF, sizeof(cl_pred.vis_owner_hash));
 	cl_pred.launch_count = 0;
 	cl_pred.extrap_child_count = 0;
 	memset(cl_pred.extrap_dead, 0, sizeof(cl_pred.extrap_dead));
@@ -1140,6 +1161,8 @@ static void CL_PredResetVisualState(void)
 void CL_PredResetSession(void)
 {
 	memset(&cl_pred, 0, sizeof(cl_pred));
+	memset(cl_pred.locked_trail_hash, 0xFF, sizeof(cl_pred.locked_trail_hash));
+	memset(cl_pred.vis_owner_hash, 0xFF, sizeof(cl_pred.vis_owner_hash));
 	cl_pred.next_seq = 1;
 	cl_pred.proto_start_seq = 1;
 }
@@ -3808,8 +3831,236 @@ static dboolean CL_PredFindExtrapParentOffset(const mobj_t *parent, fixed_t frac
 	return false;
 }
 
-// [Netcode] True if this object is a purely visual, non-collidable mod effect (custom Lua freeslot,
-// sparkle, thok, or ghost) that is safe to shift visually onto its owning kart
+// [Netcode] Fast pointer hash for O(1) lookup in locked_trails and vis_owners tables
+static inline uint32_t CL_PredHashPtr(const void *ptr, uint32_t mask)
+{
+	uintptr_t v = (uintptr_t)ptr;
+	v ^= v >> 16;
+	v *= (uintptr_t)0x45d9f3bu;
+	v ^= v >> 16;
+	return (uint32_t)(v & mask);
+}
+
+static void CL_PredRebuildVisOwnerHash(void)
+{
+	uint32_t i;
+
+	memset(cl_pred.vis_owner_hash, 0xFF, sizeof(cl_pred.vis_owner_hash));
+	for (i = 0; i < cl_pred.vis_owner_count; i++)
+	{
+		uint32_t h = CL_PredHashPtr(cl_pred.vis_owners[i].mo, CLPRED_VIS_OWNER_HASH_SIZE - 1);
+		while (cl_pred.vis_owner_hash[h] >= 0)
+			h = (h + 1) & (CLPRED_VIS_OWNER_HASH_SIZE - 1);
+		cl_pred.vis_owner_hash[h] = (int16_t)i;
+	}
+}
+
+static int32_t CL_PredFindVisOwner(const mobj_t *mo)
+{
+	uint32_t h;
+
+	if (!mo || cl_pred.vis_owner_count == 0)
+		return -1;
+
+	h = CL_PredHashPtr(mo, CLPRED_VIS_OWNER_HASH_SIZE - 1);
+	while (cl_pred.vis_owner_hash[h] >= 0)
+	{
+		int32_t slot = cl_pred.vis_owner_hash[h];
+		if (cl_pred.vis_owners[slot].mo == mo)
+			return slot;
+		h = (h + 1) & (CLPRED_VIS_OWNER_HASH_SIZE - 1);
+	}
+	return -1;
+}
+
+static void CL_PredPruneVisOwners(void)
+{
+	uint32_t i, write_i = 0;
+
+	for (i = 0; i < cl_pred.vis_owner_count; i++)
+	{
+		mobj_t *mo = cl_pred.vis_owners[i].mo;
+		const mobj_t *owner = cl_pred.vis_owners[i].owner_mo;
+		if (!mo || P_MobjWasRemoved(mo) || mo->thinker.function == (actionf_p1)P_RemoveThinkerDelayed
+			|| !owner || P_MobjWasRemoved(owner))
+		{
+			continue;
+		}
+		if (write_i != i)
+			cl_pred.vis_owners[write_i] = cl_pred.vis_owners[i];
+		write_i++;
+	}
+	if (write_i != cl_pred.vis_owner_count)
+	{
+		cl_pred.vis_owner_count = write_i;
+		CL_PredRebuildVisOwnerHash();
+	}
+}
+
+// [Netcode] Record a purely client-side visual owner for a built-in player effect (such as sliptide dust,
+// water wakes, underwater bubbles, bubble shatter shards, or kart-centered blasts) without touching mobj->target
+void CL_PredNoteVisualOwner(mobj_t *vfx_mo, const mobj_t *owner_mo, dboolean spawn_lock)
+{
+	int32_t slot;
+	const mobj_t *resolved_owner;
+
+	if (!vfx_mo || !owner_mo || vfx_mo == owner_mo || !cv_cl_movement.value
+		|| !client || !netgame || demo.playback || splitscreen
+		|| gamestate != GS_LEVEL || P_IsPredicting())
+	{
+		return;
+	}
+
+	// Resolve 1 hop through parent visual effects (e.g. SPB/F-Zero/Karma spawner -> child smoke/sparks)
+	resolved_owner = owner_mo;
+	if (resolved_owner->type != MT_PLAYER)
+	{
+		int32_t pslot = CL_PredFindVisOwner(resolved_owner);
+		if (pslot >= 0)
+			resolved_owner = cl_pred.vis_owners[pslot].owner_mo;
+		else if (resolved_owner->target && !P_MobjWasRemoved(resolved_owner->target)
+			&& resolved_owner->target->type == MT_PLAYER)
+			resolved_owner = resolved_owner->target;
+		else if (resolved_owner->tracer && !P_MobjWasRemoved(resolved_owner->tracer)
+			&& resolved_owner->tracer->type == MT_PLAYER)
+			resolved_owner = resolved_owner->tracer;
+		else
+			return;
+	}
+	if (!resolved_owner || resolved_owner->type != MT_PLAYER || P_MobjWasRemoved(resolved_owner))
+		return;
+
+	slot = CL_PredFindVisOwner(vfx_mo);
+	if (slot >= 0)
+	{
+		cl_pred.vis_owners[slot].owner_mo = resolved_owner;
+		cl_pred.vis_owners[slot].spawn_lock = spawn_lock;
+		cl_pred.vis_owners[slot].locked_done = false;
+		return;
+	}
+
+	if (cl_pred.vis_owner_count >= CLPRED_MAX_VIS_OWNERS)
+	{
+		CL_PredPruneVisOwners();
+		if (cl_pred.vis_owner_count >= CLPRED_MAX_VIS_OWNERS)
+		{
+			memmove(&cl_pred.vis_owners[0], &cl_pred.vis_owners[1],
+				(CLPRED_MAX_VIS_OWNERS - 1) * sizeof(cl_pred.vis_owners[0]));
+			slot = CLPRED_MAX_VIS_OWNERS - 1;
+			cl_pred.vis_owners[slot].mo = vfx_mo;
+			cl_pred.vis_owners[slot].owner_mo = resolved_owner;
+			cl_pred.vis_owners[slot].spawn_lock = spawn_lock;
+			cl_pred.vis_owners[slot].locked_done = false;
+			CL_PredRebuildVisOwnerHash();
+			return;
+		}
+	}
+
+	slot = (int32_t)(cl_pred.vis_owner_count++);
+	cl_pred.vis_owners[slot].mo = vfx_mo;
+	cl_pred.vis_owners[slot].owner_mo = resolved_owner;
+	cl_pred.vis_owners[slot].spawn_lock = spawn_lock;
+	cl_pred.vis_owners[slot].locked_done = false;
+	{
+		uint32_t h = CL_PredHashPtr(vfx_mo, CLPRED_VIS_OWNER_HASH_SIZE - 1);
+		while (cl_pred.vis_owner_hash[h] >= 0)
+			h = (h + 1) & (CLPRED_VIS_OWNER_HASH_SIZE - 1);
+		cl_pred.vis_owner_hash[h] = (int16_t)slot;
+	}
+}
+
+const mobj_t *CL_PredGetVisualOwner(const mobj_t *vfx_mo)
+{
+	int32_t slot = CL_PredFindVisOwner(vfx_mo);
+	if (slot < 0)
+		return NULL;
+	if (!cl_pred.vis_owners[slot].owner_mo || P_MobjWasRemoved(cl_pred.vis_owners[slot].owner_mo))
+		return NULL;
+	return cl_pred.vis_owners[slot].owner_mo;
+}
+
+void CL_PredSetVisualSpawnScope(const mobj_t *owner_mo)
+{
+	cl_pred.vis_spawn_scope_owner = owner_mo;
+}
+
+const mobj_t *CL_PredGetVisualSpawnScope(void)
+{
+	if (!cl_pred.vis_spawn_scope_owner || P_MobjWasRemoved(cl_pred.vis_spawn_scope_owner))
+		return NULL;
+	return cl_pred.vis_spawn_scope_owner;
+}
+
+static void CL_PredRebuildLockedTrailHash(void);
+static int32_t CL_PredFindLockedTrail(const mobj_t *mo);
+static void CL_PredRegisterLockedTrail(mobj_t *mo, fixed_t dx, fixed_t dy, fixed_t dz);
+
+// [Netcode] Shift a burst spawned by an extrapolated moving projectile (e.g. Ballhog boom) to the projectile's predicted spot
+void CL_PredNoteExtrapChildBurst(mobj_t *vfx_mo, const mobj_t *extrap_parent)
+{
+	fixed_t dx, dy, dz;
+
+	if (!vfx_mo || !extrap_parent || !cv_cl_movement.value || !cv_cl_movement_extrapitems.value
+		|| !client || !netgame || demo.playback || splitscreen
+		|| gamestate != GS_LEVEL || P_IsPredicting())
+	{
+		return;
+	}
+
+	if (CL_PredFindExtrapParentOffset(extrap_parent, FRACUNIT, &dx, &dy, &dz))
+		CL_PredRegisterLockedTrail(vfx_mo, dx, dy, dz);
+}
+
+// [Netcode] Immediately evict removed mobjs from client-side visual tables so recycled heap addresses never alias
+void CL_PredOnMobjRemoved(const mobj_t *mo)
+{
+	int32_t slot;
+
+	if (!mo)
+		return;
+
+	if (cl_pred.vis_owner_count > 0)
+	{
+		slot = CL_PredFindVisOwner(mo);
+		if (slot >= 0)
+		{
+			uint32_t last = --cl_pred.vis_owner_count;
+			if ((uint32_t)slot < last)
+				cl_pred.vis_owners[slot] = cl_pred.vis_owners[last];
+			CL_PredRebuildVisOwnerHash();
+		}
+	}
+
+	if (cl_pred.locked_trail_count > 0)
+	{
+		slot = CL_PredFindLockedTrail(mo);
+		if (slot >= 0)
+		{
+			uint32_t last = --cl_pred.locked_trail_count;
+			if ((uint32_t)slot < last)
+				cl_pred.locked_trails[slot] = cl_pred.locked_trails[last];
+			CL_PredRebuildLockedTrailHash();
+		}
+	}
+
+	if (cl_pred.unlinked_follower_count > 0)
+	{
+		uint32_t i;
+		for (i = 0; i < cl_pred.unlinked_follower_count; i++)
+		{
+			if (cl_pred.unlinked_followers[i].mo == mo)
+			{
+				uint32_t last = --cl_pred.unlinked_follower_count;
+				if (i < last)
+					cl_pred.unlinked_followers[i] = cl_pred.unlinked_followers[last];
+				break;
+			}
+		}
+	}
+}
+
+// [Netcode] True if this object is a purely visual, non-collidable effect (custom Lua freeslot OR
+// built-in visual dust/spark/smoke/explosion/splash/bubble type) that is safe to shift visually onto its owning kart
 static dboolean CL_PredIsGenericVisualModMobj(const mobj_t *mobj)
 {
 	if (!mobj || mobj->type == MT_PLAYER)
@@ -3821,14 +4072,49 @@ static dboolean CL_PredIsGenericVisualModMobj(const mobj_t *mobj)
 		return false;
 	}
 
-	return (mobj->type >= MT_FIRSTFREESLOT
-		|| mobj->type == MT_SIGNSPARKLE
-		|| mobj->type == MT_THOK
-		|| mobj->type == MT_GHOST
-		|| mobj->type == MT_SPARK);
-}
+	if (mobj->type >= MT_FIRSTFREESLOT)
+		return true;
 
-static int32_t CL_PredFindLockedTrail(const mobj_t *mo);
+	switch (mobj->type)
+	{
+		case MT_SIGNSPARKLE:
+		case MT_THOK:
+		case MT_GHOST:
+		case MT_SPARK:
+		case MT_BALLHOGBOOM:
+		case MT_SPBEXPLOSION:
+		case MT_FZEROBOOM:
+		case MT_MINEEXPLOSION:
+		case MT_BOOMEXPLODE:
+		case MT_BOOMPARTICLE:
+		case MT_EXPLODE:
+		case MT_SMOLDERING:
+		case MT_SMOKE:
+		case MT_PARTICLE:
+		case MT_AIZDRIFTSTRAT:
+		case MT_AIRDROPDUST:
+		case MT_DRIFTDUST:
+		case MT_FASTDUST:
+		case MT_WIPEOUTTRAIL:
+		case MT_SPARKLETRAIL:
+		case MT_BOOSTSMOKE:
+		case MT_BOOSTFLAME:
+		case MT_DRIFTSPARK:
+		case MT_FASTLINE:
+		case MT_SPLISH:
+		case MT_LAVASPLISH:
+		case MT_SMALLBUBBLE:
+		case MT_MEDIUMBUBBLE:
+		case MT_WATERZAP:
+		case MT_BUBBLESHIELD_DEBRIS:
+		case MT_KARMAFIREWORK:
+		case MT_DEZLASER:
+		case MT_ITEMCLASH:
+			return true;
+		default:
+			return false;
+	}
+}
 
 static int32_t CL_PredFindUnlinkedFollower(const mobj_t *mo)
 {
@@ -3880,11 +4166,29 @@ static dboolean CL_PredIsKartAttachableType(const mobj_t *mobj)
 		case MT_RING:
 			// Only attach kart-orbiting ring-collect / ring-use animations (leave track rings untouched)
 			return (mobj->extravalue1 > 0);
+		case MT_SMK_MOLE:
+			// Only attach Monty Moles that have latched onto a player's kart (leave track moles untouched)
+			return (mobj->target != NULL && !P_MobjWasRemoved(mobj->target) && mobj->target->player != NULL);
+		case MT_TRAPBUBBLE:
+			// Only attach Trap Bubbles actively enclosing a player's kart
+			return (mobj->tracer != NULL && !P_MobjWasRemoved(mobj->tracer) && mobj->tracer->player != NULL);
 		case MT_KARMAHITBOX:
 		case MT_KARMAWHEEL:
 		case MT_DRIFTSPARK:
 		case MT_DRIFTDUST:
 		case MT_FASTDUST:
+		case MT_AIRDROPDUST:
+		case MT_PARTICLE:
+		case MT_WATERTRAIL:
+		case MT_WATERTRAILUNDERLAY:
+		case MT_SPLISH:
+		case MT_LAVASPLISH:
+		case MT_SMALLBUBBLE:
+		case MT_MEDIUMBUBBLE:
+		case MT_BUBBLESHIELD_DEBRIS:
+		case MT_DEZLASER:
+		case MT_GOTEMERALD:
+		case MT_FINISHFLAG:
 		case MT_BOOSTSMOKE:
 		case MT_WIPEOUTTRAIL:
 		case MT_SPARKLETRAIL:
@@ -3920,28 +4224,63 @@ static dboolean CL_PredIsKartAttachableType(const mobj_t *mobj)
 		case MT_BUBBLESHIELD:
 			return true;
 		default:
-			// [Netcode] Allow any purely visual, non-collidable custom Lua mobj (e.g. auras, cues, sparkles)
+			// [Netcode] Allow any purely visual, non-collidable custom Lua or built-in VFX mobj
 			return CL_PredIsGenericVisualModMobj(mobj);
 	}
+}
+
+static dboolean CL_PredIsParentOwnedByKart(const mobj_t *parent, const mobj_t *kmo)
+{
+	int32_t vslot;
+
+	if (!parent || !kmo || P_MobjWasRemoved(parent) || !CL_PredIsKartAttachableType(parent))
+		return false;
+
+	if (parent->target == kmo || parent->tracer == kmo)
+		return true;
+
+	vslot = CL_PredFindVisOwner(parent);
+	if (vslot >= 0 && cl_pred.vis_owners[vslot].owner_mo == kmo)
+		return true;
+
+	if (cl_pred.unlinked_follower_count > 0)
+	{
+		int32_t fslot = CL_PredFindUnlinkedFollower(parent);
+		if (fslot >= 0 && cl_pred.unlinked_followers[fslot].streak >= 2
+			&& cl_pred.unlinked_followers[fslot].owner_mo == kmo)
+			return true;
+	}
+
+	return false;
 }
 
 static dboolean CL_PredIsOwnedByKart(const mobj_t *mobj, const mobj_t *kmo)
 {
 	dboolean owned = false;
 	dboolean is_mod_vfx;
+	int32_t vslot;
 
 	if (!mobj || !kmo || mobj == kmo)
 		return false;
 
 	is_mod_vfx = CL_PredIsGenericVisualModMobj(mobj);
 
-	if (mobj->target == kmo)
+	// [Netcode] Check purely client-side visual owner table first (sliptide dust/sparks, water wakes, bubbles, etc.)
+	vslot = CL_PredFindVisOwner(mobj);
+	if (vslot >= 0)
+	{
+		if (cl_pred.vis_owners[vslot].spawn_lock)
+			return false; // Handled via spawn-locked locked_trails instead of rigid attachment
+		owned = (cl_pred.vis_owners[vslot].owner_mo == kmo);
+	}
+	else if (mobj->target == kmo)
 	{
 		owned = true;
 	}
-	else if ((mobj->type == MT_THOK || is_mod_vfx) && mobj->tracer == kmo)
+	else if ((mobj->type == MT_THOK || mobj->type == MT_TRAPBUBBLE || mobj->type == MT_OVERLAY || is_mod_vfx)
+		&& mobj->tracer == kmo)
 	{
-		// Attraction dash S_KSPARK1 trail and tracer-linked Lua mod effects
+		// Trap bubbles enclosing a player, attraction dash trails, and tracer-linked BLua mod effects
 		owned = true;
 	}
 	else if (mobj->type == MT_KARMAWHEEL)
@@ -3961,22 +4300,13 @@ static dboolean CL_PredIsOwnedByKart(const mobj_t *mobj, const mobj_t *kmo)
 		}
 	}
 	else if (mobj->target && !P_MobjWasRemoved(mobj->target)
-		&& (mobj->target->target == kmo || mobj->target->tracer == kmo))
+		&& (mobj->type == MT_OVERLAY || mobj->type == MT_BOOSTFLAME || mobj->type == MT_BOOSTSMOKE
+			|| mobj->type == MT_THOK || mobj->type == MT_GHOST || is_mod_vfx)
+		&& CL_PredIsParentOwnedByKart(mobj->target, kmo))
 	{
-		// 2-hop child overlays, rocket exhaust & Lua aura child effects (e.g. aura afterimages)
-		if ((mobj->type == MT_BOOSTFLAME || mobj->type == MT_BOOSTSMOKE) && mobj->target->type == MT_ROCKETSNEAKER)
-		{
-			owned = true;
-		}
-		else if (mobj->type == MT_OVERLAY
-			&& (mobj->target->type == MT_EGGMINE_SHIELD || mobj->target->type == MT_BUBBLESHIELD))
-		{
-			owned = true;
-		}
-		else if (is_mod_vfx && CL_PredIsGenericVisualModMobj(mobj->target))
-		{
-			owned = true;
-		}
+		// [Netcode] Universal 2-hop children: playerarrow item icons/counts, trapbubble bg/waves,
+		// rocket sneaker exhaust, shield overlays, and multi-part BLua mod effects
+		owned = true;
 	}
 	else if ((is_mod_vfx || mobj->type == MT_OVERLAY) && cl_pred.unlinked_follower_count > 0)
 	{
@@ -3993,7 +4323,7 @@ static dboolean CL_PredIsOwnedByKart(const mobj_t *mobj, const mobj_t *kmo)
 		return false;
 
 	// Don't swing distant stray dust/fastlines/mod particles that already drifted far away from the kart
-	if (mobj->type == MT_DRIFTDUST || mobj->type == MT_FASTLINE)
+	if (mobj->type == MT_DRIFTDUST || mobj->type == MT_FASTLINE || mobj->type == MT_PARTICLE)
 	{
 		fixed_t maxd = FixedMul(180 * FRACUNIT, kmo->scale);
 		if (R_PointToDist2(mobj->x, mobj->y, kmo->x, kmo->y) > maxd)
@@ -4048,18 +4378,33 @@ static dboolean CL_PredIsWorldSpaceAttached(const mobj_t *mobj)
 		case MT_SPARKLETRAIL:
 		case MT_SIGNSPARKLE:
 		case MT_FASTDUST:
+		case MT_AIRDROPDUST:
+		case MT_PARTICLE:
 		case MT_BOOSTSMOKE:
 		case MT_WIPEOUTTRAIL:
 		case MT_WATERZAP:
+		case MT_SPLISH:
+		case MT_LAVASPLISH:
+		case MT_SMALLBUBBLE:
+		case MT_MEDIUMBUBBLE:
+		case MT_BUBBLESHIELD_DEBRIS:
+		case MT_DEZLASER:
+		case MT_GOTEMERALD:
+		case MT_FINISHFLAG:
+		case MT_TRAPBUBBLE:
 		case MT_GHOST:
 		case MT_BATTLEPOINT:
 		case MT_PLAYERRETICULE:
 		case MT_PLAYERARROW:
 		case MT_PLAYERWANTED:
 			return true;
+		case MT_OVERLAY:
+			// Keep overhead item-box icons/counts and trap-bubble backgrounds aligned with their world-space parent
+			return (mobj->target != NULL && !P_MobjWasRemoved(mobj->target)
+				&& (mobj->target->type == MT_PLAYERARROW || mobj->target->type == MT_TRAPBUBBLE));
 		case MT_THOK:
 			// Attraction dash trail and custom Lua thok effects translate without yaw-whipping
-			return ((mobj->target == NULL && mobj->tracer != NULL) || !CL_PredIsKartBoundThokState(mobj));
+			return (mobj->target == NULL || !CL_PredIsKartBoundThokState(mobj));
 		default:
 			// Custom Lua visual mobjs translate in world space so overhead icons, cues, and sparkles never yaw-whip
 			return (mobj->type >= MT_FIRSTFREESLOT);
@@ -4212,6 +4557,20 @@ static void CL_PredTransformRivalAttachedState(int32_t slot, const mobj_t *mobj,
 	out->subsector = R_PointInSubsector(out->x, out->y);
 }
 
+static void CL_PredRebuildLockedTrailHash(void)
+{
+	uint32_t i;
+
+	memset(cl_pred.locked_trail_hash, 0xFF, sizeof(cl_pred.locked_trail_hash));
+	for (i = 0; i < cl_pred.locked_trail_count; i++)
+	{
+		uint32_t h = CL_PredHashPtr(cl_pred.locked_trails[i].mo, CLPRED_LOCKED_HASH_SIZE - 1);
+		while (cl_pred.locked_trail_hash[h] >= 0)
+			h = (h + 1) & (CLPRED_LOCKED_HASH_SIZE - 1);
+		cl_pred.locked_trail_hash[h] = (int16_t)i;
+	}
+}
+
 static void CL_PredPruneLockedTrails(void)
 {
 	uint32_t i, write_i = 0;
@@ -4222,24 +4581,34 @@ static void CL_PredPruneLockedTrails(void)
 		subsector_t *ss;
 		if (!mo || P_MobjWasRemoved(mo) || mo->thinker.function == (actionf_p1)P_RemoveThinkerDelayed)
 			continue;
-		// Keep render sector fresh for moving pinned bursts (e.g. sparkle rings, speed lines)
+		// Keep render sector fresh for moving pinned bursts (e.g. sparkle rings, speed lines, debris)
 		ss = R_PointInSubsector(mo->x + cl_pred.locked_trails[i].dx, mo->y + cl_pred.locked_trails[i].dy);
 		cl_pred.locked_trails[i].vis_sec = ss ? ss->sector : (mo->subsector ? mo->subsector->sector : NULL);
 		if (write_i != i)
 			cl_pred.locked_trails[write_i] = cl_pred.locked_trails[i];
 		write_i++;
 	}
-	cl_pred.locked_trail_count = write_i;
+	if (write_i != cl_pred.locked_trail_count)
+	{
+		cl_pred.locked_trail_count = write_i;
+		CL_PredRebuildLockedTrailHash();
+	}
 }
 
 static int32_t CL_PredFindLockedTrail(const mobj_t *mo)
 {
-	uint32_t i;
+	uint32_t h;
 
-	for (i = 0; i < cl_pred.locked_trail_count; i++)
+	if (!mo || cl_pred.locked_trail_count == 0)
+		return -1;
+
+	h = CL_PredHashPtr(mo, CLPRED_LOCKED_HASH_SIZE - 1);
+	while (cl_pred.locked_trail_hash[h] >= 0)
 	{
-		if (cl_pred.locked_trails[i].mo == mo)
-			return (int32_t)i;
+		int32_t slot = cl_pred.locked_trail_hash[h];
+		if (cl_pred.locked_trails[slot].mo == mo)
+			return slot;
+		h = (h + 1) & (CLPRED_LOCKED_HASH_SIZE - 1);
 	}
 	return -1;
 }
@@ -4249,6 +4618,7 @@ static void CL_PredRegisterLockedTrail(mobj_t *mo, fixed_t dx, fixed_t dy, fixed
 	fixed_t maxd, dist;
 	subsector_t *ss;
 	uint32_t slot;
+	dboolean need_rebuild = false;
 
 	if (!mo || CL_PredFindLockedTrail(mo) >= 0)
 		return;
@@ -4267,6 +4637,7 @@ static void CL_PredRegisterLockedTrail(mobj_t *mo, fixed_t dx, fixed_t dy, fixed
 		memmove(&cl_pred.locked_trails[0], &cl_pred.locked_trails[1],
 			(CLPRED_MAX_LOCKED_TRAILS - 1) * sizeof(cl_pred.locked_trails[0]));
 		slot = CLPRED_MAX_LOCKED_TRAILS - 1;
+		need_rebuild = true;
 	}
 	else
 	{
@@ -4279,6 +4650,62 @@ static void CL_PredRegisterLockedTrail(mobj_t *mo, fixed_t dx, fixed_t dy, fixed
 	cl_pred.locked_trails[slot].dz = dz;
 	ss = R_PointInSubsector(mo->x + dx, mo->y + dy);
 	cl_pred.locked_trails[slot].vis_sec = ss ? ss->sector : (mo->subsector ? mo->subsector->sector : NULL);
+
+	if (need_rebuild)
+	{
+		CL_PredRebuildLockedTrailHash();
+	}
+	else
+	{
+		uint32_t h = CL_PredHashPtr(mo, CLPRED_LOCKED_HASH_SIZE - 1);
+		while (cl_pred.locked_trail_hash[h] >= 0)
+			h = (h + 1) & (CLPRED_LOCKED_HASH_SIZE - 1);
+		cl_pred.locked_trail_hash[h] = (int16_t)slot;
+	}
+}
+
+// [Netcode] True if this kart-emitted trail should be rotated around the kart's predicted heading when pinned to the road
+static dboolean CL_PredIsRotatedSpawnLockTrail(mobjtype_t type)
+{
+	switch (type)
+	{
+		case MT_SNEAKERTRAIL:
+		case MT_AIRDROPDUST:
+		case MT_PARTICLE:
+		case MT_DRIFTDUST:
+		case MT_FASTDUST:
+		case MT_WIPEOUTTRAIL:
+		case MT_SPARKLETRAIL:
+		case MT_BOOSTSMOKE:
+		case MT_AIZDRIFTSTRAT:
+			return true;
+		default:
+			return false;
+	}
+}
+
+// [Netcode] Pin a newly-spawned trail/burst/explosion onto the predicted kart spot (optionally rotating wheel offsets)
+static void CL_PredLockMobjToKart(mobj_t *mo, const mobj_t *kmo,
+	fixed_t pred_x, fixed_t pred_y, fixed_t pred_z, angle_t pred_ang, dboolean rotate_around_kart)
+{
+	if (!mo || !kmo)
+		return;
+
+	if (rotate_around_kart)
+	{
+		angle_t delta_ang = pred_ang - kmo->angle;
+		fixed_t rx = mo->x - kmo->x;
+		fixed_t ry = mo->y - kmo->y;
+		fixed_t cos_d = FINECOSINE((delta_ang >> ANGLETOFINESHIFT) & FINEMASK);
+		fixed_t sin_d = FINESINE((delta_ang >> ANGLETOFINESHIFT) & FINEMASK);
+		fixed_t tx = pred_x + FixedMul(rx, cos_d) - FixedMul(ry, sin_d);
+		fixed_t ty = pred_y + FixedMul(rx, sin_d) + FixedMul(ry, cos_d);
+		CL_PredRegisterLockedTrail(mo, tx - mo->x, ty - mo->y, pred_z - kmo->z);
+	}
+	else
+	{
+		CL_PredRegisterLockedTrail(mo, pred_x - kmo->x, pred_y - kmo->y, pred_z - kmo->z);
+	}
 }
 
 // [Netcode] Confirm this kart is strictly the closest active player to an unlinked mod visual effect
@@ -4300,12 +4727,12 @@ static dboolean CL_PredIsClosestPlayerToMobj(const mobj_t *mo, const mobj_t *kmo
 	return true;
 }
 
-// [Netcode] Detect & pin brand-new unlinked mod VFX (e.g. starbursts, speed lines, rings spawned without .target)
-// Requires tight kart proximity PLUS exact-origin OR shared forward motion so track scenery is never grabbed
+// [Netcode] Detect & pin brand-new unlinked mod VFX (e.g. starbursts, trick-fail blasts, speed lines spawned without .target)
+// Checks tight proximity to BOTH the kart's origin and 1-tic-ahead (kart + mom) so bursts spawned at p.mo + p.mo.mom are caught
 static dboolean CL_PredTrySpawnLockUnlinkedKartVFX(mobj_t *mo, const mobj_t *kmo,
 	fixed_t pred_x, fixed_t pred_y, fixed_t pred_z)
 {
-	fixed_t scale, dist_xy, dz;
+	fixed_t scale, dist_xy, dist_ahead, min_dist, dz;
 	dboolean exact_origin, shared_motion;
 
 	if (!mo || !kmo || mo->mobjlifetime > 2 || mo->target != NULL || mo->tracer != NULL)
@@ -4318,11 +4745,13 @@ static dboolean CL_PredTrySpawnLockUnlinkedKartVFX(mobj_t *mo, const mobj_t *kmo
 
 	scale = (kmo->scale > 0) ? kmo->scale : FRACUNIT;
 	dist_xy = R_PointToDist2(mo->x, mo->y, kmo->x, kmo->y);
+	dist_ahead = R_PointToDist2(mo->x, mo->y, kmo->x + kmo->momx, kmo->y + kmo->momy);
+	min_dist = (dist_ahead < dist_xy) ? dist_ahead : dist_xy;
 	dz = abs(mo->z - kmo->z);
-	if (dist_xy > FixedMul(64 * FRACUNIT, scale) || dz > kmo->height + FixedMul(48 * FRACUNIT, scale))
+	if (min_dist > FixedMul(64 * FRACUNIT, scale) || dz > kmo->height + FixedMul(48 * FRACUNIT, scale))
 		return false;
 
-	exact_origin = (dist_xy <= FixedMul(12 * FRACUNIT, scale) && dz <= kmo->height);
+	exact_origin = (min_dist <= FixedMul(12 * FRACUNIT, scale) && dz <= kmo->height);
 	shared_motion = false;
 	if (!exact_origin)
 	{
@@ -4335,7 +4764,7 @@ static dboolean CL_PredTrySpawnLockUnlinkedKartVFX(mobj_t *mo, const mobj_t *kmo
 
 	if (!exact_origin && !shared_motion)
 		return false;
-	if (!CL_PredIsClosestPlayerToMobj(mo, kmo, dist_xy))
+	if (!CL_PredIsClosestPlayerToMobj(mo, kmo, min_dist))
 		return false;
 
 	CL_PredRegisterLockedTrail(mo, pred_x - kmo->x, pred_y - kmo->y, pred_z - kmo->z);
@@ -4351,7 +4780,7 @@ static void CL_PredTrackUnlinkedFollowerForKart(mobj_t *mo, const mobj_t *kmo, i
 
 	if (!mo || !kmo || mo->target != NULL || mo->tracer != NULL)
 		return;
-	if (mo->type < MT_FIRSTFREESLOT && mo->type != MT_THOK && mo->type != MT_OVERLAY)
+	if (mo->type != MT_OVERLAY && !CL_PredIsGenericVisualModMobj(mo))
 		return;
 	if (mo->flags & (MF_SOLID | MF_SPECIAL | MF_MISSILE | MF_SHOOTABLE
 		| MF_ENEMY | MF_BOSS | MF_SPRING | MF_MONITOR | MF_PUSHABLE | MF_AMBIENT))
@@ -4423,6 +4852,7 @@ void CL_PredPrepareAttachedFrame(void)
 	dboolean have_rivals;
 	const mobj_t *pmo;
 	fixed_t local_pred_x, local_pred_y, local_pred_z;
+	angle_t local_pred_ang;
 
 	cl_pred.attached_count = 0;
 	cl_pred.extrap_child_count = 0;
@@ -4431,11 +4861,15 @@ void CL_PredPrepareAttachedFrame(void)
 	if (!playeringame[consoleplayer] || !CL_PredShouldRenderMobj(players[consoleplayer].mo))
 	{
 		cl_pred.locked_trail_count = 0;
+		memset(cl_pred.locked_trail_hash, 0xFF, sizeof(cl_pred.locked_trail_hash));
+		cl_pred.vis_owner_count = 0;
+		memset(cl_pred.vis_owner_hash, 0xFF, sizeof(cl_pred.vis_owner_hash));
 		cl_pred.unlinked_follower_count = 0;
 		return;
 	}
 
 	CL_PredPruneLockedTrails();
+	CL_PredPruneVisOwners();
 	CL_PredPruneUnlinkedFollowers();
 
 	pmo = players[consoleplayer].mo;
@@ -4445,10 +4879,12 @@ void CL_PredPrepareAttachedFrame(void)
 	local_pred_x = cl_pred.pose_new.x + cl_pred.smooth_err_x;
 	local_pred_y = cl_pred.pose_new.y + cl_pred.smooth_err_y;
 	local_pred_z = cl_pred.pose_new.z + cl_pred.smooth_err_z;
+	local_pred_ang = cl_pred.pose_new.angle + (angle_t)cl_pred.smooth_err_angle;
 
 	for (th = thlist[THINK_MOBJ].next; th != &thlist[THINK_MOBJ]; th = th->next)
 	{
 		mobj_t *mo;
+		int32_t vslot;
 
 		if (th->function == (actionf_p1)P_RemoveThinkerDelayed)
 			continue;
@@ -4461,52 +4897,81 @@ void CL_PredPrepareAttachedFrame(void)
 		if (cl_pred.locked_trail_count > 0 && CL_PredFindLockedTrail(mo) >= 0)
 			continue;
 
-		// Spawn-lock ground boost fire trails (MT_SNEAKERTRAIL) behind predicted local & rival karts
-		if (mo->type == MT_SNEAKERTRAIL && mo->target != NULL)
+		// [Netcode] Pin client-tagged spawn-lock effects (slip-dash bursts, water/lava splashes,
+		// underwater bubbles, bubble shatter debris, SPB/Eggman/F-Zero/Karma blasts, item clashes)
+		vslot = (cl_pred.vis_owner_count > 0) ? CL_PredFindVisOwner(mo) : -1;
+		if (vslot >= 0 && cl_pred.vis_owners[vslot].spawn_lock)
 		{
-			if (mo->mobjlifetime <= 3)
+			if (!cl_pred.vis_owners[vslot].locked_done)
 			{
-				if (mo->target == pmo && cl_pred.pose_new.valid)
+				const mobj_t *owner = cl_pred.vis_owners[vslot].owner_mo;
+				dboolean rot = CL_PredIsRotatedSpawnLockTrail(mo->type);
+				cl_pred.vis_owners[vslot].locked_done = true;
+
+				if (owner == pmo && cl_pred.pose_new.valid)
 				{
-					angle_t pred_ang = cl_pred.pose_new.angle + (angle_t)cl_pred.smooth_err_angle;
-					angle_t delta_ang = pred_ang - pmo->angle;
-					fixed_t rx = mo->x - pmo->x;
-					fixed_t ry = mo->y - pmo->y;
-					fixed_t cos_d = FINECOSINE((delta_ang >> ANGLETOFINESHIFT) & FINEMASK);
-					fixed_t sin_d = FINESINE((delta_ang >> ANGLETOFINESHIFT) & FINEMASK);
-					fixed_t tx = local_pred_x + FixedMul(rx, cos_d) - FixedMul(ry, sin_d);
-					fixed_t ty = local_pred_y + FixedMul(rx, sin_d) + FixedMul(ry, cos_d);
-					CL_PredRegisterLockedTrail(mo, tx - mo->x, ty - mo->y, local_pred_z - pmo->z);
+					CL_PredLockMobjToKart(mo, pmo, local_pred_x, local_pred_y, local_pred_z, local_pred_ang, rot);
 				}
-				else if (have_rivals)
+				else if (have_rivals && owner)
 				{
 					int32_t rslot;
 					for (rslot = 0; rslot < CLPRED_MAX_EXTRAP_PLAYERS; rslot++)
 					{
-						const mobj_t *rmo;
 						if (!cl_pred.extrap_players[rslot].active || !cl_pred.extrap_players[rslot].pose_new.valid)
 							continue;
-						rmo = cl_pred.extrap_players[rslot].mo;
-						if (rmo && mo->target == rmo)
+						if (cl_pred.extrap_players[rslot].mo == owner)
 						{
-							fixed_t rpx = cl_pred.extrap_players[rslot].pose_new.x + cl_pred.extrap_players[rslot].smooth_err_x;
-							fixed_t rpy = cl_pred.extrap_players[rslot].pose_new.y + cl_pred.extrap_players[rslot].smooth_err_y;
-							fixed_t rpz = cl_pred.extrap_players[rslot].pose_new.z + cl_pred.extrap_players[rslot].smooth_err_z;
-							angle_t rpa = cl_pred.extrap_players[rslot].pose_new.angle + (angle_t)cl_pred.extrap_players[rslot].smooth_err_drawangle;
-							angle_t delta_ang = rpa - rmo->angle;
-							fixed_t rx = mo->x - rmo->x;
-							fixed_t ry = mo->y - rmo->y;
-							fixed_t cos_d = FINECOSINE((delta_ang >> ANGLETOFINESHIFT) & FINEMASK);
-							fixed_t sin_d = FINESINE((delta_ang >> ANGLETOFINESHIFT) & FINEMASK);
-							fixed_t tx = rpx + FixedMul(rx, cos_d) - FixedMul(ry, sin_d);
-							fixed_t ty = rpy + FixedMul(rx, sin_d) + FixedMul(ry, cos_d);
-							CL_PredRegisterLockedTrail(mo, tx - mo->x, ty - mo->y, rpz - rmo->z);
+							CL_PredLockMobjToKart(mo, owner,
+								cl_pred.extrap_players[rslot].pose_new.x + cl_pred.extrap_players[rslot].smooth_err_x,
+								cl_pred.extrap_players[rslot].pose_new.y + cl_pred.extrap_players[rslot].smooth_err_y,
+								cl_pred.extrap_players[rslot].pose_new.z + cl_pred.extrap_players[rslot].smooth_err_z,
+								cl_pred.extrap_players[rslot].pose_new.angle + (angle_t)cl_pred.extrap_players[rslot].smooth_err_drawangle,
+								rot);
 							break;
 						}
 					}
 				}
 			}
 			continue;
+		}
+
+		// [Netcode] Spawn-lock kart-emitted road/air trails (boost fire, airdrop trail, draft dust,
+		// drift dust, dash dust, wipeout dust, invincibility sparkles, rocket/flame smoke)
+		// so they stay naturally behind your tires along curves instead of sliding sideways
+		if (mo->type != MT_AIZDRIFTSTRAT && CL_PredIsRotatedSpawnLockTrail(mo->type) && mo->mobjlifetime <= 3)
+		{
+			if (CL_PredIsOwnedByKart(mo, pmo) && cl_pred.pose_new.valid)
+			{
+				CL_PredLockMobjToKart(mo, pmo, local_pred_x, local_pred_y, local_pred_z, local_pred_ang, true);
+				continue;
+			}
+			if (have_rivals)
+			{
+				int32_t rslot;
+				dboolean pinned_rival = false;
+				for (rslot = 0; rslot < CLPRED_MAX_EXTRAP_PLAYERS; rslot++)
+				{
+					const mobj_t *rmo;
+					if (!cl_pred.extrap_players[rslot].active || !cl_pred.extrap_players[rslot].pose_new.valid)
+						continue;
+					rmo = cl_pred.extrap_players[rslot].mo;
+					if (rmo && CL_PredIsOwnedByKart(mo, rmo))
+					{
+						CL_PredLockMobjToKart(mo, rmo,
+							cl_pred.extrap_players[rslot].pose_new.x + cl_pred.extrap_players[rslot].smooth_err_x,
+							cl_pred.extrap_players[rslot].pose_new.y + cl_pred.extrap_players[rslot].smooth_err_y,
+							cl_pred.extrap_players[rslot].pose_new.z + cl_pred.extrap_players[rslot].smooth_err_z,
+							cl_pred.extrap_players[rslot].pose_new.angle + (angle_t)cl_pred.extrap_players[rslot].smooth_err_drawangle,
+							true);
+						pinned_rival = true;
+						break;
+					}
+				}
+				if (pinned_rival)
+					continue;
+			}
+			if (mo->type == MT_SNEAKERTRAIL)
+				continue;
 		}
 
 		// [Netcode] Pin fading ghost afterimages (MT_GHOST) and sparkle bursts (MT_SIGNSPARKLE) to the track
@@ -4545,7 +5010,7 @@ void CL_PredPrepareAttachedFrame(void)
 
 		// [Netcode] Catch unlinked mod VFX spawned without .target (bursts/speed-lines pinned at spawn,
 		// and persistent kart-following icons tracked across ticks)
-		if (mo->target == NULL && mo->tracer == NULL)
+		if (vslot < 0 && mo->target == NULL && mo->tracer == NULL)
 		{
 			if (CL_PredTrySpawnLockUnlinkedKartVFX(mo, pmo, local_pred_x, local_pred_y, local_pred_z))
 				continue;
@@ -5991,13 +6456,9 @@ dboolean CL_PredShouldExtrapItem(const mobj_t *mobj)
 		}
 	}
 
-	// Spawn-locked ground boost fire trails, pinned ghost afterimages, sparkle bursts & unlinked mod VFX
-	if (cl_pred.locked_trail_count > 0
-		&& (mobj->type == MT_SNEAKERTRAIL || CL_PredIsGenericVisualModMobj(mobj)))
-	{
-		if (CL_PredFindLockedTrail(mobj) >= 0)
-			return true;
-	}
+	// [Netcode] Spawn-locked trails, splashes, shatter shards, explosions & unlinked bursts (O(1) hash lookup)
+	if (cl_pred.locked_trail_count > 0 && CL_PredFindLockedTrail(mobj) >= 0)
+		return true;
 
 	// 1B: Recently launched/dropped local player items
 	for (i = 0; i < cl_pred.launch_count; i++)
@@ -6075,9 +6536,8 @@ dboolean CL_PredApplyExtrapItemState(const mobj_t *mobj, fixed_t frac, interpmob
 		}
 	}
 
-	// Spawn-locked ground boost fire trails, pinned ghost afterimages, sparkle bursts & unlinked mod VFX
-	if (cl_pred.locked_trail_count > 0
-		&& (mobj->type == MT_SNEAKERTRAIL || CL_PredIsGenericVisualModMobj(mobj)))
+	// [Netcode] Spawn-locked trails, splashes, shatter shards, explosions & unlinked bursts (O(1) hash lookup)
+	if (cl_pred.locked_trail_count > 0)
 	{
 		int32_t tslot = CL_PredFindLockedTrail(mobj);
 		if (tslot >= 0)
@@ -6177,8 +6637,7 @@ sector_t *CL_PredGetExtrapItemRenderSector(const mobj_t *mobj)
 			return cl_pred.extrap_children[i].vis_sec;
 	}
 
-	if (cl_pred.locked_trail_count > 0
-		&& (mobj->type == MT_SNEAKERTRAIL || CL_PredIsGenericVisualModMobj(mobj)))
+	if (cl_pred.locked_trail_count > 0)
 	{
 		int32_t tslot = CL_PredFindLockedTrail(mobj);
 		if (tslot >= 0)

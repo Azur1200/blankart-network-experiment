@@ -11493,8 +11493,11 @@ void A_SSMineExplode(void *thing)
 
 	P_DoBlockThingsIterate(xl, yl, xh, yh, PIT_MineExplode);
 
+	// [Netcode] Propagate victim kart visual owner for SPB/Eggman explosions (stationary track mines have NULL)
+	CL_PredSetVisualSpawnScope(CL_PredGetVisualOwner(actor));
 	for (d = 0; d < 16; d++)
 		K_SpawnKartExplosion(actor->x, actor->y, actor->z, explodedist + 32*mapobjectscale, 32, type, d*(ANGLE_45/4), true, false, actor->target); // 32 <-> 64
+	CL_PredSetVisualSpawnScope(NULL);
 
 	if (!P_MobjWasRemoved(actor->target) && actor->target->player)
 		color = actor->target->player->skincolor;
@@ -11590,6 +11593,7 @@ void A_BallhogExplode(void *thing)
 		return;
 
 	mo2 = P_SpawnMobj(actor->x, actor->y, actor->z, MT_BALLHOGBOOM);
+	CL_PredNoteExtrapChildBurst(mo2, actor); // [Netcode] Align Ballhog explosion with extrapolated Ballhog position
 	P_SetScale(mo2, actor->scale*2);
 	mo2->destscale = mo2->scale;
 	S_StartSound(mo2, actor->info->deathsound);

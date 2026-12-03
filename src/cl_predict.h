@@ -167,6 +167,12 @@ void CL_PredGetSmoothViewOffset(uint8_t viewnum, fixed_t *ox, fixed_t *oy, fixed
 dboolean CL_PredGetFirstPersonView(uint8_t viewnum, fixed_t *out_x, fixed_t *out_y, fixed_t *out_z, struct subsector_t **out_subsector);
 
 // [Netcode] Keeps drift sparks, tire dust, boost flames, and held/orbiting items glued to predicted karts
+void CL_PredNoteVisualOwner(mobj_t *vfx_mo, const mobj_t *owner_mo, dboolean spawn_lock);
+const mobj_t *CL_PredGetVisualOwner(const mobj_t *vfx_mo);
+void CL_PredSetVisualSpawnScope(const mobj_t *owner_mo);
+const mobj_t *CL_PredGetVisualSpawnScope(void);
+void CL_PredNoteExtrapChildBurst(mobj_t *vfx_mo, const mobj_t *extrap_parent);
+void CL_PredOnMobjRemoved(const mobj_t *mo);
 dboolean CL_PredShouldAttachMobj(const mobj_t *mobj);
 void CL_PredTransformAttachedState(const mobj_t *mobj, fixed_t frac, struct interpmobjstate_t *out);
 void CL_PredPrepareAttachedFrame(void);

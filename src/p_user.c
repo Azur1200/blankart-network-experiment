@@ -2102,6 +2102,8 @@ static void P_DoBubbleBreath(player_t *player)
 
 	if (bubble)
 	{
+		// [Netcode] Keep underwater robot electric sparks glued to kart and pin breath bubbles at predicted kart spot
+		CL_PredNoteVisualOwner(bubble, player->mo, (bubble->type != MT_WATERZAP));
 		bubble->threshold = 42;
 		bubble->destscale = player->mo->scale;
 		P_SetScale(bubble, bubble->destscale);

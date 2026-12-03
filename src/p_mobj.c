@@ -3514,6 +3514,8 @@ void P_MobjCheckWater(mobj_t *mobj)
 
 				if (bubble)
 				{
+					if (mobj->player)
+						CL_PredNoteVisualOwner(bubble, mobj, true); // [Netcode] Pin underwater movement bubbles onto predicted kart spot
 					if (P_MobjFlip(mobj)*mobj->momz < 0)
 						bubble->momz = mobj->momz >> 4;
 					else
@@ -3583,6 +3585,8 @@ void P_MobjCheckWater(mobj_t *mobj)
 
 					splish->destscale = mobj->scale;
 					P_SetScale(splish, mobj->scale);
+					if (mobj->player)
+						CL_PredNoteVisualOwner(splish, mobj, true); // [Netcode] Pin water/lava entry splash onto predicted kart spot
 				}
 
 				// skipping stone!
@@ -3629,6 +3633,8 @@ void P_MobjCheckWater(mobj_t *mobj)
 
 				splish->destscale = mobj->scale;
 				P_SetScale(splish, mobj->scale);
+				if (mobj->player)
+					CL_PredNoteVisualOwner(splish, mobj, true); // [Netcode] Pin water/lava exit splash onto predicted kart spot
 			}
 		}
 	}
@@ -4330,6 +4336,8 @@ static void P_RingThinker(mobj_t *mobj)
 			{
 				mobj->renderflags &= ~RF_DONTDRAW;
 				spark = P_SpawnMobj(mobj->x, mobj->y, mobj->z, MT_SIGNSPARKLE);	// Spawn a fancy sparkle
+				if (mobj->target && mobj->target->player)
+					CL_PredNoteVisualOwner(spark, mobj->target, true); // [Netcode] Pin orbiting ring sparkle onto predicted kart spot
 				K_MatchGenericExtraFlags(spark, mobj);
 				spark->colorized = true;
 				spark->color = mobj->color ? mobj->color : SKINCOLOR_YELLOW;	// Use yellow if the ring doesn't use a skin color. (It should be red for SPB rings, but let normal rings look fancy too!)
@@ -9632,7 +9640,7 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 		if (mobj->state == &states[S_BOOSTSMOKESPAWNER] || mobj->extravalue2)
 		{
 			mobj_t *smoke = P_SpawnMobj(mobj->x, mobj->y, mobj->z+(8<<FRACBITS), MT_BOOSTSMOKE);
-			P_SetTarget(&smoke->target, mobj->target); // [Netcode] Link boost smoke to owner so it tracks the predicted kart
+			CL_PredNoteVisualOwner(smoke, mobj->target, true); // [Netcode] Pin boost smoke onto predicted kart spot without mutating target
 
 			P_SetScale(smoke, mobj->target->scale/2);
 			smoke->destscale = 3*mobj->target->scale/2;
@@ -9955,7 +9963,7 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 						(player->mo->x - player->mo->momx) + P_ReturnThrustX(NULL, a, mobj->radius - (5*scale)),
 						(player->mo->y - player->mo->momy) + P_ReturnThrustY(NULL, a, mobj->radius - (5*scale)),
 						(player->mo->z - player->mo->momz), MT_THOK);
-					P_SetTarget(&wave->target, player->mo); // [Netcode] Link shield wave to owner so it tracks the predicted kart
+					CL_PredNoteVisualOwner(wave, player->mo, false); // [Netcode] Keep Bubble Shield waves on predicted kart without mutating target
 
 					wave->colorized = true;
 					wave->color = SKINCOLOR_BLUE;
@@ -10252,58 +10260,69 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 		}
 		break;
 	case MT_FZEROBOOM: // F-Zero explosion
-		if (!mobj->extravalue1)
 		{
-			fixed_t mx = P_ReturnThrustX(NULL, mobj->angle, 32*mobj->scale);
-			fixed_t my = P_ReturnThrustY(NULL, mobj->angle, 32*mobj->scale);
-			mobj_t *explosion = P_SpawnMobj(mobj->x + (2*mx), mobj->y + (2*my), mobj->z+(mobj->height/2), MT_THOK);
-
-			P_SetMobjState(explosion, S_FZEROBOOM1);
-			explosion->scale = mobj->scale*2;
-			explosion->momx = mx;
-			explosion->momy = my;
-
-			S_StartSound(mobj, mobj->info->seesound);
-			mobj->extravalue1 = 1;
-		}
-
-		if (mobj->extravalue1 != 2 && !S_SoundPlaying(mobj, mobj->info->attacksound))
-			S_StartSound(mobj, mobj->info->attacksound);
-
-		if (mobj->extravalue2 <= 8) // Short delay
-			mobj->extravalue2++; // flametimer
-		else // fire + smoke pillar
-		{
-			uint8_t i;
-
-			fixed_t rand_x;
-			fixed_t rand_y;
-
-			rand_y = mobj->y + (P_RandomRange(PR_EXPLOSION, -32, 32)*mobj->scale);
-			rand_x = mobj->x + (P_RandomRange(PR_EXPLOSION, -32, 32)*mobj->scale);
-
-			mobj_t *fire = P_SpawnMobj(rand_x, rand_y, mobj->z, MT_THOK);
-
-			fire->sprite = SPR_FPRT;
-			fire->frame = FF_FULLBRIGHT|FF_TRANS30;
-			fire->scale = mobj->scale*4;
-			fire->momz = P_RandomRange(PR_SMOLDERING, 2, 3)*mobj->scale;
-			fire->scalespeed = mobj->scale/12;
-			fire->destscale = 1;
-			fire->tics = TICRATE;
-
-			for (i = 0; i < 2; i++)
+			const mobj_t *vowner = CL_PredGetVisualOwner(mobj);
+			if (!vowner && mobj->target && !P_MobjWasRemoved(mobj->target) && mobj->target->player)
+				vowner = mobj->target;
+			if (!mobj->extravalue1)
 			{
-				rand_y = mobj->y + (P_RandomRange(PR_SMOLDERING, -16, 16)*mobj->scale);
-				rand_x = mobj->x + (P_RandomRange(PR_SMOLDERING, -16, 16)*mobj->scale);
+				fixed_t mx = P_ReturnThrustX(NULL, mobj->angle, 32*mobj->scale);
+				fixed_t my = P_ReturnThrustY(NULL, mobj->angle, 32*mobj->scale);
+				mobj_t *explosion = P_SpawnMobj(mobj->x + (2*mx), mobj->y + (2*my), mobj->z+(mobj->height/2), MT_THOK);
+				if (vowner)
+					CL_PredNoteVisualOwner(explosion, vowner, true);
 
-				mobj_t *smoke = P_SpawnMobj(rand_x, rand_y, mobj->z, MT_SMOKE);
+				P_SetMobjState(explosion, S_FZEROBOOM1);
+				explosion->scale = mobj->scale*2;
+				explosion->momx = mx;
+				explosion->momy = my;
 
-				P_SetMobjState(smoke, S_FZSLOWSMOKE1);
-				smoke->scale = mobj->scale;
-				smoke->momz = P_RandomRange(PR_SMOLDERING, 3, 10)*mobj->scale;
-				smoke->destscale = mobj->scale*4;
-				smoke->scalespeed = mobj->scale/24;
+				S_StartSound(mobj, mobj->info->seesound);
+				mobj->extravalue1 = 1;
+			}
+
+			if (mobj->extravalue1 != 2 && !S_SoundPlaying(mobj, mobj->info->attacksound))
+				S_StartSound(mobj, mobj->info->attacksound);
+
+			if (mobj->extravalue2 <= 8) // Short delay
+				mobj->extravalue2++; // flametimer
+			else // fire + smoke pillar
+			{
+				uint8_t i;
+
+				fixed_t rand_x;
+				fixed_t rand_y;
+
+				rand_y = mobj->y + (P_RandomRange(PR_EXPLOSION, -32, 32)*mobj->scale);
+				rand_x = mobj->x + (P_RandomRange(PR_EXPLOSION, -32, 32)*mobj->scale);
+
+				mobj_t *fire = P_SpawnMobj(rand_x, rand_y, mobj->z, MT_THOK);
+				if (vowner)
+					CL_PredNoteVisualOwner(fire, vowner, true);
+
+				fire->sprite = SPR_FPRT;
+				fire->frame = FF_FULLBRIGHT|FF_TRANS30;
+				fire->scale = mobj->scale*4;
+				fire->momz = P_RandomRange(PR_SMOLDERING, 2, 3)*mobj->scale;
+				fire->scalespeed = mobj->scale/12;
+				fire->destscale = 1;
+				fire->tics = TICRATE;
+
+				for (i = 0; i < 2; i++)
+				{
+					rand_y = mobj->y + (P_RandomRange(PR_SMOLDERING, -16, 16)*mobj->scale);
+					rand_x = mobj->x + (P_RandomRange(PR_SMOLDERING, -16, 16)*mobj->scale);
+
+					mobj_t *smoke = P_SpawnMobj(rand_x, rand_y, mobj->z, MT_SMOKE);
+					if (vowner)
+						CL_PredNoteVisualOwner(smoke, vowner, true);
+
+					P_SetMobjState(smoke, S_FZSLOWSMOKE1);
+					smoke->scale = mobj->scale;
+					smoke->momz = P_RandomRange(PR_SMOLDERING, 3, 10)*mobj->scale;
+					smoke->destscale = mobj->scale*4;
+					smoke->scalespeed = mobj->scale/24;
+				}
 			}
 		}
 		break;
@@ -10801,6 +10820,9 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 		else
 		{
 			mobj_t *trail = P_SpawnMobj(mobj->x, mobj->y, mobj->z, MT_THOK);
+			const mobj_t *vowner = CL_PredGetVisualOwner(mobj);
+			if (vowner)
+				CL_PredNoteVisualOwner(trail, vowner, true); // [Netcode] Pin karma firework trail to same kart burst offset
 			P_SetMobjState(trail, S_KARMAFIREWORKTRAIL);
 			P_SetScale(trail, mobj->scale);
 			trail->destscale = 1;
@@ -12418,6 +12440,9 @@ void P_RemoveMobj(mobj_t *mobj)
 	I_Assert(mobj != NULL);
 	if (P_MobjWasRemoved(mobj))
 		return; // something already removing this mobj.
+
+	// [Netcode] Evict removed mobj from client-side visual tables so recycled pointers never alias
+	CL_PredOnMobjRemoved(mobj);
 
 	mobj->thinker.function = (actionf_p1)P_RemoveThinkerDelayed; // shh. no recursing.
 	LUA_HookMobj(mobj, MOBJ_HOOK(MobjRemoved));

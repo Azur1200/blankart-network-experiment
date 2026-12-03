@@ -3658,6 +3658,7 @@ void K_SpawnWaterTrail(mobj_t *mobj)
 			// underlay
 			water = P_SpawnMobj(x1, y1,
 				((mobj->eflags & MFE_VERTICALFLIP) ? mobj->waterbottom - FixedMul(mobjinfo[MT_WATERTRAILUNDERLAY].height, mobj->scale) : mobj->watertop), MT_WATERTRAILUNDERLAY);
+			CL_PredNoteVisualOwner(water, mobj, false); // [Netcode] Keep water wake glued to predicted kart wheels
 			water->angle = forwardangle - ANGLE_180 - ANG15;
 			water->destscale = max(trailScale + sideScale, mapobjectscale/5);
 			water->momx = mobj->momx;
@@ -3671,6 +3672,7 @@ void K_SpawnWaterTrail(mobj_t *mobj)
 			// overlay
 			water = P_SpawnMobj(x1, y1,
 				((mobj->eflags & MFE_VERTICALFLIP) ? mobj->waterbottom - FixedMul(mobjinfo[MT_WATERTRAIL].height, mobj->scale) : mobj->watertop), MT_WATERTRAIL);
+			CL_PredNoteVisualOwner(water, mobj, false); // [Netcode] Keep water wake glued to predicted kart wheels
 			water->angle = forwardangle - ANGLE_180 - ANG15;
 			water->destscale = max(trailScale + sideScale, mapobjectscale/5);
 			water->momx = mobj->momx;
@@ -3685,6 +3687,7 @@ void K_SpawnWaterTrail(mobj_t *mobj)
 			// Underlay
 			water = P_SpawnMobj(x2, y2,
 				((mobj->eflags & MFE_VERTICALFLIP) ? mobj->waterbottom - FixedMul(mobjinfo[MT_WATERTRAILUNDERLAY].height, mobj->scale) : mobj->watertop), MT_WATERTRAILUNDERLAY);
+			CL_PredNoteVisualOwner(water, mobj, false); // [Netcode] Keep water wake glued to predicted kart wheels
 			water->angle = forwardangle - ANGLE_180 + ANG15;
 			water->destscale = max(trailScale - sideScale, mapobjectscale/5);
 			water->momx = mobj->momx;
@@ -3698,6 +3701,7 @@ void K_SpawnWaterTrail(mobj_t *mobj)
 			// Overlay
 			water = P_SpawnMobj(x2, y2,
 				((mobj->eflags & MFE_VERTICALFLIP) ? mobj->waterbottom - FixedMul(mobjinfo[MT_WATERTRAIL].height, mobj->scale) : mobj->watertop), MT_WATERTRAIL);
+			CL_PredNoteVisualOwner(water, mobj, false); // [Netcode] Keep water wake glued to predicted kart wheels
 			water->angle = forwardangle - ANGLE_180 + ANG15;
 			water->destscale = max(trailScale - sideScale, mapobjectscale/5);
 			water->momx = mobj->momx;
@@ -3719,6 +3723,7 @@ void K_SpawnWaterTrail(mobj_t *mobj)
 	{
 		water = P_SpawnMobj(mobj->x, mobj->y,
 			((mobj->eflags & MFE_VERTICALFLIP) ? mobj->waterbottom - FixedMul(mobjinfo[MT_SPLISH].height, mobj->scale) :mobj->watertop), MT_SPLISH);
+		CL_PredNoteVisualOwner(water, mobj, true); // [Netcode] Pin water splash onto predicted kart position
 		if (mobj->eflags & MFE_GOOWATER)
 			S_StartSound(water, sfx_ghit);
 		else
@@ -5549,6 +5554,18 @@ void K_SpawnKartExplosion(fixed_t x, fixed_t y, fixed_t z, fixed_t radius, int32
 
 		if (source && !P_MobjWasRemoved(source))
 			P_SetTarget(&mobj->target, source);
+
+		// [Netcode] Pin SPB/Eggman/Lua kart-centered explosion rings onto the victim/owner's predicted kart
+		{
+			const mobj_t *vowner = CL_PredGetVisualSpawnScope();
+			if (!vowner && source && !P_MobjWasRemoved(source) && source->type == MT_PLAYER
+				&& R_PointToDist2(x, y, source->x, source->y) <= FixedMul(96 * FRACUNIT, source->scale > 0 ? source->scale : FRACUNIT))
+			{
+				vowner = source;
+			}
+			if (vowner)
+				CL_PredNoteVisualOwner(mobj, vowner, true);
+		}
 	}
 }
 
@@ -5558,6 +5575,7 @@ void K_SpawnKartExplosion(fixed_t x, fixed_t y, fixed_t z, fixed_t radius, int32
 void K_SpawnMineExplosion(mobj_t *source, uint8_t color)
 {
 	int32_t i, radius, height;
+	const mobj_t *vis_owner = CL_PredGetVisualOwner(source);
 	mobj_t *smoldering = P_SpawnMobj(source->x, source->y, source->z, MT_SMOLDERING);
 	mobj_t *dust;
 	mobj_t *truc;
@@ -5566,6 +5584,8 @@ void K_SpawnMineExplosion(mobj_t *source, uint8_t color)
 	fixed_t rand_y;
 	fixed_t rand_z;
 
+	if (vis_owner)
+		CL_PredNoteVisualOwner(smoldering, vis_owner, true); // [Netcode] Pin SPB/Eggman kart blast to victim's predicted spot
 	K_MatchGenericExtraFlags(smoldering, source);
 	smoldering->tics = TICRATE*3;
 	radius = source->radius>>FRACBITS;
@@ -5577,6 +5597,8 @@ void K_SpawnMineExplosion(mobj_t *source, uint8_t color)
 	for (i = 0; i < 32; i++)
 	{
 		dust = P_SpawnMobj(source->x, source->y, source->z, MT_SMOKE);
+		if (vis_owner)
+			CL_PredNoteVisualOwner(dust, vis_owner, true);
 		P_SetMobjState(dust, S_OPAQUESMOKE1);
 		dust->angle = (ANGLE_180/16) * i;
 		P_SetScale(dust, source->scale);
@@ -5589,6 +5611,8 @@ void K_SpawnMineExplosion(mobj_t *source, uint8_t color)
 		rand_x = source->x + P_RandomRange(PR_EXPLOSION, -radius, radius)*FRACUNIT;
 
 		truc = P_SpawnMobj(rand_x, rand_y, rand_z, MT_BOOMEXPLODE);
+		if (vis_owner)
+			CL_PredNoteVisualOwner(truc, vis_owner, true);
 		K_MatchGenericExtraFlags(truc, source);
 		P_SetScale(truc, source->scale);
 		truc->destscale = source->scale*6;
@@ -5610,6 +5634,8 @@ void K_SpawnMineExplosion(mobj_t *source, uint8_t color)
 		rand_x = source->x + P_RandomRange(PR_EXPLOSION, -radius, radius)*FRACUNIT;
 
 		dust = P_SpawnMobj(rand_x, rand_y, rand_z, MT_SMOKE);
+		if (vis_owner)
+			CL_PredNoteVisualOwner(dust, vis_owner, true);
 		P_SetMobjState(dust, S_OPAQUESMOKE1);
 		P_SetScale(dust, source->scale);
 		dust->destscale = source->scale*10;
@@ -5622,6 +5648,8 @@ void K_SpawnMineExplosion(mobj_t *source, uint8_t color)
 		rand_x = source->x + P_RandomRange(PR_EXPLOSION, -radius, radius)*FRACUNIT;
 
 		truc = P_SpawnMobj(rand_x, rand_y, rand_z, MT_BOOMPARTICLE);
+		if (vis_owner)
+			CL_PredNoteVisualOwner(truc, vis_owner, true);
 		K_MatchGenericExtraFlags(truc, source);
 		P_SetScale(truc, source->scale);
 		truc->destscale = source->scale*5;
@@ -5982,6 +6010,7 @@ static void K_SpawnAIZDust(player_t *player)
 		newx = player->mo->x + P_ReturnThrustX(player->mo, travelangle - (player->aizdriftstrat*ANGLE_45), FixedMul(24*FRACUNIT, player->mo->scale));
 		newy = player->mo->y + P_ReturnThrustY(player->mo, travelangle - (player->aizdriftstrat*ANGLE_45), FixedMul(24*FRACUNIT, player->mo->scale));
 		spark = P_SpawnMobj(newx, newy, player->mo->z, MT_AIZDRIFTSTRAT);
+		CL_PredNoteVisualOwner(spark, player->mo, false); // [Netcode] Keep sliptide dust glued beside predicted kart without mutating target
 
 		spark->angle = travelangle+(player->aizdriftstrat*ANGLE_90);
 		P_SetScale(spark, (spark->destscale = (3*player->mo->scale)>>2));
@@ -6542,7 +6571,7 @@ static void K_FlameDashLeftoverSmoke(mobj_t *src)
 	for (i = 0; i < 2; i++)
 	{
 		mobj_t *smoke = P_SpawnMobj(src->x, src->y, src->z+(8<<FRACBITS), MT_BOOSTSMOKE);
-		P_SetTarget(&smoke->target, src); // [Netcode] Link smoke to owner so it moves with the predicted kart
+		CL_PredNoteVisualOwner(smoke, src, true); // [Netcode] Pin flame-dash smoke to predicted kart spot without mutating target
 
 		P_SetScale(smoke, src->scale);
 		smoke->destscale = 3*src->scale/2;
@@ -9619,6 +9648,7 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 
 				//player->flashing = 0;
 				eggsexplode = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_SPBEXPLOSION);
+				CL_PredNoteVisualOwner(eggsexplode, player->mo, true); // [Netcode] Pin Eggman blast onto victim's predicted kart
 				if (player->eggmanblame >= 0
 				&& player->eggmanblame < MAXPLAYERS
 				&& playeringame[player->eggmanblame]
@@ -12203,6 +12233,7 @@ static void K_KartSlipdash(player_t *player, dboolean onground)
 					P_ReturnThrustY(NULL, player->mo->angle + ANGLE_67h*i, -20*player->mo->scale),
 					0, MT_AIZDRIFTSTRAT
 				);
+				CL_PredNoteVisualOwner(strat, player->mo, true); // [Netcode] Pin slip-dash release burst onto predicted kart rear
 				strat->angle = player->mo->angle + ANGLE_67h*i;
 				P_SetScale(strat, FixedMul(player->slipdashcharge + FRACUNIT/4, mapobjectscale));
 				strat->destscale = strat->scale;
@@ -12226,6 +12257,7 @@ static void K_KartSlipdash(player_t *player, dboolean onground)
 	if (!P_IsPredicting() && player->slipdashcharge && leveltime & 1)
 	{
 		mobj_t *spark = P_SpawnMobjFromMobj(player->mo, 0, 0, -4*mapobjectscale, MT_DRIFTSPARK);
+		CL_PredNoteVisualOwner(spark, player->mo, false); // [Netcode] Keep sliptide green charge sparks glued to predicted kart
 		P_SetMobjState(spark, S_SLIPSPARK1);
 		spark->color = SKINCOLOR_GREEN;
 		spark->angle = player->mo->angle - player->aizdriftstrat*ANGLE_90;
@@ -15702,7 +15734,7 @@ void K_KartAttractHomingAttack(player_t *player)
 		}
 
 		mo = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_THOK);
-		P_SetTarget(&mo->tracer, player->mo); // [Netcode] Link spark to owner so it moves with the predicted kart
+		CL_PredNoteVisualOwner(mo, player->mo, false); // [Netcode] Keep attraction dash sparks on predicted kart without mutating tracer
 		P_SetMobjState(mo, S_KSPARK1);
 		mo->renderflags |= RF_ADD|RF_FULLBRIGHT|RF_TRANS30;
 		mo->color = SKINCOLOR_YELLOW;

@@ -212,9 +212,20 @@ static void HWR_DrawDropShadow(mobj_t *thing, fixed_t scale)
 		return;
 
 	// sprite offset
-	interp.x += thing->sprxoff;
-	interp.y += thing->spryoff;
-	interp.z += thing->sprzoff;
+	if (CL_PredShouldRenderMobj(thing))
+	{
+		fixed_t ox, oy, oz, cz;
+		CL_PredGetRenderOffsets(thing, &ox, &oy, &oz, &cz);
+		interp.x += ox;
+		interp.y += oy;
+		interp.z += oz;
+	}
+	else
+	{
+		interp.x += thing->sprxoff;
+		interp.y += thing->spryoff;
+		interp.z += thing->sprzoff;
+	}
 
 	groundz = R_GetShadowZ(thing, &groundslope);
 

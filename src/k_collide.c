@@ -56,7 +56,25 @@ void K_ItemDamage(mobj_t *t1, mobj_t *t2, dboolean clash)
 	P_InstaThrust(t1, K_GetCollideAngle(t2, t1), 16*FRACUNIT);
 
 	if (clash)
-		P_SpawnMobj(t1->x/2 + t2->x/2, t1->y/2 + t2->y/2, t1->z/2 + t2->z/2, MT_ITEMCLASH);
+	{
+		mobj_t *fx = P_SpawnMobj(t1->x/2 + t2->x/2, t1->y/2 + t2->y/2, t1->z/2 + t2->z/2, MT_ITEMCLASH);
+		// [Netcode] Pin item clash burst onto kart or extrapolated projectile when clashing on/near a moving kart
+		if (t1->player)
+			CL_PredNoteVisualOwner(fx, t1, true);
+		else if (t2->player)
+			CL_PredNoteVisualOwner(fx, t2, true);
+		else if (t1->target && !P_MobjWasRemoved(t1->target) && t1->target->player
+			&& R_PointToDist2(t1->x, t1->y, t1->target->x, t1->target->y) <= FixedMul(140 * FRACUNIT, t1->target->scale))
+			CL_PredNoteVisualOwner(fx, t1->target, true);
+		else if (t2->target && !P_MobjWasRemoved(t2->target) && t2->target->player
+			&& R_PointToDist2(t2->x, t2->y, t2->target->x, t2->target->y) <= FixedMul(140 * FRACUNIT, t2->target->scale))
+			CL_PredNoteVisualOwner(fx, t2->target, true);
+		else
+		{
+			CL_PredNoteExtrapChildBurst(fx, t1);
+			CL_PredNoteExtrapChildBurst(fx, t2);
+		}
+	}
 }
 
 // makes sure that hitthing isn't set to tmthing, otherwise the bounce doesn't work

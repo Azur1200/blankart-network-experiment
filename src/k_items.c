@@ -2222,6 +2222,7 @@ void K_BreakBubbleShield(player_t* player)
 
 		if (!P_MobjWasRemoved(shard))
 		{
+			CL_PredNoteVisualOwner(shard, player->mo, true); // [Netcode] Pin Bubble Shield shatter shards onto predicted kart spot
 			//CONS_Printf(M_GetText("randzang: %d, randang: %d\n"), randzang / FRACUNIT, randang / FRACUNIT);
 
 			mul_vec.x = FixedMul(move_magnitude, mul_vec.x);
@@ -3219,7 +3220,7 @@ void K_HoldUseItem_AttractionShield(player_t *player, dboolean itemjustdown, dbo
 		fixed_t y = player->mo->y + (P_RandomRange(PR_ITEM_ATTRACT, r, -r)<<FRACBITS);
 		fixed_t z = player->mo->z + (P_RandomKey(PR_ITEM_ATTRACT, player->mo->height>>FRACBITS)<<FRACBITS);
 		mobj_t *spark = P_SpawnMobj(x, y, z, MT_WATERZAP);
-		P_SetTarget(&spark->target, player->mo); // [Netcode] Link spark to owner so it moves with the predicted kart
+		CL_PredNoteVisualOwner(spark, player->mo, false); // [Netcode] Keep attraction charge zaps on predicted kart without mutating target
 		S_StartSound(spark, sfx_beelec);
 		spark->color = SKINCOLOR_YELLOW;
 		spark->colorized = true;

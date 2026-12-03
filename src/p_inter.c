@@ -399,6 +399,7 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, dboolean heightcheck)
 				}
 
 				boom = P_SpawnMobj(special->target->x, special->target->y, special->target->z, MT_BOOMEXPLODE);
+				CL_PredNoteVisualOwner(boom, special->target, true); // [Netcode] Pin Karma blast onto kart's predicted spot
 
 				boom->scale = special->target->scale;
 				boom->destscale = special->target->scale;
@@ -417,12 +418,14 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, dboolean heightcheck)
 			else if (special->target->player->karmamode == KARMAMODE_ITEM && P_CanPickupItem(player, PICKUPITEM_ITEM))
 			{
 				mobj_t *poof = P_SpawnMobj(special->x, special->y, special->z, MT_EXPLODE);
+				CL_PredNoteVisualOwner(poof, special->target, true); // [Netcode] Pin Karma pickup poof onto kart's predicted spot
 				S_StartSound(poof, special->info->seesound);
 
 				// Karma fireworks
 				for (i = 0; i < 5; i++)
 				{
 					mobj_t *firework = P_SpawnMobj(special->x, special->y, special->z, MT_KARMAFIREWORK);
+					CL_PredNoteVisualOwner(firework, special->target, true); // [Netcode] Pin Karma fireworks onto kart's predicted spot
 					firework->momx = (special->target->momx + toucher->momx) / 2;
 					firework->momy = (special->target->momy + toucher->momy) / 2;
 					firework->momz = (special->target->momz + toucher->momz) / 2;
@@ -447,6 +450,8 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, dboolean heightcheck)
 			{
 				mobj_t *poof = P_SpawnMobj(special->x, special->y, special->z, MT_EXPLODE);
 				uint8_t ptadd = 1; // No WANTED bonus for tricking
+
+				CL_PredNoteVisualOwner(poof, special->target, true); // [Netcode] Pin Karma eggman poof onto kart's predicted spot
 
 				S_StartSound(poof, special->info->seesound);
 
@@ -527,6 +532,7 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, dboolean heightcheck)
 				S_StopSound(special); // Don't continue playing the gurgle or the siren
 
 				spbexplode = P_SpawnMobj(toucher->x, toucher->y, toucher->z, MT_SPBEXPLOSION);
+				CL_PredNoteVisualOwner(spbexplode, toucher, true); // [Netcode] Pin SPB blast onto victim's predicted kart
 				spbexplode->extravalue1 = 1; // Tell K_ExplodePlayer to use extra knockback
 				if (special->target && !P_MobjWasRemoved(special->target))
 					P_SetTarget(&spbexplode->target, special->target);
@@ -579,6 +585,7 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, dboolean heightcheck)
 			for (i = 0; i < 5; i++)
 			{
 				mobj_t *firework = P_SpawnMobj(special->x, special->y, special->z, MT_KARMAFIREWORK);
+				CL_PredNoteVisualOwner(firework, toucher, true); // [Netcode] Pin UFO reward fireworks onto predicted kart spot
 				firework->momx = toucher->momx;
 				firework->momy = toucher->momy;
 				firework->momz = toucher->momz;
@@ -2129,6 +2136,7 @@ static dboolean P_KillPlayer(player_t *player, mobj_t *inflictor, mobj_t *source
 		if (gametypes[gametype]->rules & GTR_CIRCUIT)
 		{
 			mobj_t *boom = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_FZEROBOOM);
+			CL_PredNoteVisualOwner(boom, player->mo, true); // [Netcode] Pin F-Zero death blast onto predicted kart spot
 			boom->scale = player->mo->scale;
 			boom->angle = player->mo->angle;
 			P_SetTarget(&boom->target, player->mo);
@@ -2501,6 +2509,7 @@ dboolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, int32_t
 					if ((gametypes[gametype]->rules & GTR_KARMA) && player->karmamode == KARMAMODE_EGGMAN )
 					{
 						mobj_t *poof = P_SpawnMobj(player->mo->x, player->mo->y, player->mo->z, MT_EXPLODE);
+						CL_PredNoteVisualOwner(poof, player->mo, true); // [Netcode] Pin Karma Eggman poof onto predicted kart spot
 						S_StartSound(poof, mobjinfo[MT_KARMAHITBOX].seesound);
 						player->karmamode = KARMAMODE_DEFAULT;
 					}
