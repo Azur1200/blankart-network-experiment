@@ -439,7 +439,7 @@ static dboolean M_ItemSelectable(const menuitem_t *item)
 static uint32_t M_StringCvarLength(consvar_t *cv)
 {
 	if (cv == &cv_dummyip)
-		return 28;
+		return 33;
 	else if (cv == &cv_dummyname || cv == &cv_playername[0] || cv == &cv_playername[1] || cv == &cv_playername[2] || cv == &cv_playername[3])
 		return MAXPLAYERNAME + 1;
 	else if (cv == &cv_dummyreplaysave)
