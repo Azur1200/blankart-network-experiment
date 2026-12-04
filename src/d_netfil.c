@@ -1826,7 +1826,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 		if (cv_addons_option.value == 3 && *cv_addons_folder.string != '\0')
 		{
 			// first, check any custom directory if specified
-			homecheck = filesearch(filename, cv_addons_folder.string, wantedhash, completepath, 10);
+			homecheck = filesearch(filename, cv_addons_folder.string, wantedhash, completepath, 10, 10);
 
 			if (homecheck == FS_FOUND) // we found the file, so return that we have :)
 				return FS_FOUND;
@@ -1836,7 +1836,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 		}
 
 		// next, check "DOWNLOAD" directory
-		homecheck = filesearch(filename, "DOWNLOAD", wantedhash, completepath, 10);
+		homecheck = filesearch(filename, "DOWNLOAD", wantedhash, completepath, 10, 10);
 
 		if (homecheck == FS_FOUND) // we found the file, so return that we have :)
 			return FS_FOUND;
@@ -1845,7 +1845,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 		// if not found at all, just move on without doing anything
 
 		// next, check "addons" directory
-		homecheck = filesearch(filename, "addons", wantedhash, completepath, 10);
+		homecheck = filesearch(filename, "addons", wantedhash, completepath, 10, 10);
 
 		if (homecheck == FS_FOUND) // we found the file, so return that we have :)
 			return FS_FOUND;
@@ -1857,7 +1857,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 	// first, check SRB2's "home" directory
 	if (nfastcmp(srb2home, "."))
 	{
-		homecheck = filesearch(filename, srb2home, wantedhash, completepath, 10);
+		homecheck = filesearch(filename, srb2home, wantedhash, completepath, 10, 10);
 
 		if (homecheck == FS_FOUND) // we found the file, so return that we have :)
 			return FS_FOUND;
@@ -1869,7 +1869,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 	if (nfastcmp(srb2path, "."))
 	{
 		// next, check SRB2's "path" directory
-		homecheck = filesearch(filename, srb2path, wantedhash, completepath, 10);
+		homecheck = filesearch(filename, srb2path, wantedhash, completepath, 10, 10);
 
 		if (homecheck == FS_FOUND) // we found the file, so return that we have :)
 			return FS_FOUND;
@@ -1879,7 +1879,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 	}
 
 	// finally check "." directory
-	homecheck = filesearch(filename, ".", wantedhash, completepath, 10);
+	homecheck = filesearch(filename, ".", wantedhash, completepath, 10, 10);
 
 	if (homecheck != FS_NOTFOUND) // if not found this time, fall back on the below return statement
 		return homecheck; // otherwise return the result we got

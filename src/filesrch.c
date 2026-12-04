@@ -65,7 +65,9 @@ static const char *exclude_paths[] = {
 	NULL
 };
 
-filestatus_t filesearch(char *filename, const char *startpath, uint64_t wantedhash, dboolean completepath, int maxsearchdepth)
+// #define OLD_FILESEARCH
+#ifdef OLD_FILESEARCH
+filestatus_t filesearch(char *filename, const char *startpath, uint64_t wantedhash, dboolean completepath, int maxsearchdepth, int discard)
 {
 	filestatus_t retval = FS_NOTFOUND;
 	DIR **dirhandle;
@@ -227,6 +229,131 @@ filestatus_t filesearch(char *filename, const char *startpath, uint64_t wantedha
 
 	return retval;
 }
+
+#else
+
+//todo: possibly slightly slower than the above due to the recursive walk? it can walk through many other subfolders before even reaching the file (if it does at all)
+// might be a good idea to hold onto a list of subfolders to walk thru *after* checking all individual files in the current folder first
+// in fact might be a good idea to batch file searches when needed (for example when doing this search from CL_CheckFiles or G_LoadDemoExtraFiles)
+// also the hash check with checkfilehash is mega slow since it opens every single individual file for freads
+static char filesearchpath[MAXFILEPATH];
+filestatus_t filesearch(char *filename, const char *startpath, uint64_t wantedhash, dboolean completepath, int maxsearchdepth, int depthleft)
+{
+	filestatus_t retval = FS_NOTFOUND;
+
+	struct dirent *dent;
+	struct stat fsstat;
+	size_t searchpathindex;
+	int found = 0;
+	
+	DIR *dirhandle = opendir(startpath);
+	if (dirhandle == NULL)
+	{
+		return FS_NOTFOUND;
+	}
+	
+	if (depthleft == maxsearchdepth)
+	{
+		strcpy(filesearchpath, startpath);
+	}
+	searchpathindex = strlen(startpath) + 1;
+	if (filesearchpath[searchpathindex-2] != PATHSEP[0])
+	{
+		filesearchpath[searchpathindex-1] = PATHSEP[0];
+	}
+	else
+	{
+		searchpathindex--;
+	}
+	
+	while((!found) && (depthleft <= maxsearchdepth) && ((dent = readdir(dirhandle)) != NULL))
+	{
+		// we don't want to scan uptree
+		if (fasticmp(".", dent->d_name) || fasticmp("..", dent->d_name))
+		{
+			continue;
+		}
+
+		// okay, now we actually want searchpath to incorporate d_name
+		filesearchpath[searchpathindex] = 0;
+		strcpy(&filesearchpath[searchpathindex], dent->d_name);
+
+		// was the file (re)moved? can't stat it
+		if (stat(filesearchpath, &fsstat) == 0) // do we want to follow symlinks? if not: change it to lstat
+		{
+			if (S_ISDIR(fsstat.st_mode))
+			{
+				if (depthleft <= 0)
+					continue; // No additional folder delving permitted...
+
+				if (depthleft == maxsearchdepth)
+				{
+					// When we're at the root of the search, we exclude certain folders.
+					const char **path = exclude_paths;
+					dboolean skipfolder = false;
+					for (; *path != NULL; path++)
+					{
+						if (fasticmp(*path, dent->d_name))
+						{
+							skipfolder = true;
+							break;
+						}
+					}
+
+					// This folder is excluded
+					if (skipfolder)
+					{
+						continue;
+					}
+				}
+
+				//todo: make the recursion smarter by digging into folders only after checking files
+				// the walk should look like /a/* -> /a/b/* -> /a/c/* -> /a/b/x/* -> /a/b/y/* -> /a/c/u/* -> /a/b/v/*
+				// basically all searches at this level should happen at the same level as depthleft until no entries at this level exist
+				// oh hey tree structure
+				// 3 |     a
+				// 2 |  b     c
+				// 1 | x y   u v
+				retval = filesearch(filename, filesearchpath, wantedhash, completepath, maxsearchdepth, depthleft - 1);
+				if (retval == FS_FOUND)
+				{
+					found = 1;
+					continue;
+				}
+			}
+			else
+			{
+				// todo: if batching checks only need to do up to MAX_WADFILES tests per entry here
+
+				// I am a file!
+				if (nfasticmp(filename, dent->d_name))
+					continue; // Not what we're looking for!
+
+				// if I were to do batch multi-file search the hash of the working file can just be made once with W_MakeFileHash lol
+				switch (checkfilehash(filesearchpath, wantedhash))
+				{
+					case FS_FOUND:
+						if (completepath)
+							strcpy(filename, filesearchpath);
+						else
+							strcpy(filename, dent->d_name);
+						retval = FS_FOUND;
+						found = 1;
+						break;
+					case FS_BADHASH:
+						retval = FS_BADHASH;
+						break;
+					default: // prevent some compiler warnings
+						break;
+				}
+			}
+		}
+	}
+
+	closedir(dirhandle);
+	return retval;
+}
+#endif
 
 char exttable[NUM_EXT_TABLE][7] = { // maximum extension length (currently 4) plus 3 (null terminator, stop, and length including previous two)
 	"\5.txt", "\5.cfg", // exec
