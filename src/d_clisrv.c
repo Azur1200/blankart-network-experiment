@@ -7631,7 +7631,9 @@ static void RenewHolePunch(void)
 
 	if ((now - past) > 20)
 	{
-		I_NetRegisterHolePunch();
+		if (cv_rendezvousserver.string[0])
+			I_NetRegisterHolePunch();
+
 		past = now;
 	}
 }
