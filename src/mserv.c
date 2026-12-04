@@ -69,7 +69,7 @@ static CV_PossibleValue_t masterserver_update_rate_cons_t[] = {
 
 //https://ms.kartkrew.org/ms/api
 consvar_t cv_masterserver = CVAR_INIT ("masterserver", "https://ms.blankart.cc/MS/1", CV_SAVE|CV_CALL, NULL, MasterServer_OnChange);
-consvar_t cv_rendezvousserver = CVAR_INIT ("holepunchserver", "relay.kartkrew.org", CV_SAVE, NULL, NULL);
+consvar_t cv_rendezvousserver = CVAR_INIT ("holepunchserver", "", CV_SAVE, NULL, NULL);
 consvar_t cv_servername = CVAR_INIT ("servername", "BlanKart server", CV_SAVE|CV_CALL|CV_NOINIT, NULL, Update_parameters);
 consvar_t cv_server_contact = CVAR_INIT ("server_contact", "", CV_SAVE|CV_CALL|CV_NOINIT, NULL, Update_parameters);
 
