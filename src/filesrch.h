@@ -28,9 +28,12 @@ extern consvar_t cv_addons_option, cv_addons_folder, cv_addons_md5, cv_addons_sh
 
 
 */
-
 filestatus_t filesearch(char *filename, const char *startpath, uint64_t wantedhash, 
 	dboolean completepath, int maxsearchdepth, int depthleft);
+
+
+int32_t multifilesearch(fileneeded_t neededfiles[], int32_t numneededfiles, const char *startpath,
+		dboolean completepath, int maxsearchdepth, int depthleft);
 
 #define menudepth 20
 
