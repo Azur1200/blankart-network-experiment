@@ -74,6 +74,7 @@ struct fileneeded_t
 
 extern int32_t fileneedednum;
 extern fileneeded_t fileneeded[MAX_WADFILES];
+extern multifilesearch_t *mfsinfo;
 #define DOWNLOADDIR_PART "downloads"
 extern char downloaddir[];
 
@@ -170,7 +171,10 @@ void Command_Downloads_f(void);
 // Search a file in the wadpath, return FS_FOUND when found
 filestatus_t findfile(char *filename, uint64_t wantedhash,
 	dboolean completepath);
-int32_t multifindfile(fileneeded_t neededfiles[], int32_t neededfilesnum, dboolean completepath);
+
+int32_t multifindfile(fileneeded_t neededfiles[], 
+	int32_t neededfilesnum, dboolean completepath);
+
 filestatus_t checkfilehash(const char *filename, uint64_t wantedhash);
 
 void nameonly(char *s);

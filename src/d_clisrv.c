@@ -801,7 +801,7 @@ static inline void CL_DrawConnectionStatus(void)
 
 			// ima just count files here
 			for (i = 0; i < fileneedednum; i++)
-				if (fileneeded[i].status != FS_NOTCHECKED)
+				if (fileneeded[i].status == FS_FOUND || fileneeded[i].status == FS_OPEN)
 					checkednum++;
 
 			// Loading progress
@@ -1848,6 +1848,10 @@ static dboolean CL_FinishedFileList(void)
 	}
 	else if (i == 3) // too many files
 	{
+		if (mfsinfo != NULL)
+		{
+			free(mfsinfo);
+		}
 		D_QuitNetGame();
 		CL_Reset();
 		M_ReturnToConnectMenu();
@@ -1860,6 +1864,10 @@ static dboolean CL_FinishedFileList(void)
 	}
 	else if (i == 2) // cannot join for some reason
 	{
+		if (mfsinfo != NULL)
+		{
+			free(mfsinfo);
+		}
 		D_QuitNetGame();
 		CL_Reset();
 		M_ReturnToConnectMenu();
@@ -1874,6 +1882,10 @@ static dboolean CL_FinishedFileList(void)
 	}
 	else if (i == 1)
 	{
+		if (mfsinfo != NULL)
+		{
+			free(mfsinfo);
+		}
 		if (serverisfull)
 		{
 			M_StartMessage2("Full Server" ,M_GetText(
@@ -1889,6 +1901,11 @@ static dboolean CL_FinishedFileList(void)
 	}
 	else
 	{
+		if (mfsinfo != NULL)
+		{
+			free(mfsinfo);
+		}
+
 		// must download something
 		// can we, though?
 #ifdef HAVE_CURL
@@ -2046,6 +2063,14 @@ static dboolean CL_ServerConnectionSearchTicker(tic_t *asksent)
 				return true;
 			}
 
+			if (mfsinfo != NULL) free(mfsinfo);
+			mfsinfo = malloc(sizeof(multifilesearch_t));
+			if (mfsinfo == NULL) 
+				I_Error("Failed to allocate mfsinfo");
+
+			mfsinfo->stage = 0;
+			mfsinfo->nextnewstage = true;
+
 			cl_mode = cv_serverinfoscreen.value ? CL_VIEWSERVER : CL_CHECKFILES;
 			ChangeServMusic(SERVMUS_1, true,false);
 		}
@@ -2093,6 +2118,14 @@ static dboolean CL_ServerConnectionTicker(const char *tmpsave, tic_t *oldtic, ti
 		case CL_ASKFULLFILELIST:
 			if (cl_lastcheckedfilecount == UINT16_MAX) // All files retrieved
 			{
+				if (mfsinfo != NULL) free(mfsinfo);
+				mfsinfo = malloc(sizeof(multifilesearch_t));
+				if (mfsinfo == NULL) 
+					I_Error("Failed to allocate mfsinfo");
+				
+				mfsinfo->stage = 0;
+				mfsinfo->nextnewstage = true;
+
 				cl_mode = cv_serverinfoscreen.value ? CL_VIEWSERVER : CL_CHECKFILES;
 				ChangeServMusic(SERVMUS_1, true,false);
 			}

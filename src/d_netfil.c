@@ -81,6 +81,8 @@ static filetran_t transfer[MAXNETNODES];
 // Receiver structure
 int32_t fileneedednum; // Number of files needed to join the server
 fileneeded_t fileneeded[MAX_WADFILES]; // List of needed files
+multifilesearch_t *mfsinfo;
+
 static tic_t lasttimeackpacketsent = 0;
 #ifdef HAVE_THREADS
 static I_mutex downloadmutex;
@@ -591,7 +593,10 @@ int32_t CL_CheckFiles(void)
 	}
 
 	// let's go hunting!!!
-	multifindfile(fileneeded, fileneedednum, true);
+	if (multifindfile(fileneeded, fileneedednum, true) == -1)
+	{
+		return 4;
+	}
 
 	for (i = 0; i < fileneedednum; i++)
 	{
@@ -1805,55 +1810,80 @@ filestatus_t checkfilehash(const char *filename, uint64_t wantedhash)
 // I agree it was kinda stupid lol
 int32_t multifindfile(fileneeded_t neededfiles[], int32_t neededfilesnum, dboolean completepath)
 {
-	int32_t totalfoundfiles = 0;
-#if 0
-	// skip for Iwads, as they wont be in there
-	if (!startupiwadcount)
-#endif
+	int32_t searchresult = 0;
+
+	if (mfsinfo->stage == 0 && mfsinfo->nextnewstage)
 	{
 		if (cv_addons_option.value == 3 && *cv_addons_folder.string != '\0')
 		{
 			// first, check any custom directory if specified
-			totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, cv_addons_folder.string, completepath, 10, 10);
-			if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
-				return totalfoundfiles;
+			mfsinfo = initmultifilesearch(cv_addons_folder.string, completepath, 10, 10, mfsinfo);
+			mfsinfo->stage = 0;
+			mfsinfo->nextnewstage = false;
 		}
+		else
+		{
+			mfsinfo->stage++;
+		}
+	}
 
-		// check "." directory
-		totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, ".", completepath, 10, 10);
-		if (totalfoundfiles == neededfilesnum)
-			return totalfoundfiles;
+	// multifile search is more efficient at just checking "." right away
+	// it doesn't remember directories it has already traversed so these two being before that made it slower
+	// // next, check "DOWNLOAD" directory
+	// // next, check "addons" directory
 
-		// multifile search is more efficient at just checking "." right away
-		// it doesn't remember directories it has already traversed so these two being before that made it slower
-		// // next, check "DOWNLOAD" directory
-		// totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, "DOWNLOAD", completepath, 10, 10);
-		// if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
-		// 	return totalfoundfiles;
-
-		// // next, check "addons" directory
-		// totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, "addons", completepath, 10, 10);
-		// if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
-		// 	return totalfoundfiles;
-
-		// check SRB2's "home" directory
+	if (mfsinfo->stage == 1 && mfsinfo->nextnewstage)
+	{
 		if (nfastcmp(srb2home, "."))
 		{
-			totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, srb2home, completepath, 10, 10);
-			if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
-				return totalfoundfiles;
+			// check SRB2's "home" directory
+			mfsinfo = initmultifilesearch(srb2home, completepath, 10, 10, mfsinfo);
+			mfsinfo->stage = 1;
+			mfsinfo->nextnewstage = false;
 		}
-
+		else
+		{
+			mfsinfo->stage++;
+		}
+	}
+	
+	if (mfsinfo->stage == 2 && mfsinfo->nextnewstage)
+	{
 		if (nfastcmp(srb2path, "."))
 		{
-			// next, check SRB2's "path" directory
-			totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, srb2path, completepath, 10, 10);
-			if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
-				return totalfoundfiles;
+			// check SRB2's "path" directory
+			mfsinfo = initmultifilesearch(srb2path, completepath, 10, 10, mfsinfo);
+			mfsinfo->stage = 2;
+			mfsinfo->nextnewstage = false;
 		}
+		else
+		{
+			mfsinfo->stage++;
+		}
+	}
 
-		return totalfoundfiles;
-	}	
+	if (mfsinfo->stage == 3 && mfsinfo->nextnewstage)
+	{
+		mfsinfo = initmultifilesearch(".", completepath, 10, 10, mfsinfo);
+		mfsinfo->stage = 3;
+		mfsinfo->nextnewstage = false;
+	}
+
+	searchresult = multifilesearch(neededfiles, neededfilesnum, mfsinfo);
+	if (searchresult == 1) // we found all the files, so return that we have :)
+	{
+		return 1;
+	}
+	else if (searchresult == 0) // some files are missing or have bad hashes
+	{
+		if (mfsinfo->stage > 3) // we have nowhere left to look
+		{
+			return 0;
+		}
+	}
+
+	// continue the search next tick (will either be the same stage or a new stage)
+	return -1;
 }
 
 // Rewritten by Monster Iestyn to be less stupid
