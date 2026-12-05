@@ -590,6 +590,9 @@ int32_t CL_CheckFiles(void)
 		return 1;
 	}
 
+	// let's go hunting!!!
+	multifindfile(fileneeded, fileneedednum, true);
+
 	for (i = 0; i < fileneedednum; i++)
 	{
 		if (fileneeded[i].status == FS_NOTFOUND || fileneeded[i].status == FS_BADHASH || fileneeded[i].status == FS_FALLBACK)
@@ -600,8 +603,6 @@ int32_t CL_CheckFiles(void)
 
 		if (fileneeded[i].status != FS_NOTCHECKED) // since we're running this over multiple tics now, its possible for us to come across files checked in previous tics
 			continue;
-		
-		CONS_Debug(DBG_NETPLAY, "searching for '%s' ", fileneeded[i].filename);
 
 		// Check in already loaded files
 #ifdef DEVELOP
@@ -619,16 +620,9 @@ int32_t CL_CheckFiles(void)
 				{
 					CONS_Debug(DBG_NETPLAY, "already loaded\n");
 					fileneeded[i].status = FS_OPEN;
-					return 4;
 				}
 			}
 		}
-
-		//packetsize += nameonlylength(fileneeded[i].filename) + 22;
-
-		fileneeded[i].status = findfile(fileneeded[i].filename, fileneeded[i].hash, true);
-		CONS_Debug(DBG_NETPLAY, "found %d\n", fileneeded[i].status);
-		return 4;
 	}
 
 	//now making it here means we've checked the entire list and no FS_NOTCHECKED files remain
@@ -1806,6 +1800,55 @@ filestatus_t checkfilehash(const char *filename, uint64_t wantedhash)
 	else
 		return FS_BADHASH;
 #endif
+}
+
+// I agree it was kinda stupid lol
+int32_t multifindfile(fileneeded_t neededfiles[], int32_t neededfilesnum, dboolean completepath)
+{
+	int32_t totalfoundfiles = 0;
+#if 0
+	// skip for Iwads, as they wont be in there
+	if (!startupiwadcount)
+#endif
+	{
+		if (cv_addons_option.value == 3 && *cv_addons_folder.string != '\0')
+		{
+			// first, check any custom directory if specified
+			totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, cv_addons_folder.string, completepath, 10, 10);
+			if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
+				return totalfoundfiles;
+		}
+
+		// next, check "DOWNLOAD" directory
+		totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, "DOWNLOAD", completepath, 10, 10);
+		if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
+			return totalfoundfiles;
+
+		// next, check "addons" directory
+		totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, "addons", completepath, 10, 10);
+		if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
+			return totalfoundfiles;
+
+		// check SRB2's "home" directory
+		if (nfastcmp(srb2home, "."))
+		{
+			totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, srb2home, completepath, 10, 10);
+			if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
+				return totalfoundfiles;
+		}
+
+		if (nfastcmp(srb2path, "."))
+		{
+			// next, check SRB2's "path" directory
+			totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, srb2path, completepath, 10, 10);
+			if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
+				return totalfoundfiles;
+		}
+
+		// finally check "." directory
+		totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, ".", completepath, 10, 10);
+		return totalfoundfiles;
+	}	
 }
 
 // Rewritten by Monster Iestyn to be less stupid

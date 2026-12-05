@@ -3393,11 +3393,11 @@ static void G_LoadDemoExtraFiles(demoheader_t *header)
 			}
 		}
 	}
-	
-	W_ResFreeWadBuffer();
 
 	if (P_PartialAddGetStage() >= 0)
 		P_MultiSetupWadFiles(true); // in case any partial adds were done
+
+	W_ResFreeWadBuffer();
 }
 
 // G_CheckDemoExtraFiles: checks if our loaded WAD list matches the demo's.

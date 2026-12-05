@@ -256,125 +256,137 @@ static char* popfromfilesearchqueue()
 // nice BFS approach
 int32_t multifilesearch(fileneeded_t neededfiles[], int32_t numneededfiles, const char *startpath, dboolean completepath, int maxsearchdepth, int depthleft)
 {
+	DIR *dirhandle;
+	struct dirent *dent;
+	struct stat fsstat;
+
+	uint64_t entryhash = 0;
 	int leveldepth = 1;
 	int32_t filesfound = 0;
+
 	filesearchqueuetail = 0;
 	filesearchqueuehead = 0;
-
 	addtofilesearchqueue(startpath);
-
+	
 	while (filesearchqueuetail != filesearchqueuehead)
 	{
 		// if this is the last path in the queue this will make filesearchqueuehead == filesearchqueuetail
 		char* currentpath = popfromfilesearchqueue();
 
-		// we're finished checking directories at this level (or we're checking the starting directory)
+		// we're finished checking directories at this level (or we're checking the starting directory, so filesearchqueuetail is 1 at this point)
 		if (filesearchqueuetail <= leveldepth)
 		{
 			leveldepth = filesearchqueuehead;
 			depthleft--;
 		}
 
-		DIR *dirhandle = opendir(currentpath);
-		struct dirent *dent;
-		struct stat fsstat;
-		size_t searchpathindex;
-
+		dirhandle = opendir(currentpath);
 		if (dirhandle == NULL)
 		{
 			continue;
 		}
 
-		strcpy(filesearchpath, currentpath);
-		searchpathindex = strlen(currentpath) + 1;
-		if (filesearchpath[searchpathindex-2] != PATHSEP[0])
-		{
-			filesearchpath[searchpathindex-1] = PATHSEP[0];
-		}
-		else
-		{
-			searchpathindex--;
-		}
-
 		while(((dent = readdir(dirhandle)) != NULL))
 		{
-			// we don't want to scan uptree
-			if (fasticmp(".", dent->d_name) || fasticmp("..", dent->d_name))
+			if (dent->d_name[0]=='.' &&
+				(dent->d_name[1]=='\0' ||
+					(dent->d_name[1]=='.' &&
+						dent->d_name[2]=='\0')))
 			{
+				// we don't want to scan uptree
 				continue;
 			}
 
 			// okay, now we actually want searchpath to incorporate d_name
-			filesearchpath[searchpathindex] = 0;
-			strcpy(&filesearchpath[searchpathindex], dent->d_name);
+			snprintf(filesearchpath, MAXFILEPATH, "%s/%s", currentpath, dent->d_name);
 
-			// was the file (re)moved? can't stat it
 			if (stat(filesearchpath, &fsstat) < 0) // do we want to follow symlinks? if not: change it to lstat
 			{
-				if (S_ISDIR(fsstat.st_mode))
+				continue; // was the file (re)moved? can't stat it
+			}
+
+			if (S_ISDIR(fsstat.st_mode))
+			{
+				if (depthleft <= 0)
+					continue; // No additional folder delving permitted...
+
+				if (depthleft == maxsearchdepth - 1)
 				{
-					if (depthleft <= 0)
-						continue; // No additional folder delving permitted...
-
-					if (depthleft == maxsearchdepth - 1)
+					// When we're at the root of the search, we exclude certain folders.
+					const char **path = exclude_paths;
+					dboolean skipfolder = false;
+					for (; *path != NULL; path++)
 					{
-						// When we're at the root of the search, we exclude certain folders.
-						const char **path = exclude_paths;
-						dboolean skipfolder = false;
-						for (; *path != NULL; path++)
+						if (fasticmp(*path, dent->d_name))
 						{
-							if (fasticmp(*path, dent->d_name))
-							{
-								skipfolder = true;
-								break;
-							}
-						}
-
-						// This folder is excluded
-						if (skipfolder)
-						{
-							continue;
+							skipfolder = true;
+							break;
 						}
 					}
 
-					// look thru subfolders after all files
-					addtofilesearchqueue(startpath);
-				}
-				else
-				{
-					// I am a file!
-					// make the hash once
-					uint64_t entryhash = 0;
-					if (!W_MakeFileHash(filesearchpath, false, &entryhash))
+					// This folder is excluded
+					if (skipfolder)
 					{
-						// likely means file can't be opened at alla
+						continue;
+					}
+				}
+
+				// look thru subfolders after all files
+				addtofilesearchqueue(filesearchpath);
+			}
+			else if (S_ISREG(fsstat.st_mode))
+			{
+				// I am a file!
+				// reset this and only make it if we have a potential match by name
+				entryhash = 0;
+
+				// reset this and check after we look at everything
+				filesfound = 0;
+				for (int32_t i = 0; i < numneededfiles; i++)
+				{
+					// this file's already good
+					if (neededfiles[i].status != FS_NOTCHECKED && neededfiles[i].status != FS_BADHASH)
+					{
+						filesfound++;
 						continue;
 					}
 
-					for (int32_t i = 0; i < numneededfiles; i++)
+					if (nfasticmp(neededfiles[i].filename, dent->d_name))
 					{
-						// this file's already good
-						if (neededfiles[i].status == FS_FOUND || neededfiles[i].status == FS_OPEN)
-							continue;
+						continue; // Not what we're looking for!
+					}
 
-						if (nfasticmp(neededfiles[i].filename, dent->d_name))
-							continue; // Not what we're looking for!
-						
-						if (neededfiles[i].hash == entryhash || (!neededfiles[i].hash))
+					// make the hash once
+					if (entryhash == 0)
+					{
+						if (!W_MakeFileHash(filesearchpath, false, &entryhash))
 						{
-							if (completepath)
-								strcpy(fileneeded[i].filename, filesearchpath);
-							else
-								strcpy(fileneeded[i].filename, dent->d_name);
-							fileneeded[i].status = FS_FOUND;
-							filesfound++;
-							break;
-						}
-						else
-						{
-							fileneeded[i].status = FS_BADHASH;
+							// likely means file can't be opened at all
+							continue;
 						}
 					}
+					
+					if (neededfiles[i].hash == 0 || neededfiles[i].hash == entryhash)
+					{
+						if (completepath)
+							strcpy(fileneeded[i].filename, filesearchpath);
+						else
+							strcpy(fileneeded[i].filename, dent->d_name);
+						fileneeded[i].status = FS_FOUND;
+						filesfound++;
+					}
+					else
+					{
+						fileneeded[i].status = FS_BADHASH;
+					}
+					break;
+				}
+
+				// we're done early
+				if (filesfound >= numneededfiles)
+				{
+					closedir(dirhandle);
+					return filesfound;
 				}
 			}
 		}
@@ -385,7 +397,7 @@ int32_t multifilesearch(fileneeded_t neededfiles[], int32_t numneededfiles, cons
 	return filesfound;
 }
 
-//todo: possibly slightly slower than the above due to the recursive walk? it can walk through many other subfolders before even reaching the file (if it does at all)
+//todo: possibly slightly slower than the old version due to the recursive walk? it can walk through many other subfolders before even reaching the file (if it does at all)
 // might be a good idea to hold onto a list of subfolders to walk thru *after* checking all individual files in the current folder first
 // in fact might be a good idea to batch file searches when needed (for example when doing this search from CL_CheckFiles or G_LoadDemoExtraFiles)
 // also the hash check with checkfilehash is mega slow since it opens every single individual file for freads
