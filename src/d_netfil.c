@@ -1819,15 +1819,22 @@ int32_t multifindfile(fileneeded_t neededfiles[], int32_t neededfilesnum, dboole
 				return totalfoundfiles;
 		}
 
-		// next, check "DOWNLOAD" directory
-		totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, "DOWNLOAD", completepath, 10, 10);
-		if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
+		// check "." directory
+		totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, ".", completepath, 10, 10);
+		if (totalfoundfiles == neededfilesnum)
 			return totalfoundfiles;
 
-		// next, check "addons" directory
-		totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, "addons", completepath, 10, 10);
-		if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
-			return totalfoundfiles;
+		// multifile search is more efficient at just checking "." right away
+		// it doesn't remember directories it has already traversed so these two being before that made it slower
+		// // next, check "DOWNLOAD" directory
+		// totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, "DOWNLOAD", completepath, 10, 10);
+		// if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
+		// 	return totalfoundfiles;
+
+		// // next, check "addons" directory
+		// totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, "addons", completepath, 10, 10);
+		// if (totalfoundfiles == neededfilesnum) // we found all the files, so return that we have :)
+		// 	return totalfoundfiles;
 
 		// check SRB2's "home" directory
 		if (nfastcmp(srb2home, "."))
@@ -1845,8 +1852,6 @@ int32_t multifindfile(fileneeded_t neededfiles[], int32_t neededfilesnum, dboole
 				return totalfoundfiles;
 		}
 
-		// finally check "." directory
-		totalfoundfiles = multifilesearch(neededfiles, neededfilesnum, ".", completepath, 10, 10);
 		return totalfoundfiles;
 	}	
 }
