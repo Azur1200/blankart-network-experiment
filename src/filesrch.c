@@ -396,7 +396,7 @@ static dboolean testforclose(precise_t enterprecise)
 	double deltasecs = (double)((int64_t)(finishprecise - enterprecise)) / I_GetPrecisePrecision();
 	double deltatics = deltasecs * NEWTICRATE;
 
-	return (deltatics > 2.0);
+	return (deltatics > 4.0);
 }
 
 // scans for all needed files given at the same time
