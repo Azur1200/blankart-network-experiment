@@ -345,10 +345,14 @@ int32_t multifilesearch(fileneeded_t neededfiles[], int32_t numneededfiles, cons
 				for (int32_t i = 0; i < numneededfiles; i++)
 				{
 					// this file's already good
-					if (neededfiles[i].status != FS_NOTCHECKED && neededfiles[i].status != FS_BADHASH)
+					if (neededfiles[i].status == FS_FOUND || neededfiles[i].status == FS_OPEN)
 					{
 						filesfound++;
 						continue;
+					}
+					else if (fileneeded[i].status != FS_BADHASH)
+					{
+						fileneeded[i].status = FS_NOTFOUND;
 					}
 
 					if (nfasticmp(neededfiles[i].filename, dent->d_name))
