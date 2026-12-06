@@ -1379,13 +1379,13 @@ static void M_ChangeCvar(menuitem_t *item, int8_t direction)
 {
 	consvar_t *cv = item->cvar;
 	int32_t amount = item->argument ? item->argument : cv->flags & CV_FLOAT ? FRACUNIT/16 : 1;
-	amount *= direction;
+	amount *= direction > 0 ? 1 : -1;
 
 	if (cv->flags & CV_FLOAT)
 	{
 		char s[20];
-		float n = FIXED_TO_FLOAT(cv->value + amount);
-		snprintf(s, sizeof(s), "%ld%s", (long)n, M_Ftrim(n));
+		float n = FIXED_TO_FLOAT(CLAMP(cv->value + amount, cv->PossibleValue[0].value, cv->PossibleValue[1].value));
+		snprintf(s, sizeof(s), "%.4f", n);
 		CV_Set(cv, s);
 	}
 	else
@@ -3461,6 +3461,7 @@ void M_Ticker(void)
 		const char *item2 = M_ButtonName(0, gc_brake, keyboardcontrolled);
 
 		memset(&ConfirmString, 0, sizeof(ConfirmString));
+		memset(&DeclineString, 0, sizeof(DeclineString));
 
 		if (messagequit)
 			snprintf(ConfirmString, 64, "%s to quit", item1);
@@ -5374,16 +5375,34 @@ fallback:
 	}
 }
 
-char *M_MessageConfirmText(dboolean gamequit, dboolean forcekeyboard)
+char *M_MessageConfirmText(dboolean gamequit)
 {
 	messagequit = gamequit;
+
+	const char *item1 = M_ButtonName(0, gc_accelerate, keyboardcontrolled);
+
+	memset(&ConfirmString, 0, sizeof(ConfirmString));
+
+	if (messagequit)
+		snprintf(ConfirmString, 64, "%s to quit", item1);
+	else
+		snprintf(ConfirmString, 64, "%s to confirm", item1);
 
 	return "[CONFIRMSTRING]";
 }
 
-char *M_MessageCancelText(dboolean gamequit, dboolean forcekeyboard)
+char *M_MessageCancelText(dboolean gamequit)
 {
 	messagequit = gamequit;
+
+	const char *item2 = M_ButtonName(0, gc_brake, keyboardcontrolled);
+
+	memset(&DeclineString, 0, sizeof(DeclineString));
+
+	if (messagequit)
+		snprintf(DeclineString, 64, "%s to return", item2);
+	else
+		snprintf(DeclineString, 64, "%s to cancel", item2);
 
 	return "[DECLINESTRING]";
 }
@@ -6298,7 +6317,7 @@ int32_t MR_HandleAddons(int32_t choice)
 				Reinitialize();
 				break;
 			case EXT_TXT:
-				M_StartMessage2("Addons", va("%c%s\x80\nThis file may not be a console script.\nAttempt to run anyways?\n", ('\x80' + (highlightflags>>V_CHARCOLORSHIFT)), filename), MB_ROUTINE(M_AddonExec) ,MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+				M_StartMessage2("Addons", va("%c%s\x80\nThis file may not be a console script.\nAttempt to run anyways?\n", ('\x80' + (highlightflags>>V_CHARCOLORSHIFT)), filename), MB_ROUTINE(M_AddonExec) ,MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 				break;
 			case EXT_CFG:
 				M_AddonExec(MA_YES);
@@ -7283,7 +7302,7 @@ int32_t MR_HutStartReplay(int32_t choice)
 	}
 
 	if (warningpopup)
-		M_StartMessage2(loadheader, warning, MB_ROUTINE(M_LoadAddonsResponse), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+		M_StartMessage2(loadheader, warning, MB_ROUTINE(M_LoadAddonsResponse), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	else
 		M_LoadAddonsResponse(MA_YES);
 	return true;
@@ -7761,7 +7780,7 @@ static void M_RetryResponse(int32_t ch)
 int32_t MR_Retry(int32_t choice)
 {
 	(void)choice;
-	M_StartMessage2("Retry?", va("Start this %s over?\n", (gametypes[gametype]->rules & GTR_CIRCUIT) ? "race" : "battle"), MB_ROUTINE(M_RetryResponse),MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+	M_StartMessage2("Retry?", va("Start this %s over?\n", (gametypes[gametype]->rules & GTR_CIRCUIT) ? "race" : "battle"), MB_ROUTINE(M_RetryResponse),MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	return true;
 }
 
@@ -8957,12 +8976,12 @@ int32_t MR_SetGuestReplay(int32_t arg)
 		break;
 	case 3: // guest
 	default:
-		M_StartMessage2("Guest", M_GetText("Are you sure you want to\ndelete the guest replay data?\n"), MB_ROUTINE(M_EraseGuest), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+		M_StartMessage2("Guest", M_GetText("Are you sure you want to\ndelete the guest replay data?\n"), MB_ROUTINE(M_EraseGuest), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 		return true;
 	}
 	CLEANUP(pfree) char *gpath = G_GetRecordReplayFolder(true, levellistmode == LLM_ITEMBREAKER);
 	if (G_CheckRecordReplay(gpath, cv_nextmap.value, UINT16_MAX, REPLAY_GUEST))
-		M_StartMessage2("Guest", M_GetText("Are you sure you want to\noverwrite the guest replay data?\n"), MB_ROUTINE(which), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+		M_StartMessage2("Guest", M_GetText("Are you sure you want to\noverwrite the guest replay data?\n"), MB_ROUTINE(which), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	else
 		which(MA_YES);
 	return true;
@@ -9017,7 +9036,7 @@ int32_t MR_EndGame(int32_t choice)
 	if (!Playing())
 		return false;
 
-	M_StartMessage2("End Game", M_GetText("Are you sure you want to end the game?\n"), MB_ROUTINE(M_ExitGameResponse), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+	M_StartMessage2("End Game", M_GetText("Are you sure you want to end the game?\n"), MB_ROUTINE(M_ExitGameResponse), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	return true;
 }
 
@@ -10746,7 +10765,7 @@ int32_t MR_EraseData(int32_t arg)
 	else
 		eschoice = M_GetText("ALL game data");
 
-	M_StartMessage2("Delete Data?", va(esstr, eschoice), MB_ROUTINE(M_EraseDataResponse), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+	M_StartMessage2("Delete Data?", va(esstr, eschoice), MB_ROUTINE(M_EraseDataResponse), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	return true;
 }
 
@@ -11051,7 +11070,7 @@ static void M_ResetControlsResponse(int32_t ch)
 int32_t MR_ResetControls(int32_t choice)
 {
 	(void)choice;
-	M_StartMessage2("Cnntrols", va(M_GetText("Reset Player %d's controls to defaults?\n"), setupcontrolplayer), MB_ROUTINE(M_ResetControlsResponse), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+	M_StartMessage2("Cnntrols", va(M_GetText("Reset Player %d's controls to defaults?\n"), setupcontrolplayer), MB_ROUTINE(M_ResetControlsResponse), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	return true;
 }
 
@@ -11932,7 +11951,7 @@ int32_t MR_QuitSRB2(int32_t choice)
 	// We pick index 0 which is language sensitive, or one at random,
 	// between 1 and maximum number.
 	(void)choice;
-	M_StartMessage2("Leave Game?", quitmsg[M_RandomKey(NUM_QUITMESSAGES)], MB_ROUTINE(M_QuitResponse), MM_YESNO, M_MessageConfirmText(true, false), M_MessageCancelText(true, false));
+	M_StartMessage2("Leave Game?", quitmsg[M_RandomKey(NUM_QUITMESSAGES)], MB_ROUTINE(M_QuitResponse), MM_YESNO, M_MessageConfirmText(true), M_MessageCancelText(true));
 	return true;
 }
 

@@ -2567,6 +2567,11 @@ static dboolean CV_UpgradeRemovedVar(void)
 		M_AddToJoinedIPs(ip, "Unknown", ip);
 		return true;
 	}
+	else if (fasticmp("highreshudscale", cvarname))
+	{
+		CV_Set(&cv_hudscale, COM_Argv(1));
+		return true;
+	}
 
 	return false;
 }

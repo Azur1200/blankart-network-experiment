@@ -1892,7 +1892,7 @@ static dboolean CL_FinishedFileList(void)
 				"This server is full!\n"
 				"\n"
 				"You may load server addons (if any), and wait for a slot.\n"
-			), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false, keyboardcontrolled), M_MessageCancelText(false, keyboardcontrolled));
+			), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 			cl_mode = CL_CONFIRMCONNECT;
 			ChangeServMusic(SERVMUS_2, true,true);
 		}
@@ -1956,11 +1956,11 @@ static dboolean CL_FinishedFileList(void)
 					"Download of %s additional content is required to join.\n"
 					"\n"
 					"You may download, load server addons, and wait for a slot.\n"
-				), downloadsize), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false, keyboardcontrolled), M_MessageCancelText(false, keyboardcontrolled));
+				), downloadsize), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 			else
 				M_StartMessage2("Downloading Content", va(M_GetText(
 					"Download of %s additional content is required to join.\n"
-				), downloadsize), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false, keyboardcontrolled), M_MessageCancelText(false, keyboardcontrolled));
+				), downloadsize), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 
 			Z_Free(downloadsize);
 			cl_mode = CL_CONFIRMCONNECT;
@@ -4976,14 +4976,10 @@ void ServerInfoUpdateNode(int8_t node)
 	HSendPacket(node, true, 0, sizeof(netbuffer->u.serverinfoupdate));
 }
 
-static void PT_ServerInfoUpdate(int8_t node, int32_t netconsole)
+static void PT_ServerInfoUpdate(int8_t node)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
-	if (node != servernode)
-		return;
-
-	// Allow server admins and servers to update server info.
 	if (node != servernode)
 		return;
 
@@ -6497,7 +6493,7 @@ static void HandlePacketFromPlayer(int8_t node)
 		case PT_FILEACK            : PT_FileAck            (node            ); break;
 		case PT_FILERECEIVED       : PT_FileReceived       (node            ); break;
 		case PT_LOGINCHALLENGE     : PT_LoginChallenge     (node            ); break;
-		case PT_SERVERINFOUPDATE   : PT_ServerInfoUpdate   (node, netconsole); break;
+		case PT_SERVERINFOUPDATE   : PT_ServerInfoUpdate   (node); break;
 		case PT_ADMINSERVERINFOUPDATE   : PT_AdminServerInfoUpdate   (netconsole); break;
 		case PT_WILLRESENDGAMESTATE: PT_WillResendGamestate(node            ); break;
 		case PT_WILLDIAGNOSERNG    : PT_WillDiagnoseRNG    (node, netconsole); break;
