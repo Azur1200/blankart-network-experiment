@@ -6677,6 +6677,10 @@ void K_DoSneaker(player_t *player, int32_t type)
 			K_SneakerPanelStackSound(player, type);
 			K_SpawnDashDustRelease(player, false);
 		}
+		else
+		{
+			CL_PredNoteShadowSneaker(player, type);
+		}
 		if (intendedboost > player->speedboost)
 			player->karthud[khud_destboostcam] = FixedMul(FRACUNIT, FixedDiv((intendedboost - player->speedboost), intendedboost));
 
@@ -14485,6 +14489,8 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 							player->itemtype = KITEM_NONE;
 							player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
 						}
+						if (onground || player->pogospring)
+							CL_PredNoteShadowSelfItemSound(player, sfx_cdfm57, 170, false);
 						if (cv_kartbubble_boost_allow.value)
 							player->bubbleboost = BUBBLEBOOSTTIME;
 						player->flashing = 4*TICRATE/7;
@@ -14557,8 +14563,12 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 
 					if (onground)
 					{
-						if (player->flamestore == 0 && player->karthud[khud_flamecamtime] == 0)
-							player->karthud[khud_flamecamtime] = TICRATE/2;
+						if (player->flamestore == 0)
+						{
+							CL_PredNoteShadowSelfItemSound(player, sfx_s3k9b, 255, false);
+							if (player->karthud[khud_flamecamtime] == 0)
+								player->karthud[khud_flamecamtime] = TICRATE/2;
+						}
 						player->flamedash += incr;
 					}
 
@@ -14665,6 +14675,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 
 							player->rmomx = player->mo->momx - player->cmomx;
 							player->rmomy = player->mo->momy - player->cmomy;
+							CL_PredNoteShadowSuperRing(player);
 
 							player->itemamount--;
 							if (player->itemamount <= 0)
@@ -14722,6 +14733,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 								if (K_PlayerShrinkCheat(player))
 									player->mo->destscale = FixedMul(player->mo->destscale, SHRINK_SCALE);
 								player->growshrinktimer = (gametypes[gametype]->rules & GTR_CLOSERPLAYERS ? 8 : 12) * TICRATE;
+								CL_PredNoteShadowSelfItemSound(player, sfx_kc5a, 255, true);
 							}
 							break;
 
@@ -14736,6 +14748,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 									player->growshrinktimer = (int16_t)(ALTSHRINKTIME * -TICRATE);
 								else
 									player->growshrinktimer = (int16_t)((gametypes[gametype]->rules & GTR_CLOSERPLAYERS ? 8 : 12) * -TICRATE);
+								CL_PredNoteShadowSelfItemSound(player, sfx_kc46, 255, true);
 								player->itemamount--;
 								if (player->itemamount <= 0)
 								{

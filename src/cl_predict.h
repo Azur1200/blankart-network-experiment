@@ -191,6 +191,10 @@ mobj_t *CL_PredGetExtrapItemMobj(uint32_t idx, struct sector_t **out_sec);
 // [Netcode] Early sound/effect deduplication:
 // Plays sounds/flashes right away when our shadow kart triggers them, then mutes the late duplicate when the server catches up
 void CL_PredNoteShadowSpringSound(const player_t *player, sfxenum_t sfx);
+void CL_PredNoteShadowSelfItemSound(const player_t *player, sfxenum_t sfx, uint8_t volume, dboolean exact_seq);
+void CL_PredNoteShadowSneaker(const player_t *player, int32_t type);
+void CL_PredNoteShadowSuperRing(const player_t *player);
+void CL_PredNoteShadowWallBump(const player_t *player, const mobj_t *mo);
 dboolean CL_PredConsumeSuppressedDriftSound(const player_t *player, uint8_t newstage);
 dboolean CL_PredConsumeSuppressedWallBump(const mobj_t *mo);
 dboolean CL_PredConsumeSuppressedBumpSound(const mobj_t *mobj1, const mobj_t *mobj2);

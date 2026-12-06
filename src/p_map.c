@@ -4438,6 +4438,8 @@ static void P_BouncePlayerMove(mobj_t *mo, TryMoveResult_t *result)
 
 		if (!P_IsPredicting())
 			K_SpawnBumpEffect(mo);
+		else if (mo->player)
+			CL_PredNoteShadowWallBump(mo->player, mo);
 	}
 
 	/*if (mo->health <= 0)
