@@ -1336,8 +1336,8 @@ static dboolean K_ComputeNewKartPush(
 
 	if (hardness <= 0)
 		return false;
-	if (hardness > 400)
-		hardness = 400;
+	if (hardness > 800)
+		hardness = 800;
 
 	if (z1 > z2 + h2 || z1 + h1 < z2)
 		return false;

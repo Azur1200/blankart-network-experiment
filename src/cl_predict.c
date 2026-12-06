@@ -73,7 +73,7 @@ static CV_PossibleValue_t cl_movement_smoothrate_cons_t[] = {{1, "MIN"}, {100, "
 static CV_PossibleValue_t cl_netrepeatinput_cons_t[] = {{0, "MIN"}, {CLPRED_MAX_REPEAT, "MAX"}, {0, NULL}};
 static CV_PossibleValue_t cl_movement_debug_cons_t[] = {{0, "MIN"}, {2, "MAX"}, {0, NULL}};
 static CV_PossibleValue_t cl_movement_selftest_cons_t[] = {{0, "MIN"}, {12, "MAX"}, {0, NULL}};
-static CV_PossibleValue_t cl_newcollision_hardness_cons_t[] = {{0, "MIN"}, {400, "MAX"}, {0, NULL}};
+static CV_PossibleValue_t cl_newcollision_hardness_cons_t[] = {{0, "MIN"}, {800, "MAX"}, {0, NULL}};
 
 consvar_t cv_cl_movement = CVAR_INIT("cl_movement", "On", CV_SAVE, CV_OnOff, NULL); // Turn client-side kart prediction On/Off
 consvar_t cv_cl_movement_maxtics = CVAR_INIT("cl_movement_maxtics", "12", CV_SAVE, cl_movement_maxtics_cons_t, NULL); // Max game tics to predict ahead (12 tics ~= 340 ms)
@@ -83,7 +83,7 @@ consvar_t cv_cl_netrepeatinput = CVAR_INIT("cl_netrepeatinput", "2", CV_SAVE, cl
 consvar_t cv_cl_movement_debug = CVAR_INIT("cl_movement_debug", "0", 0, cl_movement_debug_cons_t, NULL); // Show on-screen prediction stats (1 = HUD, 2 = HUD + console log)
 consvar_t cv_cl_movement_selftest = CVAR_INIT("cl_movement_selftest", "0", 0, cl_movement_selftest_cons_t, NULL); // Offline accuracy test comparing shadow physics vs real physics
 consvar_t cv_cl_newcollision = CVAR_INIT("cl_newcollision", "On", CV_NETVAR, CV_OnOff, NULL); // Server setting: softer side-by-side kart push instead of harsh bumps
-consvar_t cv_cl_newcollision_hardness = CVAR_INIT("cl_newcollision_hardness", "100", CV_NETVAR, cl_newcollision_hardness_cons_t, NULL); // Server setting: tunes cl_newcollision push strength (0 = ghost, 100 = default, 400 = max)
+consvar_t cv_cl_newcollision_hardness = CVAR_INIT("cl_newcollision_hardness", "400", CV_NETVAR, cl_newcollision_hardness_cons_t, NULL); // Server setting: tunes cl_newcollision push strength (0 = ghost, 100 = soft, 400 = default classic feel, 800 = max)
 consvar_t cv_cl_movement_extrapitems = CVAR_INIT("cl_movement_extrapitems", "On", CV_SAVE, CV_OnOff, NULL); // Visually push nearby moving items ahead to match our kart
 consvar_t cv_cl_movement_extrapplayers = CVAR_INIT("cl_movement_extrapplayers", "On", CV_SAVE, CV_OnOff, NULL); // Visually push nearby rival karts ahead to match our kart
 static dboolean cl_pred_stepping_cam0 = false;
