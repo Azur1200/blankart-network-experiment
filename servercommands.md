@@ -60,6 +60,7 @@ Sources: [src/cl_predict.c](src/cl_predict.c), [src/d_netcmd.c](src/d_netcmd.c),
 | Option | Default | Values | Effect | Flags |
 | --- | --- | --- | --- | --- |
 | `cl_newcollision` | `On` | `Off`, `On` | Server rule (`CV_NETVAR`). Replaces harsh classic kart-to-kart bounce-teleports with a gentler side-by-side push when racers overlap, keeping close online racing smooth under client-side prediction. | — |
+| `cl_newcollision_hardness` | `100` | `0`–`400` | Server rule (`CV_NETVAR`). Tunes the kart-to-kart push strength when `cl_newcollision` is `On`: `0` = pure ghost/pass-through (no pushing; item/invincibility/grow hits still work), `100` = default smooth push, `200` = firm shove, `400` = maximum classic-strength bump. Shared deterministically by both server and client prediction. | — |
 
 ### 1.2 Client-Side Prediction, Smoothing & Extrapolation
 

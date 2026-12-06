@@ -1332,6 +1332,12 @@ static dboolean K_ComputeNewKartPush(
 {
 	fixed_t blockdist, dx, dy, ox, oy, overlap, depth, dist;
 	fixed_t nx, ny, avg_scale, base_push, ratio1, ratio2, push1, push2;
+	int32_t hardness = cv_cl_newcollision_hardness.value;
+
+	if (hardness <= 0)
+		return false;
+	if (hardness > 400)
+		hardness = 400;
 
 	if (z1 > z2 + h2 || z1 + h1 < z2)
 		return false;
@@ -1374,8 +1380,10 @@ static dboolean K_ComputeNewKartPush(
 	if (avg_scale <= 0)
 		avg_scale = FRACUNIT;
 
-	// Smooth bounded separation velocity per tic (1.5..4.5 * scale)
+	// Smooth bounded separation velocity per tic (1.5..4.5 * scale at 100% hardness, scaled by cl_newcollision_hardness)
 	base_push = FixedMul((FRACUNIT * 3) / 2 + FixedMul(FRACUNIT * 3, depth), avg_scale);
+	if (hardness != 100)
+		base_push = (fixed_t)(((int64_t)base_push * hardness) / 100);
 
 	// Gently clamped weight ratio [0.60, 1.40] so weight matters without causing pinball launches
 	ratio1 = (w1 + w2 > 0) ? FixedDiv(2 * w2, w1 + w2) : FRACUNIT;
@@ -1438,7 +1446,7 @@ void K_RunNewKartCollision(void)
 	int8_t bumped_by[MAXPLAYERS];
 	int32_t i, j;
 
-	if (!cv_cl_newcollision.value || P_IsPredicting())
+	if (!cv_cl_newcollision.value || cv_cl_newcollision_hardness.value <= 0 || P_IsPredicting())
 	{
 		if (!P_IsPredicting())
 			memset(newcol_overlap_mask, 0, sizeof(newcol_overlap_mask));
@@ -1556,7 +1564,8 @@ void K_PredApplyNewKartCollision(player_t *player, uint32_t pred_step)
 	int32_t my_idx;
 	fixed_t my_w;
 
-	if (!cv_cl_newcollision.value || !cv_cl_movement_extrapplayers.value
+	if (!cv_cl_newcollision.value || cv_cl_newcollision_hardness.value <= 0
+		|| !cv_cl_movement_extrapplayers.value
 		|| !P_IsPredicting() || !K_CanNewKartCollide(player))
 		return;
 	if (leveltime < starttime + antibumptime)

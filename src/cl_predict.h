@@ -65,6 +65,7 @@ extern consvar_t cv_cl_netrepeatinput;
 extern consvar_t cv_cl_movement_debug;
 extern consvar_t cv_cl_movement_selftest;
 extern consvar_t cv_cl_newcollision;
+extern consvar_t cv_cl_newcollision_hardness;
 extern consvar_t cv_cl_movement_extrapitems;
 extern consvar_t cv_cl_movement_extrapplayers;
 
