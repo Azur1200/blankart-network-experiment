@@ -1588,6 +1588,20 @@ void HWR_AddSprites(sector_t *sec)
 				}
 			}
 		}
+
+		// [Netcode] Render client-only 3D ghost visual effects captured during shadow prediction
+		att_count = CL_PredGetGhostVfxCount();
+		for (att_i = 0; att_i < att_count; att_i++)
+		{
+			mobj_t *g_mo = CL_PredGetGhostVfxMobj(att_i);
+			if (g_mo && g_mo->subsector && g_mo->subsector->sector == sec)
+			{
+				if (!(gl_rendering_skybox && (g_mo->renderflags & RF_HIDEINSKYBOX)) && R_ThingVisible(g_mo))
+				{
+					HWR_ProjectSprite(g_mo);
+				}
+			}
+		}
 	}
 }
 

@@ -3097,9 +3097,7 @@ void K_UseItem_Grow(player_t *player, dboolean itemjustdown, dboolean onground, 
 
 			K_DoGrowShrink(player, false);
 
-			// [Netcode] Suppress duplicate Grow sound if prediction already played it early
-			if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_kc5a))
-				S_StartSound(player->mo, sfx_kc5a);
+			S_StartSound(player->mo, sfx_kc5a);
 		}
 
 		K_BotResetItemConfirm(player, false);
@@ -3130,9 +3128,7 @@ void K_UseItem_Mini(player_t *player, dboolean itemjustdown, dboolean onground, 
 	if (nohyudoro)
 	{
 		K_DoGrowShrink(player, true);
-		// [Netcode] Suppress duplicate Shrink sound if prediction already played it early
-		if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_kc46))
-			S_StartSound(player->mo, sfx_kc46);
+		S_StartSound(player->mo, sfx_kc46);
 		K_DecrementAndCheckCurrentItem(player);
 		K_PlayPowerGloatSound(player->mo);
 		K_BotResetItemConfirm(player, false);
@@ -3340,9 +3336,7 @@ void K_HoldUseItem_FlameShield(player_t *player, dboolean itemjustdown, dboolean
 		{
 			if (player->flamestore == 0)
 			{
-				// [Netcode] Suppress duplicate Flame Shield dash sound if prediction already played it early
-				if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_s3k9b))
-					S_StartSound(player->mo, sfx_s3k9b);
+				S_StartSound(player->mo, sfx_s3k9b);
 				K_PlayBoostTaunt(player->mo);
 
 				if (player->karthud[khud_flamecamtime] == 0)
@@ -3433,13 +3427,9 @@ void K_UseItem_SuperRing(player_t *player, dboolean itemjustdown, dboolean ongro
 		}
 
 		// LOUDER!
-		// [Netcode] Suppress duplicate Super Ring boost sound if prediction already played it early
-		if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_turhit))
-		{
-			S_StartSound(player->mo, sfx_turhit);
-			S_StartSound(player->mo, sfx_turhit);
-			S_StartSound(player->mo, sfx_s23c);
-		}
+		S_StartSound(player->mo, sfx_turhit);
+		S_StartSound(player->mo, sfx_turhit);
+		S_StartSound(player->mo, sfx_s23c);
 
 		K_SpawnDashDustRelease(player, true);
 
@@ -3579,9 +3569,7 @@ void K_ItemThink_BubbleShield(player_t *player)
 				// If you're on the ground, you're going to
 				// immediately feel the effects of this boost.
 				// Play a sound to let everyone know!
-				// [Netcode] Suppress duplicate Bubble Shield bounce sound if prediction already played it early
-				if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_cdfm57))
-					S_StartSoundAtVolume(player->mo, sfx_cdfm57, 170);
+				S_StartSoundAtVolume(player->mo, sfx_cdfm57, 170);
 				K_PlayBoostTaunt(player->mo);
 			}
 

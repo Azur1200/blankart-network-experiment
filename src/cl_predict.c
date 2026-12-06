@@ -757,104 +757,111 @@ typedef struct cl_pred_state_s
 	uint32_t smooth_snaps;
 	fixed_t max_reconcile_xy;
 
-	// Instant drift spark tier audio cue state (exact seq-matched)
-	uint8_t drift_sound_stage;
-	cl_pred_seq_cue_t drift_cues[CLPRED_SEQ_SLOTS];
-
-	// Instant wall-bonk & kart-bump audio + 3D visual burst state (explicit shadow events, exact seq-matched)
-#define CLPRED_MAX_SHADOW_EVENTS 8
-#define CLPRED_MAX_PLAYED_CUES   16
-	struct
-	{
-		uint32_t seq;
-		fixed_t x, y, z, height, scale;
-	} shadow_wallbump_events[CLPRED_MAX_SHADOW_EVENTS];
-	uint32_t shadow_wallbump_event_count;
-	uint32_t played_wallbump_cues[CLPRED_MAX_PLAYED_CUES];
-	uint32_t played_wallbump_cue_next;
-	uint32_t shadow_kart_overlap_cur;
-	uint32_t prev_shadow_kart_overlap;
+	// [Netcode] Central dynamic sound filter + client-only 3D ghost visual-effect pool
+#define CLPRED_MAX_SOUND_EVENTS   64
+#define CLPRED_MAX_SOUND_CUES     64
+#define CLPRED_MAX_SOUND_STOPS    16
+#define CLPRED_MAX_STEP_SPAWNS    24
+#define CLPRED_MAX_PENDING_VFX    64
+#define CLPRED_MAX_GHOST_VFX      64
+#define CLPRED_MAX_VFX_CUES       64
+#define CLPRED_SND_SELF           0
+#define CLPRED_SND_NEAR_SELF      1
+#define CLPRED_SND_GLOBAL         2
+#define CLPRED_SND_RAW            3
+	dboolean in_confirmed_tic;
+	dboolean emitting_pred_audio;
 	dboolean recording_kart_bump;
 	uint32_t recording_step_seq;
-	dboolean shadow_kart_new_bump;
-	uint32_t shadow_kart_bump_seq;
-	fixed_t shadow_kart_bump_x;
-	fixed_t shadow_kart_bump_y;
-	fixed_t shadow_kart_bump_z;
-	dboolean shadow_kart_bump_bubble;
-	cl_pred_seq_cue_t bump_sound_cues[CLPRED_SEQ_SLOTS];
-	cl_pred_seq_cue_t bump_vfx_cues[CLPRED_SEQ_SLOTS];
-	uint8_t bump_fx_tics;
-	fixed_t bump_fx_x;
-	fixed_t bump_fx_y;
-	fixed_t bump_fx_z;
-	fixed_t bump_fx_scale;
+	dboolean recording_step_attack_edge;
+	const mobj_t *shadow_work_mo;
+	const mobj_t *real_console_mo;
+	uint32_t shadow_kart_overlap_cur;
+	uint32_t prev_shadow_kart_overlap;
 
-	// Instant sneaker / dash-panel boost sound & client visual flare cue state (explicit K_DoSneaker shadow events)
-	struct
-	{
-		uint32_t seq;
-		dboolean stack_sfx;
-		dboolean is_panel;
-		dboolean is_waterpanel;
-		fixed_t x, y, z, momx, momy, scale;
-		angle_t angle;
-		int8_t drift;
-		pflags_t pflags;
-	} shadow_sneaker_events[CLPRED_MAX_SHADOW_EVENTS];
-	uint32_t shadow_sneaker_event_count;
-	struct
-	{
-		uint32_t seq;
-		dboolean is_panel;
-	} played_sneaker_cues[CLPRED_MAX_PLAYED_CUES];
-	uint32_t played_sneaker_cue_next;
-	cl_pred_seq_cue_t sneaker_cues[CLPRED_SEQ_SLOTS];
-	uint8_t boost_flare_tics;
-	uint8_t boost_flare_age;
-	uint8_t boost_dust_tics;
-	fixed_t boost_dust_x[2];
-	fixed_t boost_dust_y[2];
-	fixed_t boost_dust_z[2];
-	fixed_t boost_dust_mx[2];
-	fixed_t boost_dust_my[2];
-	fixed_t boost_dust_scale;
-
-	// Instant self-physics item, spring-panel & drop-dash audio + client-only Super Ring VFX (explicit shadow events)
 	struct
 	{
 		uint32_t seq;
 		sfxenum_t sfx;
-		uint8_t volume;
+		int32_t volume;
+		uint8_t origin_kind;
+		const void *raw_origin;
+		uint8_t call_idx;
+		dboolean is_stop;
 		dboolean exact_seq;
-	} shadow_spring_events[CLPRED_MAX_SHADOW_EVENTS];
-	uint32_t shadow_spring_event_count;
+	} shadow_sound_events[CLPRED_MAX_SOUND_EVENTS];
+	uint32_t shadow_sound_event_count;
 	struct
 	{
 		uint32_t seq;
 		sfxenum_t sfx;
-	} played_spring_cues[CLPRED_MAX_PLAYED_CUES];
-	uint32_t played_spring_cue_next;
+		uint8_t call_idx;
+		dboolean is_stop;
+	} played_sound_cues[CLPRED_MAX_SOUND_CUES];
+	uint32_t played_sound_cue_next;
 	struct
 	{
 		uint32_t seq;
-		fixed_t x, y, z, momx, momy, scale;
-		angle_t angle;
-		int8_t drift;
-		pflags_t pflags;
-	} shadow_superring_events[CLPRED_MAX_SHADOW_EVENTS];
-	uint32_t shadow_superring_event_count;
-	uint32_t played_superring_cues[CLPRED_MAX_PLAYED_CUES];
-	uint32_t played_superring_cue_next;
-	cl_pred_seq_cue_t self_item_cues[CLPRED_SEQ_SLOTS];
-	cl_pred_seq_cue_t dust_vfx_cues[CLPRED_SEQ_SLOTS];
-	uint8_t superring_fx_tics;
-	fixed_t superring_dust_x[2];
-	fixed_t superring_dust_y[2];
-	fixed_t superring_dust_z[2];
-	fixed_t superring_dust_mx[2];
-	fixed_t superring_dust_my[2];
-	fixed_t superring_dust_scale;
+		sfxenum_t sfx;
+		uint8_t origin_kind;
+		const void *raw_origin;
+	} auto_sound_cues[CLPRED_MAX_SOUND_CUES];
+	uint32_t auto_sound_cue_next;
+	struct
+	{
+		uint32_t seq;
+		sfxenum_t sfx;
+	} auto_sound_stops[CLPRED_MAX_SOUND_STOPS];
+
+	// Per-step scratch allocations returned by P_SpawnMobj during P_IsPredicting()
+	struct
+	{
+		mobj_t mo;
+		dboolean discarded;
+	} scratch_spawns[CLPRED_MAX_STEP_SPAWNS];
+	uint32_t scratch_spawn_count;
+	mobj_t scratch_sink_mo;
+
+	// Pending ghost spawns accumulated across the shadow replay, flushed once after reconcile smoothing
+	struct
+	{
+		uint32_t seq;
+		mobjtype_t type;
+		uint8_t call_idx;
+		dboolean exact_seq;
+		dboolean follow_kart;
+		fixed_t rel_x, rel_y, rel_z;
+		angle_t rel_angle;
+		mobj_t mo;
+	} pending_vfx[CLPRED_MAX_PENDING_VFX];
+	uint32_t pending_vfx_count;
+
+	// Live client-only 3D ghost mobjs rendered directly by Software (r_things.cpp) & OpenGL (hw_things.c)
+	struct
+	{
+		dboolean active;
+		dboolean follow_kart;
+		uint32_t spawn_seq;
+		uint8_t age;
+		uint8_t max_age;
+		fixed_t rel_x, rel_y, rel_z;
+		angle_t rel_angle;
+		mobj_t mo;
+	} ghost_vfx[CLPRED_MAX_GHOST_VFX];
+	uint32_t ghost_vfx_next;
+	struct
+	{
+		uint32_t seq;
+		mobjtype_t type;
+		uint8_t call_idx;
+	} played_vfx_cues[CLPRED_MAX_VFX_CUES];
+	uint32_t played_vfx_cue_next;
+	struct
+	{
+		uint32_t seq;
+		mobjtype_t type;
+	} auto_vfx_cues[CLPRED_MAX_VFX_CUES];
+	uint32_t auto_vfx_cue_next;
 
 	// Instant lap / finish-line sound cue state (exact seq-matched)
 	uint8_t prev_shadow_laps;
@@ -1086,39 +1093,6 @@ static dboolean CL_PredSeqCueMatch(cl_pred_seq_cue_t *slots, uint32_t count,
 	return false;
 }
 
-static dboolean CL_PredSeqCueActiveAtSpawn(cl_pred_seq_cue_t *slots, uint32_t count,
-	uint32_t confirmed_seq, tic_t mobj_age, uint32_t before_tol, uint32_t after_tol, uint32_t max_age)
-{
-	uint32_t i, spawn_seq;
-
-	if (confirmed_seq == 0 || mobj_age > max_age)
-		return false;
-
-	spawn_seq = (confirmed_seq > mobj_age) ? (confirmed_seq - mobj_age) : 0;
-	if (spawn_seq == 0)
-		return false;
-
-	for (i = 0; i < count; i++)
-	{
-		int32_t age_diff, sp_diff;
-		if (slots[i].seq == 0)
-			continue;
-
-		age_diff = (int32_t)(confirmed_seq - slots[i].seq);
-		if (age_diff > (int32_t)(after_tol + max_age + 4))
-		{
-			slots[i].seq = 0;
-			continue;
-		}
-
-		sp_diff = (int32_t)(spawn_seq - slots[i].seq);
-		if (sp_diff >= -(int32_t)before_tol && sp_diff <= (int32_t)after_tol)
-			return true;
-	}
-
-	return false;
-}
-
 static void CL_PredResetVisualState(void)
 {
 	cl_pred.shadow_valid = false;
@@ -1135,36 +1109,29 @@ static void CL_PredResetVisualState(void)
 	cl_pred.smooth_err_z = 0;
 	cl_pred.smooth_err_angle = 0;
 	cl_pred.smooth_err_drawangle = 0;
-	cl_pred.drift_sound_stage = 0;
-	memset(cl_pred.drift_cues, 0, sizeof(cl_pred.drift_cues));
-	cl_pred.shadow_wallbump_event_count = 0;
-	memset(cl_pred.played_wallbump_cues, 0, sizeof(cl_pred.played_wallbump_cues));
-	cl_pred.played_wallbump_cue_next = 0;
-	cl_pred.shadow_kart_overlap_cur = 0;
-	cl_pred.prev_shadow_kart_overlap = 0;
+	cl_pred.in_confirmed_tic = false;
+	cl_pred.emitting_pred_audio = false;
 	cl_pred.recording_kart_bump = false;
 	cl_pred.recording_step_seq = 0;
-	cl_pred.shadow_kart_new_bump = false;
-	cl_pred.shadow_kart_bump_seq = 0;
-	memset(cl_pred.bump_sound_cues, 0, sizeof(cl_pred.bump_sound_cues));
-	memset(cl_pred.bump_vfx_cues, 0, sizeof(cl_pred.bump_vfx_cues));
-	cl_pred.bump_fx_tics = 0;
-	cl_pred.shadow_sneaker_event_count = 0;
-	memset(cl_pred.played_sneaker_cues, 0, sizeof(cl_pred.played_sneaker_cues));
-	cl_pred.played_sneaker_cue_next = 0;
-	memset(cl_pred.sneaker_cues, 0, sizeof(cl_pred.sneaker_cues));
-	cl_pred.boost_flare_tics = 0;
-	cl_pred.boost_flare_age = 0;
-	cl_pred.boost_dust_tics = 0;
-	cl_pred.shadow_spring_event_count = 0;
-	memset(cl_pred.played_spring_cues, 0, sizeof(cl_pred.played_spring_cues));
-	cl_pred.played_spring_cue_next = 0;
-	cl_pred.shadow_superring_event_count = 0;
-	memset(cl_pred.played_superring_cues, 0, sizeof(cl_pred.played_superring_cues));
-	cl_pred.played_superring_cue_next = 0;
-	memset(cl_pred.self_item_cues, 0, sizeof(cl_pred.self_item_cues));
-	memset(cl_pred.dust_vfx_cues, 0, sizeof(cl_pred.dust_vfx_cues));
-	cl_pred.superring_fx_tics = 0;
+	cl_pred.recording_step_attack_edge = false;
+	cl_pred.shadow_work_mo = NULL;
+	cl_pred.real_console_mo = NULL;
+	cl_pred.shadow_kart_overlap_cur = 0;
+	cl_pred.prev_shadow_kart_overlap = 0;
+	cl_pred.shadow_sound_event_count = 0;
+	memset(cl_pred.played_sound_cues, 0, sizeof(cl_pred.played_sound_cues));
+	cl_pred.played_sound_cue_next = 0;
+	memset(cl_pred.auto_sound_cues, 0, sizeof(cl_pred.auto_sound_cues));
+	cl_pred.auto_sound_cue_next = 0;
+	memset(cl_pred.auto_sound_stops, 0, sizeof(cl_pred.auto_sound_stops));
+	cl_pred.scratch_spawn_count = 0;
+	cl_pred.pending_vfx_count = 0;
+	memset(cl_pred.ghost_vfx, 0, sizeof(cl_pred.ghost_vfx));
+	cl_pred.ghost_vfx_next = 0;
+	memset(cl_pred.played_vfx_cues, 0, sizeof(cl_pred.played_vfx_cues));
+	cl_pred.played_vfx_cue_next = 0;
+	memset(cl_pred.auto_vfx_cues, 0, sizeof(cl_pred.auto_vfx_cues));
+	cl_pred.auto_vfx_cue_next = 0;
 	cl_pred.prev_shadow_laps = (playeringame[consoleplayer] ? players[consoleplayer].laps : 0);
 	memset(cl_pred.lap_cues, 0, sizeof(cl_pred.lap_cues));
 	cl_pred.shadow_item_hit = CLPRED_HIT_NONE;
@@ -1883,6 +1850,35 @@ static void CL_PredApplyLuaVisualOverrides(
 	}
 }
 
+static void CL_PredCollectStepGhostVfx(uint32_t step_seq, dboolean attack_edge, const mobj_t *work_mo);
+
+static dboolean CL_PredIsCosmeticRngClass(pr_class_t c)
+{
+	switch (c)
+	{
+		case PR_DECORATION:
+		case PR_LIGHTS:
+		case PR_TERRAIN:
+		case PR_BUBBLE:
+		case PR_RANDOMANIM:
+		case PR_RANDOMSTATE:
+		case PR_SFX:
+		case PR_SFX_TOUCHWATER:
+		case PR_SFX_ALT:
+		case PR_VOICES:
+		case PR_BOSSSCREAM:
+		case PR_EXPLOSION:
+		case PR_SMOLDERING:
+		case PR_SPARKLE:
+		case PR_ITEM_BOOST:
+		case PR_ITEM_DEBRIS:
+		case PR_ITEM_RINGS:
+			return true;
+		default:
+			return false;
+	}
+}
+
 // [Netcode] Core shadow simulator: temporarily steps our kart forward for N unconfirmed inputs,
 // then restores the real server-confirmed player, RNG, and map globals bit-for-bit
 static void CL_PredReplayOnConsolePlayer(
@@ -1941,6 +1937,8 @@ static void CL_PredReplayOnConsolePlayer(
 	work_mo = *base_mo;
 	CL_PredDetachShadowMobj(&work_mo, &players[consoleplayer]);
 	players[consoleplayer].mo = &work_mo;
+	cl_pred.shadow_work_mo = &work_mo;
+	cl_pred.real_console_mo = base_mo;
 
 	const cl_pred_lua_vis_t *lvis = (allow_dynamic_extrap
 		&& cl_pred.lua_vis[consoleplayer].valid
@@ -1959,6 +1957,9 @@ static void CL_PredReplayOnConsolePlayer(
 		dboolean applied_pre_scale = false;
 		leveltime = start_leveltime + k;
 		cl_pred.recording_step_seq = step_seq;
+		cl_pred.recording_step_attack_edge = ((cmds[k].buttons & BT_ATTACK) != 0
+			&& !(players[consoleplayer].oldcmd.buttons & BT_ATTACK));
+		cl_pred.scratch_spawn_count = 0;
 
 		*pcmd = cmds[k];
 		pcmd->latency = min(((leveltime & TICCMD_LATENCYMASK) - pcmd->latency) & TICCMD_LATENCYMASK, MAXPREDICTTICS - 1);
@@ -2041,6 +2042,9 @@ static void CL_PredReplayOnConsolePlayer(
 		P_PredCheckDashPanels(&players[consoleplayer]);
 		P_PredCheckFinishLine(&players[consoleplayer], prev_x, prev_y);
 
+		if (cl_pred.recording_kart_bump && cl_pred.scratch_spawn_count > 0)
+			CL_PredCollectStepGhostVfx(step_seq, cl_pred.recording_step_attack_edge, &work_mo);
+
 		players[consoleplayer].oldcmd = *pcmd;
 
 		if (out_recon_pose && (k + 1) == recon_steps)
@@ -2051,6 +2055,10 @@ static void CL_PredReplayOnConsolePlayer(
 		}
 	}
 	cl_pred.recording_step_seq = 0;
+	cl_pred.recording_step_attack_edge = false;
+	cl_pred.shadow_work_mo = NULL;
+	cl_pred.real_console_mo = NULL;
+	cl_pred.scratch_spawn_count = 0;
 
 	*out_player = players[consoleplayer];
 	*out_mo = work_mo;
@@ -2078,19 +2086,22 @@ static void CL_PredReplayOnConsolePlayer(
 	players[consoleplayer] = saved_player;
 	leveltime = saved_leveltime;
 
-	// Verify zero RNG side effects
+	// Restore all PRNG seeds bit-for-bit; only decorative classes may advance during live visual shadow replay
 	for (c = 0; c < PRNUMCLASS; c++)
 	{
 		uint32_t cur = P_GetRandSeed((pr_class_t)c);
 		if (cur != saved_rng[c])
 		{
-			cl_pred.rng_violations++;
 			P_SetRandSeed((pr_class_t)c, saved_rng[c]);
-			CONS_Alert(CONS_WARNING, "[CL_PRED] RNG class %s mutated during prediction (%u -> %u)\n",
-				pr_class_name[c], saved_rng[c], cur);
+			if (!cl_pred.recording_kart_bump || !CL_PredIsCosmeticRngClass((pr_class_t)c))
+			{
+				cl_pred.rng_violations++;
+				CONS_Alert(CONS_WARNING, "[CL_PRED] RNG class %s mutated during prediction (%u -> %u)\n",
+					pr_class_name[c], saved_rng[c], cur);
 #ifdef PARANOIA
-			I_Error("[CL_PRED] RNG class %s mutated during prediction!", pr_class_name[c]);
+				I_Error("[CL_PRED] RNG class %s mutated during prediction!", pr_class_name[c]);
 #endif
+			}
 		}
 	}
 }
@@ -2169,13 +2180,9 @@ static void CL_PredRefreshShadowPhysics(dboolean capture_recon, uint32_t recon_s
 		cl_pred.shadow_item_hit_seq = 0;
 		cl_pred.shadow_itembox_hit = NULL;
 		cl_pred.shadow_itembox_seq = 0;
-		cl_pred.shadow_wallbump_event_count = 0;
 		cl_pred.shadow_kart_overlap_cur = 0;
-		cl_pred.shadow_kart_new_bump = false;
-		cl_pred.shadow_kart_bump_seq = 0;
-		cl_pred.shadow_sneaker_event_count = 0;
-		cl_pred.shadow_spring_event_count = 0;
-		cl_pred.shadow_superring_event_count = 0;
+		cl_pred.shadow_sound_event_count = 0;
+		cl_pred.pending_vfx_count = 0;
 		cl_pred.predicted_tics = 0;
 		cl_pred.last_delta_xy = 0;
 		cl_pred.last_delta_z = 0;
@@ -2191,13 +2198,9 @@ static void CL_PredRefreshShadowPhysics(dboolean capture_recon, uint32_t recon_s
 		cmd_seqs[i] = cl_pred.queue[i].seq;
 	}
 
-	cl_pred.shadow_wallbump_event_count = 0;
 	cl_pred.shadow_kart_overlap_cur = 0;
-	cl_pred.shadow_kart_new_bump = false;
-	cl_pred.shadow_kart_bump_seq = 0;
-	cl_pred.shadow_sneaker_event_count = 0;
-	cl_pred.shadow_spring_event_count = 0;
-	cl_pred.shadow_superring_event_count = 0;
+	cl_pred.shadow_sound_event_count = 0;
+	cl_pred.pending_vfx_count = 0;
 	cl_pred.recording_kart_bump = true;
 	CL_PredReplayOnConsolePlayer(p, p->mo, NULL, 0, leveltime, cmds, cmd_seqs, n, true,
 		recon_steps, capture_recon ? out_recon_pose : NULL,
@@ -2316,9 +2319,11 @@ void CL_PredBeginConfirmedTic(tic_t executed_tic)
 	if (!client || !netgame || demo.playback || splitscreen)
 	{
 		cl_pred.cur_confirmed_seq = 0;
+		cl_pred.in_confirmed_tic = false;
 		return;
 	}
 
+	cl_pred.in_confirmed_tic = true;
 	slot = executed_tic % BACKUPTICS;
 	if (cl_pred.tic_ack_valid[slot] && cl_pred.tic_ack_tic[slot] == executed_tic)
 		cl_pred.cur_confirmed_seq = cl_pred.tic_ack_seq[slot];
@@ -2333,6 +2338,7 @@ void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd)
 	const player_t *p;
 
 	(void)confirmed_cmd;
+	cl_pred.in_confirmed_tic = false;
 
 	if (!client || !netgame || demo.playback)
 		return;
@@ -2396,126 +2402,741 @@ void CL_PredOnConfirmedTic(tic_t executed_tic, const ticcmd_t *confirmed_cmd)
 	}
 }
 
-// [Netcode] Play drift charge-level chimes right away on the shadow kart (and remember the seq to mute the late duplicate)
-static void CL_PredUpdateDriftSound(void)
+dboolean CL_PredIsRecordingVisuals(void)
 {
-	const player_t *sp = &cl_pred.shadow_player;
-	uint8_t cur_stage;
-
-	if (!cl_pred.shadow_valid || !cv_cl_movement.value || dedicated || rendermode == render_none)
-	{
-		cl_pred.drift_sound_stage = 0;
-		return;
-	}
-
-	if ((sp->drift == 0 && sp->airthrustdir == 0) || P_PlayerInPain(sp))
-	{
-		cl_pred.drift_sound_stage = 0;
-		return;
-	}
-
-	cur_stage = K_GetKartDriftSparkStageForValue(sp, sp->driftcharge);
-	if (cur_stage > cl_pred.drift_sound_stage)
-	{
-		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
-		{
-			S_StartSoundAtVolume(players[consoleplayer].mo, sfx_s3ka2, 192);
-		}
-		cl_pred.drift_sound_stage = cur_stage;
-		CL_PredSeqCueAdd(cl_pred.drift_cues, CLPRED_SEQ_SLOTS, cl_pred.last_head_seq, (int32_t)cur_stage);
-	}
-	else if (cur_stage < cl_pred.drift_sound_stage)
-	{
-		cl_pred.drift_sound_stage = cur_stage;
-	}
+	return (cl_pred_active_flag && cl_pred.recording_kart_bump && !dedicated && rendermode != render_none);
 }
 
-dboolean CL_PredConsumeSuppressedDriftSound(const player_t *player, uint8_t newstage)
+static dboolean CL_PredIsScratchMobj(const void *p)
 {
-	if (!player || !cv_cl_movement.value || !cl_pred.shadow_valid
-		|| !client || !netgame || demo.playback || splitscreen
-		|| !playeringame[consoleplayer] || player != &players[consoleplayer])
-	{
-		return false;
-	}
-
-	return CL_PredSeqCueMatch(cl_pred.drift_cues, CLPRED_SEQ_SLOTS,
-		cl_pred.cur_confirmed_seq, (int32_t)newstage, true, 2, 2, true);
+	const uintptr_t addr = (uintptr_t)p;
+	const uintptr_t base = (uintptr_t)&cl_pred.scratch_spawns[0];
+	const uintptr_t end = base + sizeof(cl_pred.scratch_spawns);
+	return (p == &cl_pred.scratch_sink_mo) || (addr >= base && addr < end);
 }
 
-void CL_PredNoteShadowKartOverlap(int32_t rival_idx, fixed_t mid_x, fixed_t mid_y, fixed_t mid_z, dboolean bubble_sfx)
+static dboolean CL_PredIsGhostMobj(const void *p)
+{
+	const uintptr_t addr = (uintptr_t)p;
+	const uintptr_t base = (uintptr_t)&cl_pred.ghost_vfx[0];
+	const uintptr_t end = base + sizeof(cl_pred.ghost_vfx);
+	return (addr >= base && addr < end);
+}
+
+dboolean CL_PredNoteShadowKartOverlap(int32_t rival_idx)
 {
 	uint32_t bit;
 
 	if (!cl_pred.recording_kart_bump || rival_idx < 0 || rival_idx >= MAXPLAYERS)
-		return;
+		return false;
 
 	bit = (1u << (uint32_t)rival_idx);
+	if (cl_pred.shadow_kart_overlap_cur & bit)
+		return false;
 	cl_pred.shadow_kart_overlap_cur |= bit;
-	if (!(cl_pred.prev_shadow_kart_overlap & bit) && !cl_pred.shadow_kart_new_bump)
-	{
-		cl_pred.shadow_kart_new_bump = true;
-		cl_pred.shadow_kart_bump_seq = cl_pred.recording_step_seq ? cl_pred.recording_step_seq : cl_pred.last_head_seq;
-		cl_pred.shadow_kart_bump_x = mid_x;
-		cl_pred.shadow_kart_bump_y = mid_y;
-		cl_pred.shadow_kart_bump_z = mid_z;
-		cl_pred.shadow_kart_bump_bubble = bubble_sfx;
-	}
+	return !(cl_pred.prev_shadow_kart_overlap & bit);
 }
 
-// [Netcode] Play wall-bonk / kart-bump sounds and flash immediately on the shadow kart (suppressing the late server duplicate)
-void CL_PredNoteShadowWallBump(const player_t *player, const mobj_t *mo)
-{
-	uint32_t seq, idx;
+// =========================================================================
+// [Netcode] Central dynamic sound filter (intercepts S_StartSound / S_StopSoundByID / S_SoundPlaying)
+// =========================================================================
 
-	if (!cl_pred.recording_kart_bump || !player || !mo || player != &players[consoleplayer])
+const void *CL_PredMapSoundOrigin(const void *origin_p, sfxenum_t sfx_id, dboolean *out_pending)
+{
+	int32_t i;
+
+	if (out_pending)
+		*out_pending = false;
+
+	if (!origin_p || sfx_id == sfx_None || sfx_id >= NUMSFX)
+		return origin_p;
+
+	if (origin_p == cl_pred.shadow_work_mo || CL_PredIsScratchMobj(origin_p))
+	{
+		for (i = (int32_t)cl_pred.shadow_sound_event_count - 1; i >= 0; i--)
+		{
+			uint8_t kind = cl_pred.shadow_sound_events[i].origin_kind;
+			if ((kind == CLPRED_SND_SELF || kind == CLPRED_SND_NEAR_SELF)
+				&& cl_pred.shadow_sound_events[i].sfx == sfx_id)
+			{
+				if (!cl_pred.shadow_sound_events[i].is_stop)
+				{
+					if (out_pending)
+						*out_pending = true;
+					return cl_pred.real_console_mo;
+				}
+				return NULL;
+			}
+		}
+		return cl_pred.real_console_mo;
+	}
+
+	return origin_p;
+}
+
+void CL_PredOnShadowSound(const void *origin_p, sfxenum_t sfx_id, int32_t volume)
+{
+	uint32_t seq, idx, i;
+	uint8_t kind, call_idx = 0;
+
+	if (!cl_pred.recording_kart_bump || dedicated || rendermode == render_none)
 		return;
-	if (cl_pred.shadow_wallbump_event_count >= CLPRED_MAX_SHADOW_EVENTS)
+	if (sfx_id == sfx_None || sfx_id >= NUMSFX)
+		return;
+	if (cl_pred.shadow_sound_event_count >= CLPRED_MAX_SOUND_EVENTS)
 		return;
 
 	seq = cl_pred.recording_step_seq ? cl_pred.recording_step_seq : cl_pred.last_head_seq;
 	if (seq == 0)
 		return;
 
-	idx = cl_pred.shadow_wallbump_event_count++;
-	cl_pred.shadow_wallbump_events[idx].seq = seq;
-	cl_pred.shadow_wallbump_events[idx].x = mo->x;
-	cl_pred.shadow_wallbump_events[idx].y = mo->y;
-	cl_pred.shadow_wallbump_events[idx].z = mo->z;
-	cl_pred.shadow_wallbump_events[idx].height = mo->height;
-	cl_pred.shadow_wallbump_events[idx].scale = mo->scale;
+	if (origin_p == NULL)
+		kind = CLPRED_SND_GLOBAL;
+	else if (origin_p == cl_pred.shadow_work_mo || CL_PredIsScratchMobj(origin_p))
+		kind = (sfx_id == sfx_s3k49 || sfx_id == sfx_s3k44) ? CLPRED_SND_NEAR_SELF : CLPRED_SND_SELF;
+	else
+		kind = CLPRED_SND_RAW;
+
+	for (i = 0; i < cl_pred.shadow_sound_event_count; i++)
+	{
+		if (!cl_pred.shadow_sound_events[i].is_stop
+			&& cl_pred.shadow_sound_events[i].seq == seq
+			&& cl_pred.shadow_sound_events[i].sfx == sfx_id)
+		{
+			call_idx++;
+		}
+	}
+
+	idx = cl_pred.shadow_sound_event_count++;
+	cl_pred.shadow_sound_events[idx].seq = seq;
+	cl_pred.shadow_sound_events[idx].sfx = sfx_id;
+	cl_pred.shadow_sound_events[idx].volume = CLAMP(volume, 0, 255);
+	cl_pred.shadow_sound_events[idx].origin_kind = kind;
+	cl_pred.shadow_sound_events[idx].raw_origin = (kind == CLPRED_SND_RAW) ? origin_p : NULL;
+	cl_pred.shadow_sound_events[idx].call_idx = call_idx;
+	cl_pred.shadow_sound_events[idx].is_stop = false;
+	cl_pred.shadow_sound_events[idx].exact_seq = cl_pred.recording_step_attack_edge;
 }
 
-// [Netcode] Play wall-bonk / kart-bump sounds and flashes right away from explicit shadow collision events
-static void CL_PredUpdateWallBumpFeedback(void)
+void CL_PredOnShadowStopSound(void *origin_p, sfxenum_t sfx_id)
 {
-	const mobj_t *smo = &cl_pred.shadow_mo;
-	dboolean played_wall_bump = false;
-	uint32_t i, j;
+	uint32_t seq, idx;
 
-	if (cl_pred.bump_fx_tics > 0)
-		cl_pred.bump_fx_tics--;
+	if (!cl_pred.recording_kart_bump || dedicated || rendermode == render_none)
+		return;
+	if (sfx_id == sfx_None || sfx_id >= NUMSFX)
+		return;
+	if (origin_p != cl_pred.shadow_work_mo && !CL_PredIsScratchMobj(origin_p))
+		return;
+	if (cl_pred.shadow_sound_event_count >= CLPRED_MAX_SOUND_EVENTS)
+		return;
+
+	// Ignore redundant stop calls when the sound isn't playing or pending (e.g. sfx_drift on straightaways)
+	if (!S_SoundPlaying(origin_p, sfx_id))
+		return;
+
+	seq = cl_pred.recording_step_seq ? cl_pred.recording_step_seq : cl_pred.last_head_seq;
+	if (seq == 0)
+		return;
+
+	idx = cl_pred.shadow_sound_event_count++;
+	cl_pred.shadow_sound_events[idx].seq = seq;
+	cl_pred.shadow_sound_events[idx].sfx = sfx_id;
+	cl_pred.shadow_sound_events[idx].volume = 0;
+	cl_pred.shadow_sound_events[idx].origin_kind = CLPRED_SND_SELF;
+	cl_pred.shadow_sound_events[idx].raw_origin = NULL;
+	cl_pred.shadow_sound_events[idx].call_idx = 0;
+	cl_pred.shadow_sound_events[idx].is_stop = true;
+	cl_pred.shadow_sound_events[idx].exact_seq = cl_pred.recording_step_attack_edge;
+}
+
+static dboolean CL_PredWasShadowSoundPlayed(uint32_t seq, sfxenum_t sfx, uint8_t call_idx, dboolean is_stop, dboolean exact_seq)
+{
+	uint32_t j;
+	for (j = 0; j < CLPRED_MAX_SOUND_CUES; j++)
+	{
+		if (cl_pred.played_sound_cues[j].seq != 0
+			&& cl_pred.played_sound_cues[j].sfx == sfx
+			&& cl_pred.played_sound_cues[j].call_idx == call_idx
+			&& cl_pred.played_sound_cues[j].is_stop == is_stop)
+		{
+			int32_t sdiff = (int32_t)(seq - cl_pred.played_sound_cues[j].seq);
+			if (exact_seq ? (sdiff == 0) : (sdiff >= -2 && sdiff <= 2))
+				return true;
+		}
+	}
+	return false;
+}
+
+static void CL_PredMarkShadowSoundPlayed(uint32_t seq, sfxenum_t sfx, uint8_t call_idx, dboolean is_stop)
+{
+	uint32_t slot = cl_pred.played_sound_cue_next;
+	cl_pred.played_sound_cues[slot].seq = seq;
+	cl_pred.played_sound_cues[slot].sfx = sfx;
+	cl_pred.played_sound_cues[slot].call_idx = call_idx;
+	cl_pred.played_sound_cues[slot].is_stop = is_stop;
+	cl_pred.played_sound_cue_next = (slot + 1) % CLPRED_MAX_SOUND_CUES;
+}
+
+static void CL_PredSetSoundStopSeq(sfxenum_t sfx, uint32_t seq)
+{
+	uint32_t i, free_slot = 0;
+	for (i = 0; i < CLPRED_MAX_SOUND_STOPS; i++)
+	{
+		if (cl_pred.auto_sound_stops[i].sfx == sfx)
+		{
+			cl_pred.auto_sound_stops[i].seq = seq;
+			return;
+		}
+		if (cl_pred.auto_sound_stops[i].seq == 0)
+			free_slot = i;
+	}
+	cl_pred.auto_sound_stops[free_slot].sfx = sfx;
+	cl_pred.auto_sound_stops[free_slot].seq = seq;
+}
+
+static void CL_PredFlushShadowSounds(void)
+{
+	mobj_t *pmo;
+	dboolean can_play;
+	uint32_t i, k;
 
 	if (!cl_pred.shadow_valid || !cv_cl_movement.value || dedicated || rendermode == render_none)
 	{
-		cl_pred.shadow_wallbump_event_count = 0;
-		memset(cl_pred.played_wallbump_cues, 0, sizeof(cl_pred.played_wallbump_cues));
-		cl_pred.played_wallbump_cue_next = 0;
-		cl_pred.prev_shadow_kart_overlap = 0;
+		cl_pred.shadow_sound_event_count = 0;
+		memset(cl_pred.played_sound_cues, 0, sizeof(cl_pred.played_sound_cues));
+		cl_pred.played_sound_cue_next = 0;
+		memset(cl_pred.auto_sound_cues, 0, sizeof(cl_pred.auto_sound_cues));
+		cl_pred.auto_sound_cue_next = 0;
+		memset(cl_pred.auto_sound_stops, 0, sizeof(cl_pred.auto_sound_stops));
 		return;
 	}
 
-	for (i = 0; i < cl_pred.shadow_wallbump_event_count; i++)
-	{
-		uint32_t wseq = cl_pred.shadow_wallbump_events[i].seq;
-		dboolean dup = false;
+	pmo = playeringame[consoleplayer] ? players[consoleplayer].mo : NULL;
+	can_play = (pmo != NULL && !P_MobjWasRemoved(pmo) && displayplayers[0] == consoleplayer);
 
-		for (j = 0; j < CLPRED_MAX_PLAYED_CUES; j++)
+	cl_pred.emitting_pred_audio = true;
+	for (i = 0; i < cl_pred.shadow_sound_event_count; i++)
+	{
+		uint32_t sseq = cl_pred.shadow_sound_events[i].seq;
+		sfxenum_t ssfx = cl_pred.shadow_sound_events[i].sfx;
+		uint8_t cidx = cl_pred.shadow_sound_events[i].call_idx;
+		dboolean exact = cl_pred.shadow_sound_events[i].exact_seq;
+
+		if (cl_pred.shadow_sound_events[i].is_stop)
 		{
-			if (cl_pred.played_wallbump_cues[j] != 0)
+			// If a restart of the same sound follows on this same seq (e.g. K_SneakerPanelStackSound),
+			// only stop when that restart itself is brand-new so replays never silence active audio.
+			dboolean restart_on_same_seq = false;
+			dboolean restart_already_played = false;
+			for (k = i + 1; k < cl_pred.shadow_sound_event_count; k++)
 			{
-				int32_t sdiff = (int32_t)(wseq - cl_pred.played_wallbump_cues[j]);
-				if (sdiff >= -3 && sdiff <= 3)
+				if (!cl_pred.shadow_sound_events[k].is_stop
+					&& cl_pred.shadow_sound_events[k].seq == sseq
+					&& cl_pred.shadow_sound_events[k].sfx == ssfx)
+				{
+					restart_on_same_seq = true;
+					restart_already_played = CL_PredWasShadowSoundPlayed(
+						sseq, ssfx, cl_pred.shadow_sound_events[k].call_idx, false,
+						cl_pred.shadow_sound_events[k].exact_seq);
+					break;
+				}
+			}
+
+			if (restart_on_same_seq)
+			{
+				if (!restart_already_played && can_play)
+					S_StopSoundByID(pmo, ssfx);
+				continue;
+			}
+
+			if (CL_PredWasShadowSoundPlayed(sseq, ssfx, 0, true, exact))
+				continue;
+
+			if (can_play)
+				S_StopSoundByID(pmo, ssfx);
+			CL_PredMarkShadowSoundPlayed(sseq, ssfx, 0, true);
+			CL_PredSetSoundStopSeq(ssfx, sseq);
+			continue;
+		}
+
+		if (CL_PredWasShadowSoundPlayed(sseq, ssfx, cidx, false, exact))
+			continue;
+
+		// Clear any older pending stop for this sfx since it just restarted
+		CL_PredSetSoundStopSeq(ssfx, 0);
+
+		if (can_play)
+		{
+			const void *dst_origin = pmo;
+			if (cl_pred.shadow_sound_events[i].origin_kind == CLPRED_SND_GLOBAL)
+				dst_origin = NULL;
+			else if (cl_pred.shadow_sound_events[i].origin_kind == CLPRED_SND_RAW)
+				dst_origin = cl_pred.shadow_sound_events[i].raw_origin;
+
+			S_StartSoundAtVolume(dst_origin, ssfx, cl_pred.shadow_sound_events[i].volume);
+		}
+
+		{
+			uint32_t aslot = cl_pred.auto_sound_cue_next;
+			cl_pred.auto_sound_cues[aslot].seq = sseq;
+			cl_pred.auto_sound_cues[aslot].sfx = ssfx;
+			cl_pred.auto_sound_cues[aslot].origin_kind = cl_pred.shadow_sound_events[i].origin_kind;
+			cl_pred.auto_sound_cues[aslot].raw_origin = cl_pred.shadow_sound_events[i].raw_origin;
+			cl_pred.auto_sound_cue_next = (aslot + 1) % CLPRED_MAX_SOUND_CUES;
+		}
+		CL_PredMarkShadowSoundPlayed(sseq, ssfx, cidx, false);
+	}
+	cl_pred.emitting_pred_audio = false;
+}
+
+dboolean CL_PredShouldSuppressSound(const void *origin_p, sfxenum_t sfx_id)
+{
+	const mobj_t *pmo;
+	uint32_t i, cur_seq;
+	int32_t best = -1;
+	int32_t best_abs = 9999;
+
+	if (cl_pred.emitting_pred_audio || !cl_pred.in_confirmed_tic
+		|| !cv_cl_movement.value || !cl_pred.shadow_valid
+		|| !client || !netgame || demo.playback || splitscreen
+		|| !playeringame[consoleplayer] || sfx_id == sfx_None)
+	{
+		return false;
+	}
+
+	cur_seq = cl_pred.cur_confirmed_seq;
+	if (cur_seq == 0)
+		return false;
+
+	pmo = players[consoleplayer].mo;
+
+	// Do not let an older confirmed tic resurrect a looping sound (e.g. sfx_drift) our shadow kart already stopped
+	if (pmo && origin_p == pmo)
+	{
+		for (i = 0; i < CLPRED_MAX_SOUND_STOPS; i++)
+		{
+			uint32_t stop_seq = cl_pred.auto_sound_stops[i].seq;
+			if (stop_seq != 0 && cl_pred.auto_sound_stops[i].sfx == sfx_id)
+			{
+				int32_t ahead = (int32_t)(stop_seq - cur_seq);
+				if (ahead > 0 && ahead <= 16)
+					return true;
+				cl_pred.auto_sound_stops[i].seq = 0;
+			}
+		}
+	}
+
+	for (i = 0; i < CLPRED_MAX_SOUND_CUES; i++)
+	{
+		uint32_t cseq = cl_pred.auto_sound_cues[i].seq;
+		int32_t diff, adiff;
+		dboolean origin_ok = false;
+
+		if (cseq == 0 || cl_pred.auto_sound_cues[i].sfx != sfx_id)
+			continue;
+
+		diff = (int32_t)(cur_seq - cseq);
+		if (diff < -3 || diff > 3)
+			continue;
+
+		switch (cl_pred.auto_sound_cues[i].origin_kind)
+		{
+			case CLPRED_SND_SELF:
+				origin_ok = (pmo != NULL && origin_p == pmo);
+				break;
+			case CLPRED_SND_NEAR_SELF:
+				if (pmo != NULL && origin_p == pmo)
+					origin_ok = true;
+				else if (pmo != NULL && !P_MobjWasRemoved(pmo) && origin_p != NULL)
+				{
+					int32_t pj;
+					for (pj = 0; pj < MAXPLAYERS; pj++)
+					{
+						if (playeringame[pj] && players[pj].mo == origin_p && !P_MobjWasRemoved(players[pj].mo))
+						{
+							if (R_PointToDist2(players[pj].mo->x, players[pj].mo->y, pmo->x, pmo->y)
+								< FixedMul(192 * FRACUNIT, pmo->scale))
+								origin_ok = true;
+							break;
+						}
+					}
+				}
+				break;
+			case CLPRED_SND_GLOBAL:
+				origin_ok = (origin_p == NULL);
+				break;
+			case CLPRED_SND_RAW:
+				origin_ok = (origin_p == cl_pred.auto_sound_cues[i].raw_origin);
+				break;
+			default:
+				break;
+		}
+
+		if (!origin_ok)
+			continue;
+
+		adiff = (diff < 0) ? -diff : diff;
+		if (adiff < best_abs)
+		{
+			best_abs = adiff;
+			best = (int32_t)i;
+		}
+	}
+
+	if (best >= 0)
+	{
+		cl_pred.auto_sound_cues[best].seq = 0;
+		return true;
+	}
+	return false;
+}
+
+dboolean CL_PredShouldSuppressStopSound(const void *origin_p, sfxenum_t sfx_id)
+{
+	const mobj_t *pmo;
+	uint32_t i, cur_seq;
+
+	if (cl_pred.emitting_pred_audio || !cl_pred.in_confirmed_tic
+		|| !cv_cl_movement.value || !cl_pred.shadow_valid
+		|| !client || !netgame || demo.playback || splitscreen
+		|| !playeringame[consoleplayer] || sfx_id == sfx_None)
+	{
+		return false;
+	}
+
+	cur_seq = cl_pred.cur_confirmed_seq;
+	if (cur_seq == 0)
+		return false;
+
+	pmo = players[consoleplayer].mo;
+	if (!pmo || origin_p != pmo)
+		return false;
+
+	// Protect an early predicted sound from being stopped by:
+	//  (a) a delayed server restart pair (S_StopSoundByID right before a suppressed S_StartSound, e.g. Sneakers)
+	//  (b) an older confirmed tic before the sound started on our shadow kart (e.g. sfx_drift when starting a drift)
+	for (i = 0; i < CLPRED_MAX_SOUND_CUES; i++)
+	{
+		uint32_t cseq = cl_pred.auto_sound_cues[i].seq;
+		int32_t ahead;
+		uint8_t kind;
+
+		if (cseq == 0 || cl_pred.auto_sound_cues[i].sfx != sfx_id)
+			continue;
+
+		kind = cl_pred.auto_sound_cues[i].origin_kind;
+		if (kind != CLPRED_SND_SELF && kind != CLPRED_SND_NEAR_SELF)
+			continue;
+
+		ahead = (int32_t)(cseq - cur_seq);
+		if (ahead >= -3 && ahead <= 16)
+			return true;
+	}
+
+	return false;
+}
+
+// =========================================================================
+// [Netcode] Central dynamic 3D ghost visual-effect pool (intercepts P_SpawnMobj)
+// =========================================================================
+
+mobj_t *CL_PredAllocScratchMobj(mobjtype_t type)
+{
+	mobj_t *mo;
+	(void)type;
+
+	if (cl_pred.recording_kart_bump && !dedicated && rendermode != render_none
+		&& cl_pred.scratch_spawn_count < CLPRED_MAX_STEP_SPAWNS)
+	{
+		uint32_t idx = cl_pred.scratch_spawn_count++;
+		cl_pred.scratch_spawns[idx].discarded = false;
+		mo = &cl_pred.scratch_spawns[idx].mo;
+	}
+	else
+	{
+		mo = &cl_pred.scratch_sink_mo;
+	}
+
+	memset(mo, 0, sizeof(*mo));
+	return mo;
+}
+
+void CL_PredDiscardScratchMobj(mobj_t *mobj)
+{
+	uint32_t i;
+
+	if (!mobj)
+		return;
+
+	mobj->thinker.function = NULL;
+	for (i = 0; i < cl_pred.scratch_spawn_count; i++)
+	{
+		if (&cl_pred.scratch_spawns[i].mo == mobj)
+		{
+			cl_pred.scratch_spawns[i].discarded = true;
+			return;
+		}
+	}
+}
+
+static dboolean CL_PredIsCosmeticGhostCandidate(const mobj_t *mo)
+{
+	if (!mo || mo->sprite == SPR_NULL || mo->sprite >= numsprites)
+		return false;
+	if (mo->renderflags & RF_DONTDRAW)
+		return false;
+	if (mo->player != NULL)
+		return false;
+	if (mo->flags & (MF_SOLID | MF_SHOOTABLE | MF_ENEMY | MF_BOSS | MF_MISSILE | MF_SPRING | MF_SPECIAL))
+		return false;
+	return true;
+}
+
+static dboolean CL_PredIsFollowKartGhost(const mobj_t *mo, dboolean had_self_target)
+{
+	if (!had_self_target)
+		return false;
+	if (mo->momx != 0 || mo->momy != 0 || mo->momz != 0)
+		return false;
+	return (mo->type == MT_BOOSTFLAME || mo->type == MT_BOOSTSTACK || mo->type == MT_OVERLAY);
+}
+
+static dboolean CL_PredIsContinuousTrailType(mobjtype_t type)
+{
+	return (type == MT_BOOSTSMOKE || type == MT_DRIFTDUST || type == MT_DRIFTSPARK
+		|| type == MT_FASTLINE || type == MT_SPARK || type == MT_GHOST);
+}
+
+static void CL_PredCollectStepGhostVfx(uint32_t step_seq, dboolean attack_edge, const mobj_t *work_mo)
+{
+	uint32_t i, j;
+
+	if (step_seq == 0 || !work_mo)
+		return;
+
+	for (i = 0; i < cl_pred.scratch_spawn_count; i++)
+	{
+		const mobj_t *src = &cl_pred.scratch_spawns[i].mo;
+		dboolean had_self_target, follow;
+		uint8_t call_idx = 0;
+		uint32_t pidx;
+
+		if (cl_pred.scratch_spawns[i].discarded)
+			continue;
+		if (!CL_PredIsCosmeticGhostCandidate(src))
+			continue;
+		if (cl_pred.pending_vfx_count >= CLPRED_MAX_PENDING_VFX)
+			break;
+
+		had_self_target = (src->target == work_mo);
+		follow = CL_PredIsFollowKartGhost(src, had_self_target);
+
+		for (j = 0; j < cl_pred.pending_vfx_count; j++)
+		{
+			if (cl_pred.pending_vfx[j].seq == step_seq && cl_pred.pending_vfx[j].type == src->type)
+				call_idx++;
+		}
+
+		pidx = cl_pred.pending_vfx_count++;
+		cl_pred.pending_vfx[pidx].seq = step_seq;
+		cl_pred.pending_vfx[pidx].type = src->type;
+		cl_pred.pending_vfx[pidx].call_idx = call_idx;
+		cl_pred.pending_vfx[pidx].exact_seq = (attack_edge || CL_PredIsContinuousTrailType(src->type));
+		cl_pred.pending_vfx[pidx].follow_kart = follow;
+		cl_pred.pending_vfx[pidx].rel_x = src->x - work_mo->x;
+		cl_pred.pending_vfx[pidx].rel_y = src->y - work_mo->y;
+		cl_pred.pending_vfx[pidx].rel_z = src->z - work_mo->z;
+		cl_pred.pending_vfx[pidx].rel_angle = src->angle - work_mo->angle;
+		cl_pred.pending_vfx[pidx].mo = *src;
+
+		// Scrub all pointers so ghost mobjs can never reference stack work_mo or freed real mobjs
+		cl_pred.pending_vfx[pidx].mo.target = NULL;
+		cl_pred.pending_vfx[pidx].mo.tracer = NULL;
+		cl_pred.pending_vfx[pidx].mo.hnext = NULL;
+		cl_pred.pending_vfx[pidx].mo.hprev = NULL;
+		cl_pred.pending_vfx[pidx].mo.itnext = NULL;
+		cl_pred.pending_vfx[pidx].mo.snext = NULL;
+		cl_pred.pending_vfx[pidx].mo.sprev = NULL;
+		cl_pred.pending_vfx[pidx].mo.blocknode = NULL;
+		cl_pred.pending_vfx[pidx].mo.touching_sectorlist = NULL;
+		cl_pred.pending_vfx[pidx].mo.floorspriteslope = NULL;
+		cl_pred.pending_vfx[pidx].mo.bubbleplow = NULL;
+		cl_pred.pending_vfx[pidx].mo.player = NULL;
+		cl_pred.pending_vfx[pidx].mo.thinker.prev = NULL;
+		cl_pred.pending_vfx[pidx].mo.thinker.next = NULL;
+		cl_pred.pending_vfx[pidx].mo.thinker.references = 0;
+		cl_pred.pending_vfx[pidx].mo.thinker.function = (actionf_p1)P_MobjThinker;
+	}
+}
+
+static void CL_PredStepGhostAnim(mobj_t *mo, dboolean *out_done)
+{
+	int32_t hops = 0;
+
+	if (!mo->state)
+	{
+		*out_done = true;
+		return;
+	}
+
+	if ((mo->frame & FF_ANIMATE) && mo->anim_duration > 0)
+	{
+		if (--mo->anim_duration == 0)
+		{
+			mo->anim_duration = (mo->state->var2 > 0) ? (uint16_t)mo->state->var2 : 1;
+			if (mo->sprite != SPR_PLAY)
+			{
+				const uint8_t start = mo->state->frame & FF_FRAMEMASK;
+				uint8_t frame = mo->frame & FF_FRAMEMASK;
+				if ((mo->frame & FF_REVERSEANIM ? (start - (--frame)) : ((++frame) - start)) > mo->state->var1)
+					frame = start;
+				mo->frame = frame | (mo->frame & ~FF_FRAMEMASK);
+			}
+		}
+	}
+
+	if (mo->tics != -1)
+	{
+		mo->tics--;
+		while (mo->tics <= 0 && hops++ < 4)
+		{
+			statenum_t nxt = mo->state->nextstate;
+			if (nxt == S_NULL || nxt >= NUMSTATES)
+			{
+				*out_done = true;
+				return;
+			}
+			mo->state = &states[nxt];
+			mo->tics = mo->state->tics;
+			mo->sprite = mo->state->sprite;
+			mo->frame = mo->state->frame;
+			if (mo->sprite == SPR_NULL || mo->sprite >= numsprites)
+			{
+				*out_done = true;
+				return;
+			}
+			if (mo->frame & FF_ANIMATE)
+				mo->anim_duration = (mo->state->var2 > 0) ? (uint16_t)mo->state->var2 : 1;
+		}
+	}
+}
+
+static void CL_PredFlushShadowVfx(void)
+{
+	uint32_t i, j;
+
+	if (!cl_pred.shadow_valid || !cv_cl_movement.value || dedicated || rendermode == render_none
+		|| gamestate != GS_LEVEL)
+	{
+		cl_pred.pending_vfx_count = 0;
+		memset(cl_pred.ghost_vfx, 0, sizeof(cl_pred.ghost_vfx));
+		memset(cl_pred.played_vfx_cues, 0, sizeof(cl_pred.played_vfx_cues));
+		cl_pred.played_vfx_cue_next = 0;
+		memset(cl_pred.auto_vfx_cues, 0, sizeof(cl_pred.auto_vfx_cues));
+		cl_pred.auto_vfx_cue_next = 0;
+		return;
+	}
+
+	// 1. Advance existing live 3D ghost effects by one client tic
+	for (i = 0; i < CLPRED_MAX_GHOST_VFX; i++)
+	{
+		mobj_t *mo;
+		dboolean done = false;
+
+		if (!cl_pred.ghost_vfx[i].active)
+			continue;
+
+		mo = &cl_pred.ghost_vfx[i].mo;
+		cl_pred.ghost_vfx[i].age++;
+		if (cl_pred.ghost_vfx[i].age >= cl_pred.ghost_vfx[i].max_age)
+		{
+			cl_pred.ghost_vfx[i].active = false;
+			continue;
+		}
+
+		// Seamlessly hand off kart-attached overlays (e.g. MT_BOOSTFLAME) the moment the server confirms spawn_seq
+		if (cl_pred.ghost_vfx[i].follow_kart && cl_pred.confirmed_seq != 0
+			&& !SeqAfter(cl_pred.ghost_vfx[i].spawn_seq, cl_pred.confirmed_seq))
+		{
+			cl_pred.ghost_vfx[i].active = false;
+			continue;
+		}
+
+		mo->old_x = mo->x;
+		mo->old_y = mo->y;
+		mo->old_z = mo->z;
+		mo->old_angle = mo->angle;
+		mo->old_scale = mo->scale;
+		mo->resetinterp = false;
+
+		if (cl_pred.ghost_vfx[i].follow_kart && cl_pred.pose_new.valid)
+		{
+			mo->x = cl_pred.pose_new.x + cl_pred.smooth_err_x + cl_pred.ghost_vfx[i].rel_x;
+			mo->y = cl_pred.pose_new.y + cl_pred.smooth_err_y + cl_pred.ghost_vfx[i].rel_y;
+			mo->z = cl_pred.pose_new.z + cl_pred.smooth_err_z + cl_pred.ghost_vfx[i].rel_z;
+			mo->angle = cl_pred.pose_new.drawangle + (angle_t)cl_pred.smooth_err_drawangle + cl_pred.ghost_vfx[i].rel_angle;
+		}
+		else
+		{
+			mo->x += mo->momx;
+			mo->y += mo->momy;
+			mo->z += mo->momz;
+			if (!(mo->flags & MF_NOGRAVITY))
+			{
+				fixed_t grav = FixedMul(gravity, FixedMul(mo->scale, mo->gravity));
+				if (mo->eflags & MFE_VERTICALFLIP)
+					mo->momz += grav;
+				else
+					mo->momz -= grav;
+			}
+		}
+
+		if (mo->scale != mo->destscale)
+		{
+			fixed_t step = (mo->scalespeed > 0) ? mo->scalespeed : (FRACUNIT / 12);
+			if (mo->scale < mo->destscale)
+				mo->scale = min(mo->scale + step, mo->destscale);
+			else
+				mo->scale = max(mo->scale - step, mo->destscale);
+			mo->realxscale = mo->realyscale = mo->scale;
+			mo->spritexscale = mo->spriteyscale = mo->scale;
+		}
+
+		CL_PredStepGhostAnim(mo, &done);
+		if (done)
+		{
+			cl_pred.ghost_vfx[i].active = false;
+			continue;
+		}
+
+		mo->subsector = R_PointInSubsector(mo->x, mo->y);
+		if (!mo->subsector)
+		{
+			cl_pred.ghost_vfx[i].active = false;
+			continue;
+		}
+	}
+
+	// 2. Commit brand-new ghost effects captured during this frame's shadow replay
+	for (i = 0; i < cl_pred.pending_vfx_count; i++)
+	{
+		uint32_t vseq = cl_pred.pending_vfx[i].seq;
+		mobjtype_t vtype = cl_pred.pending_vfx[i].type;
+		uint8_t cidx = cl_pred.pending_vfx[i].call_idx;
+		dboolean exact = cl_pred.pending_vfx[i].exact_seq;
+		dboolean dup = false;
+		uint32_t slot = cl_pred.ghost_vfx_next;
+		mobj_t *dst;
+
+		for (j = 0; j < CLPRED_MAX_VFX_CUES; j++)
+		{
+			if (cl_pred.played_vfx_cues[j].seq != 0
+				&& cl_pred.played_vfx_cues[j].type == vtype
+				&& cl_pred.played_vfx_cues[j].call_idx == cidx)
+			{
+				int32_t sdiff = (int32_t)(vseq - cl_pred.played_vfx_cues[j].seq);
+				if (exact ? (sdiff == 0) : (sdiff >= -2 && sdiff <= 2))
 				{
 					dup = true;
 					break;
@@ -2526,64 +3147,88 @@ static void CL_PredUpdateWallBumpFeedback(void)
 		if (dup)
 			continue;
 
-		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
-			S_StartSound(players[consoleplayer].mo, sfx_s3k49);
-		CL_PredSeqCueAdd(cl_pred.bump_sound_cues, CLPRED_SEQ_SLOTS, wseq, 0);
-		CL_PredSeqCueAdd(cl_pred.bump_vfx_cues, CLPRED_SEQ_SLOTS, wseq, 0);
-		cl_pred.bump_fx_tics = 8;
-		cl_pred.bump_fx_x = cl_pred.shadow_wallbump_events[i].x + cl_pred.smooth_err_x;
-		cl_pred.bump_fx_y = cl_pred.shadow_wallbump_events[i].y + cl_pred.smooth_err_y;
-		cl_pred.bump_fx_z = cl_pred.shadow_wallbump_events[i].z + cl_pred.smooth_err_z + (cl_pred.shadow_wallbump_events[i].height >> 1);
-		cl_pred.bump_fx_scale = cl_pred.shadow_wallbump_events[i].scale;
-		cl_pred.played_wallbump_cues[cl_pred.played_wallbump_cue_next] = wseq;
-		cl_pred.played_wallbump_cue_next = (cl_pred.played_wallbump_cue_next + 1) % CLPRED_MAX_PLAYED_CUES;
-		played_wall_bump = true;
-	}
-
-	if (!played_wall_bump && cl_pred.shadow_kart_new_bump)
-	{
-		uint32_t seq = cl_pred.shadow_kart_bump_seq ? cl_pred.shadow_kart_bump_seq : cl_pred.last_head_seq;
-		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
+		// Prefer an inactive slot before cycling the ring
+		for (j = 0; j < CLPRED_MAX_GHOST_VFX; j++)
 		{
-			S_StartSound(players[consoleplayer].mo, cl_pred.shadow_kart_bump_bubble ? sfx_s3k44 : sfx_s3k49);
+			uint32_t cand = (cl_pred.ghost_vfx_next + j) % CLPRED_MAX_GHOST_VFX;
+			if (!cl_pred.ghost_vfx[cand].active)
+			{
+				slot = cand;
+				break;
+			}
 		}
-		CL_PredSeqCueAdd(cl_pred.bump_sound_cues, CLPRED_SEQ_SLOTS, seq, 0);
-		CL_PredSeqCueAdd(cl_pred.bump_vfx_cues, CLPRED_SEQ_SLOTS, seq, 0);
-		cl_pred.bump_fx_tics = 8;
-		cl_pred.bump_fx_x = cl_pred.shadow_kart_bump_x + cl_pred.smooth_err_x;
-		cl_pred.bump_fx_y = cl_pred.shadow_kart_bump_y + cl_pred.smooth_err_y;
-		cl_pred.bump_fx_z = cl_pred.shadow_kart_bump_z + cl_pred.smooth_err_z;
-		cl_pred.bump_fx_scale = smo->scale;
-	}
 
-	cl_pred.prev_shadow_kart_overlap = cl_pred.shadow_kart_overlap_cur;
+		cl_pred.ghost_vfx[slot].active = true;
+		cl_pred.ghost_vfx[slot].follow_kart = cl_pred.pending_vfx[i].follow_kart;
+		cl_pred.ghost_vfx[slot].spawn_seq = vseq;
+		cl_pred.ghost_vfx[slot].age = 0;
+		cl_pred.ghost_vfx[slot].max_age = cl_pred.pending_vfx[i].follow_kart ? 16 : 24;
+		cl_pred.ghost_vfx[slot].rel_x = cl_pred.pending_vfx[i].rel_x;
+		cl_pred.ghost_vfx[slot].rel_y = cl_pred.pending_vfx[i].rel_y;
+		cl_pred.ghost_vfx[slot].rel_z = cl_pred.pending_vfx[i].rel_z;
+		cl_pred.ghost_vfx[slot].rel_angle = cl_pred.pending_vfx[i].rel_angle;
+		cl_pred.ghost_vfx[slot].mo = cl_pred.pending_vfx[i].mo;
+		cl_pred.ghost_vfx_next = (slot + 1) % CLPRED_MAX_GHOST_VFX;
+
+		dst = &cl_pred.ghost_vfx[slot].mo;
+		dst->x += cl_pred.smooth_err_x;
+		dst->y += cl_pred.smooth_err_y;
+		dst->z += cl_pred.smooth_err_z;
+		dst->old_x = dst->x;
+		dst->old_y = dst->y;
+		dst->old_z = dst->z;
+		dst->old_angle = dst->angle;
+		dst->old_scale = dst->scale;
+		dst->resetinterp = true;
+		dst->subsector = R_PointInSubsector(dst->x, dst->y);
+		if (!dst->subsector)
+			cl_pred.ghost_vfx[slot].active = false;
+
+		{
+			uint32_t pslot = cl_pred.played_vfx_cue_next;
+			cl_pred.played_vfx_cues[pslot].seq = vseq;
+			cl_pred.played_vfx_cues[pslot].type = vtype;
+			cl_pred.played_vfx_cues[pslot].call_idx = cidx;
+			cl_pred.played_vfx_cue_next = (pslot + 1) % CLPRED_MAX_VFX_CUES;
+		}
+
+		// Free particles auto-hide the matching delayed server duplicate; follow_kart overlays hand off instead
+		if (!cl_pred.pending_vfx[i].follow_kart)
+		{
+			uint32_t aslot = cl_pred.auto_vfx_cue_next;
+			cl_pred.auto_vfx_cues[aslot].seq = vseq;
+			cl_pred.auto_vfx_cues[aslot].type = vtype;
+			cl_pred.auto_vfx_cue_next = (aslot + 1) % CLPRED_MAX_VFX_CUES;
+		}
+	}
 }
 
-dboolean CL_PredConsumeSuppressedWallBump(const mobj_t *mo)
+uint32_t CL_PredGetGhostVfxCount(void)
 {
-	if (!mo || !cv_cl_movement.value || !cl_pred.shadow_valid
-		|| !client || !netgame || demo.playback || splitscreen
-		|| !playeringame[consoleplayer] || mo != players[consoleplayer].mo)
+	if (!cv_cl_movement.value || !cl_pred.shadow_valid || !client || !netgame
+		|| demo.playback || splitscreen || gamestate != GS_LEVEL
+		|| displayplayers[0] != consoleplayer)
 	{
-		return false;
+		return 0;
 	}
-
-	return CL_PredSeqCueMatch(cl_pred.bump_sound_cues, CLPRED_SEQ_SLOTS,
-		cl_pred.cur_confirmed_seq, 0, false, 2, 3, true);
+	return CLPRED_MAX_GHOST_VFX;
 }
 
-dboolean CL_PredConsumeSuppressedBumpSound(const mobj_t *mobj1, const mobj_t *mobj2)
+mobj_t *CL_PredGetGhostVfxMobj(uint32_t idx)
 {
-	return (CL_PredConsumeSuppressedWallBump(mobj1) || CL_PredConsumeSuppressedWallBump(mobj2));
+	if (idx >= CLPRED_MAX_GHOST_VFX || !cl_pred.ghost_vfx[idx].active)
+		return NULL;
+	return &cl_pred.ghost_vfx[idx].mo;
 }
 
-// [Netcode] Hide a server-side explosion/box/burst sprite if we already showed it early on the predicted kart
+// [Netcode] Automatically hide delayed server-side cosmetic effects that were already rendered early in ghost_vfx[]
+// (plus predicted broken item boxes until the server confirms the pickup frame)
 dboolean CL_PredShouldHideMobj(const mobj_t *mobj)
 {
 	const mobj_t *pmo;
 	uint32_t i;
 
-	if (!mobj || !cv_cl_movement.value || !cl_pred.shadow_valid
+	if (!mobj || CL_PredIsGhostMobj(mobj) || !cv_cl_movement.value || !cl_pred.shadow_valid
 		|| !client || !netgame || demo.playback || splitscreen
 		|| gamestate != GS_LEVEL || !playeringame[consoleplayer])
 	{
@@ -2593,24 +3238,6 @@ dboolean CL_PredShouldHideMobj(const mobj_t *mobj)
 	pmo = players[consoleplayer].mo;
 	if (!pmo || P_MobjWasRemoved(pmo))
 		return false;
-
-	// Hide our own delayed confirmed MT_BUMP starburst matched by exact spawn seq
-	if (mobj->type == MT_BUMP)
-	{
-		if (!CL_PredSeqCueActiveAtSpawn(cl_pred.bump_vfx_cues, CLPRED_SEQ_SLOTS,
-			cl_pred.confirmed_seq, mobj->mobjlifetime, 2, 3, 10))
-			return false;
-		return (R_PointToDist2(mobj->x, mobj->y, pmo->x, pmo->y) < FixedMul(160 * FRACUNIT, pmo->scale));
-	}
-
-	// Hide delayed confirmed Super Ring / Sneaker dash-dust duplicate matched by exact spawn seq
-	if (mobj->type == MT_FASTDUST)
-	{
-		if (mobj->target == pmo && CL_PredSeqCueActiveAtSpawn(cl_pred.dust_vfx_cues, CLPRED_SEQ_SLOTS,
-			cl_pred.confirmed_seq, mobj->mobjlifetime, 2, 2, 16))
-			return true;
-		return false;
-	}
 
 	// Temporarily hide an intact MT_RANDOMITEM or MT_EGGMANITEM until server passes pickup seq
 	if ((mobj->type == MT_RANDOMITEM && mobj->threshold != 68) || mobj->type == MT_EGGMANITEM)
@@ -2626,339 +3253,40 @@ dboolean CL_PredShouldHideMobj(const mobj_t *mobj)
 				cl_pred.broken_boxes[i].seq = 0;
 			}
 		}
+		return false;
+	}
+
+	// Generic duplicate hiding for free cosmetic particles spawned near/on our kart at a predicted seq
+	if (cl_pred.confirmed_seq != 0 && mobj->mobjlifetime <= 20 && mobj->player == NULL
+		&& !(mobj->flags & (MF_SOLID | MF_SHOOTABLE | MF_ENEMY | MF_BOSS | MF_MISSILE | MF_SPRING | MF_SPECIAL)))
+	{
+		uint32_t spawn_seq = (cl_pred.confirmed_seq > mobj->mobjlifetime)
+			? (cl_pred.confirmed_seq - mobj->mobjlifetime) : 0;
+		if (spawn_seq != 0)
+		{
+			dboolean mine = false;
+			if (mobj->target != NULL)
+				mine = (mobj->target == pmo);
+			else
+				mine = (R_PointToDist2(mobj->x, mobj->y, pmo->x, pmo->y) < FixedMul(192 * FRACUNIT, pmo->scale));
+
+			if (mine)
+			{
+				for (i = 0; i < CLPRED_MAX_VFX_CUES; i++)
+				{
+					uint32_t cseq = cl_pred.auto_vfx_cues[i].seq;
+					if (cseq != 0 && cl_pred.auto_vfx_cues[i].type == mobj->type)
+					{
+						int32_t diff = (int32_t)(spawn_seq - cseq);
+						if (diff >= -2 && diff <= 2)
+							return true;
+					}
+				}
+			}
+		}
 	}
 
 	return false;
-}
-
-void CL_PredNoteShadowSneaker(const player_t *player, int32_t type)
-{
-	uint32_t seq, idx;
-	const mobj_t *mo;
-
-	if (!cl_pred.recording_kart_bump || !player || !player->mo || player != &players[consoleplayer])
-		return;
-	if (cl_pred.shadow_sneaker_event_count >= CLPRED_MAX_SHADOW_EVENTS)
-		return;
-
-	seq = cl_pred.recording_step_seq ? cl_pred.recording_step_seq : cl_pred.last_head_seq;
-	if (seq == 0)
-		return;
-
-	mo = player->mo;
-	idx = cl_pred.shadow_sneaker_event_count++;
-	cl_pred.shadow_sneaker_events[idx].seq = seq;
-	cl_pred.shadow_sneaker_events[idx].stack_sfx =
-		(((player->numsneakers + player->numpanels) > 0) && K_StackingActive() && cv_kartstacking_sneakerstacksound.value);
-	cl_pred.shadow_sneaker_events[idx].is_panel = (type == SNEAKERTYPE_PANEL || type == SNEAKERTYPE_WATERPANEL);
-	cl_pred.shadow_sneaker_events[idx].is_waterpanel = (type == SNEAKERTYPE_WATERPANEL);
-	cl_pred.shadow_sneaker_events[idx].x = mo->x;
-	cl_pred.shadow_sneaker_events[idx].y = mo->y;
-	cl_pred.shadow_sneaker_events[idx].z = mo->z;
-	cl_pred.shadow_sneaker_events[idx].momx = mo->momx;
-	cl_pred.shadow_sneaker_events[idx].momy = mo->momy;
-	cl_pred.shadow_sneaker_events[idx].scale = mo->scale;
-	cl_pred.shadow_sneaker_events[idx].angle = mo->angle;
-	cl_pred.shadow_sneaker_events[idx].drift = player->drift;
-	cl_pred.shadow_sneaker_events[idx].pflags = player->pflags;
-}
-
-// [Netcode] Play Sneaker / dash-panel boost sound & exhaust flash right away ONLY when K_DoSneaker ran during shadow replay
-// (prevents false sounds/dust when Lua mods write sneakertimer directly, e.g. Acrobatics Transcendence rings/trickboosts)
-static void CL_PredUpdateSneakerFeedback(void)
-{
-	uint32_t i, j;
-
-	if (cl_pred.boost_flare_tics > 0)
-	{
-		cl_pred.boost_flare_tics--;
-		cl_pred.boost_flare_age++;
-	}
-	if (cl_pred.boost_dust_tics > 0)
-	{
-		int32_t d;
-		cl_pred.boost_dust_tics--;
-		for (d = 0; d < 2; d++)
-		{
-			cl_pred.boost_dust_x[d] += cl_pred.boost_dust_mx[d];
-			cl_pred.boost_dust_y[d] += cl_pred.boost_dust_my[d];
-		}
-	}
-
-	if (!cl_pred.shadow_valid || !cv_cl_movement.value || dedicated || rendermode == render_none)
-	{
-		cl_pred.shadow_sneaker_event_count = 0;
-		memset(cl_pred.played_sneaker_cues, 0, sizeof(cl_pred.played_sneaker_cues));
-		cl_pred.played_sneaker_cue_next = 0;
-		cl_pred.boost_flare_tics = 0;
-		cl_pred.boost_dust_tics = 0;
-		return;
-	}
-
-	for (i = 0; i < cl_pred.shadow_sneaker_event_count; i++)
-	{
-		uint32_t sseq = cl_pred.shadow_sneaker_events[i].seq;
-		dboolean is_panel = cl_pred.shadow_sneaker_events[i].is_panel;
-		dboolean dup = false;
-		angle_t travelangle = cl_pred.shadow_sneaker_events[i].angle;
-		int32_t d;
-
-		for (j = 0; j < CLPRED_MAX_PLAYED_CUES; j++)
-		{
-			if (cl_pred.played_sneaker_cues[j].seq != 0 && cl_pred.played_sneaker_cues[j].is_panel == is_panel)
-			{
-				int32_t sdiff = (int32_t)(sseq - cl_pred.played_sneaker_cues[j].seq);
-				if (is_panel ? (sdiff >= -2 && sdiff <= 2) : (sdiff == 0))
-				{
-					dup = true;
-					break;
-				}
-			}
-		}
-
-		if (dup)
-			continue;
-
-		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
-		{
-			sfxenum_t sfx = cl_pred.shadow_sneaker_events[i].stack_sfx ? sfx_cdfm40 : sfx_cdfm01;
-
-			S_StopSoundByID(players[consoleplayer].mo, sfx_cdfm01);
-			S_StopSoundByID(players[consoleplayer].mo, sfx_cdfm40);
-			S_StopSoundByID(players[consoleplayer].mo, sfx_kc3c);
-			S_StartSound(players[consoleplayer].mo, sfx);
-			if (cl_pred.shadow_sneaker_events[i].is_waterpanel)
-				S_StartSound(players[consoleplayer].mo, sfx_kc3c);
-		}
-		CL_PredSeqCueAdd(cl_pred.sneaker_cues, CLPRED_SEQ_SLOTS, sseq, 0);
-		CL_PredSeqCueAdd(cl_pred.dust_vfx_cues, CLPRED_SEQ_SLOTS, sseq, 0);
-
-		// Instant client-only boost flame burst & twin dash-dust exhaust (yields automatically once confirmed)
-		cl_pred.boost_flare_tics = 12;
-		cl_pred.boost_flare_age = 0;
-
-		if (cl_pred.shadow_sneaker_events[i].drift || (cl_pred.shadow_sneaker_events[i].pflags & PF_DRIFTEND))
-			travelangle -= (ANGLE_45 / 5) * cl_pred.shadow_sneaker_events[i].drift;
-		for (d = 0; d < 2; d++)
-		{
-			angle_t side_ang = travelangle + ((d & 1) ? -1 : 1) * ANGLE_90;
-			fixed_t off = FixedMul(48 * FRACUNIT, cl_pred.shadow_sneaker_events[i].scale);
-			cl_pred.boost_dust_x[d] = cl_pred.shadow_sneaker_events[i].x + cl_pred.smooth_err_x
-				+ FixedMul(off, FINECOSINE((side_ang >> ANGLETOFINESHIFT) & FINEMASK));
-			cl_pred.boost_dust_y[d] = cl_pred.shadow_sneaker_events[i].y + cl_pred.smooth_err_y
-				+ FixedMul(off, FINESINE((side_ang >> ANGLETOFINESHIFT) & FINEMASK));
-			cl_pred.boost_dust_z[d] = cl_pred.shadow_sneaker_events[i].z + cl_pred.smooth_err_z;
-			cl_pred.boost_dust_mx[d] = (3 * cl_pred.shadow_sneaker_events[i].momx) / 5;
-			cl_pred.boost_dust_my[d] = (3 * cl_pred.shadow_sneaker_events[i].momy) / 5;
-		}
-		cl_pred.boost_dust_scale = cl_pred.shadow_sneaker_events[i].scale;
-		cl_pred.boost_dust_tics = 10;
-
-		cl_pred.played_sneaker_cues[cl_pred.played_sneaker_cue_next].seq = sseq;
-		cl_pred.played_sneaker_cues[cl_pred.played_sneaker_cue_next].is_panel = is_panel;
-		cl_pred.played_sneaker_cue_next = (cl_pred.played_sneaker_cue_next + 1) % CLPRED_MAX_PLAYED_CUES;
-	}
-}
-
-dboolean CL_PredConsumeSuppressedSneakerSound(const player_t *player)
-{
-	if (!player || !cv_cl_movement.value || !cl_pred.shadow_valid
-		|| !client || !netgame || demo.playback || splitscreen
-		|| !playeringame[consoleplayer] || player != &players[consoleplayer])
-	{
-		return false;
-	}
-
-	return CL_PredSeqCueMatch(cl_pred.sneaker_cues, CLPRED_SEQ_SLOTS,
-		cl_pred.cur_confirmed_seq, 0, false, 1, 2, true);
-}
-
-void CL_PredNoteShadowSelfItemSound(const player_t *player, sfxenum_t sfx, uint8_t volume, dboolean exact_seq)
-{
-	uint32_t seq, idx;
-
-	if (!cl_pred.recording_kart_bump || !player || player != &players[consoleplayer] || sfx == sfx_None)
-		return;
-	if (cl_pred.shadow_spring_event_count >= CLPRED_MAX_SHADOW_EVENTS)
-		return;
-
-	seq = cl_pred.recording_step_seq ? cl_pred.recording_step_seq : cl_pred.last_head_seq;
-	if (seq == 0)
-		return;
-
-	idx = cl_pred.shadow_spring_event_count++;
-	cl_pred.shadow_spring_events[idx].seq = seq;
-	cl_pred.shadow_spring_events[idx].sfx = sfx;
-	cl_pred.shadow_spring_events[idx].volume = volume;
-	cl_pred.shadow_spring_events[idx].exact_seq = exact_seq;
-}
-
-void CL_PredNoteShadowSpringSound(const player_t *player, sfxenum_t sfx)
-{
-	CL_PredNoteShadowSelfItemSound(player, sfx, 255, false);
-}
-
-void CL_PredNoteShadowSuperRing(const player_t *player)
-{
-	uint32_t seq, idx;
-	const mobj_t *mo;
-
-	if (!cl_pred.recording_kart_bump || !player || !player->mo || player != &players[consoleplayer])
-		return;
-	if (cl_pred.shadow_superring_event_count >= CLPRED_MAX_SHADOW_EVENTS)
-		return;
-
-	seq = cl_pred.recording_step_seq ? cl_pred.recording_step_seq : cl_pred.last_head_seq;
-	if (seq == 0)
-		return;
-
-	mo = player->mo;
-	idx = cl_pred.shadow_superring_event_count++;
-	cl_pred.shadow_superring_events[idx].seq = seq;
-	cl_pred.shadow_superring_events[idx].x = mo->x;
-	cl_pred.shadow_superring_events[idx].y = mo->y;
-	cl_pred.shadow_superring_events[idx].z = mo->z;
-	cl_pred.shadow_superring_events[idx].momx = mo->momx;
-	cl_pred.shadow_superring_events[idx].momy = mo->momy;
-	cl_pred.shadow_superring_events[idx].scale = mo->scale;
-	cl_pred.shadow_superring_events[idx].angle = mo->angle;
-	cl_pred.shadow_superring_events[idx].drift = player->drift;
-	cl_pred.shadow_superring_events[idx].pflags = player->pflags;
-}
-
-// [Netcode] Play instant sounds/effects for self-used items (Pogo, Super Ring, Flame, Bubble, Grow/Shrink) and spring panels
-// ONLY when those exact code paths ran during shadow replay (never from raw timer deltas like normal ring boosts or Lua mods)
-static void CL_PredUpdateSelfItemFeedback(void)
-{
-	mobj_t *pmo;
-	dboolean can_play;
-	uint32_t i, j;
-
-	if (cl_pred.superring_fx_tics > 0)
-	{
-		int32_t d;
-		cl_pred.superring_fx_tics--;
-		for (d = 0; d < 2; d++)
-		{
-			cl_pred.superring_dust_x[d] += cl_pred.superring_dust_mx[d];
-			cl_pred.superring_dust_y[d] += cl_pred.superring_dust_my[d];
-		}
-	}
-
-	if (!cl_pred.shadow_valid || !cv_cl_movement.value || dedicated || rendermode == render_none)
-	{
-		cl_pred.shadow_spring_event_count = 0;
-		memset(cl_pred.played_spring_cues, 0, sizeof(cl_pred.played_spring_cues));
-		cl_pred.played_spring_cue_next = 0;
-		cl_pred.shadow_superring_event_count = 0;
-		memset(cl_pred.played_superring_cues, 0, sizeof(cl_pred.played_superring_cues));
-		cl_pred.played_superring_cue_next = 0;
-		cl_pred.superring_fx_tics = 0;
-		return;
-	}
-
-	pmo = playeringame[consoleplayer] ? players[consoleplayer].mo : NULL;
-	can_play = (pmo != NULL && !P_MobjWasRemoved(pmo) && displayplayers[0] == consoleplayer);
-
-	for (i = 0; i < cl_pred.shadow_spring_event_count; i++)
-	{
-		uint32_t sseq = cl_pred.shadow_spring_events[i].seq;
-		sfxenum_t ssfx = cl_pred.shadow_spring_events[i].sfx;
-		uint8_t svol = cl_pred.shadow_spring_events[i].volume;
-		dboolean exact_seq = cl_pred.shadow_spring_events[i].exact_seq;
-		dboolean dup = false;
-
-		for (j = 0; j < CLPRED_MAX_PLAYED_CUES; j++)
-		{
-			if (cl_pred.played_spring_cues[j].seq != 0 && cl_pred.played_spring_cues[j].sfx == ssfx)
-			{
-				int32_t sdiff = (int32_t)(sseq - cl_pred.played_spring_cues[j].seq);
-				if (exact_seq ? (sdiff == 0) : (sdiff >= -3 && sdiff <= 3))
-				{
-					dup = true;
-					break;
-				}
-			}
-		}
-
-		if (dup)
-			continue;
-
-		if (can_play)
-		{
-			if (svol < 255)
-				S_StartSoundAtVolume(pmo, ssfx, svol);
-			else
-				S_StartSound(pmo, ssfx);
-		}
-		CL_PredSeqCueAdd(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS, sseq, (int32_t)ssfx);
-		cl_pred.played_spring_cues[cl_pred.played_spring_cue_next].seq = sseq;
-		cl_pred.played_spring_cues[cl_pred.played_spring_cue_next].sfx = ssfx;
-		cl_pred.played_spring_cue_next = (cl_pred.played_spring_cue_next + 1) % CLPRED_MAX_PLAYED_CUES;
-	}
-
-	for (i = 0; i < cl_pred.shadow_superring_event_count; i++)
-	{
-		uint32_t rseq = cl_pred.shadow_superring_events[i].seq;
-		dboolean dup = false;
-		angle_t travelangle = cl_pred.shadow_superring_events[i].angle;
-		int32_t d;
-
-		for (j = 0; j < CLPRED_MAX_PLAYED_CUES; j++)
-		{
-			if (cl_pred.played_superring_cues[j] == rseq)
-			{
-				dup = true;
-				break;
-			}
-		}
-
-		if (dup)
-			continue;
-
-		if (can_play)
-		{
-			S_StartSound(pmo, sfx_turhit);
-			S_StartSound(pmo, sfx_turhit);
-			S_StartSound(pmo, sfx_s23c);
-		}
-		CL_PredSeqCueAdd(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS, rseq, (int32_t)sfx_turhit);
-		CL_PredSeqCueAdd(cl_pred.dust_vfx_cues, CLPRED_SEQ_SLOTS, rseq, 0);
-
-		// Instant client-only twin dash dust + orbiting gold ring visual burst
-		if (cl_pred.shadow_superring_events[i].drift || (cl_pred.shadow_superring_events[i].pflags & PF_DRIFTEND))
-			travelangle -= (ANGLE_45 / 5) * cl_pred.shadow_superring_events[i].drift;
-		for (d = 0; d < 2; d++)
-		{
-			angle_t side_ang = travelangle + ((d & 1) ? -1 : 1) * ANGLE_90;
-			fixed_t off = FixedMul(48 * FRACUNIT, cl_pred.shadow_superring_events[i].scale);
-			cl_pred.superring_dust_x[d] = cl_pred.shadow_superring_events[i].x + cl_pred.smooth_err_x
-				+ FixedMul(off, FINECOSINE((side_ang >> ANGLETOFINESHIFT) & FINEMASK));
-			cl_pred.superring_dust_y[d] = cl_pred.shadow_superring_events[i].y + cl_pred.smooth_err_y
-				+ FixedMul(off, FINESINE((side_ang >> ANGLETOFINESHIFT) & FINEMASK));
-			cl_pred.superring_dust_z[d] = cl_pred.shadow_superring_events[i].z + cl_pred.smooth_err_z;
-			cl_pred.superring_dust_mx[d] = (3 * cl_pred.shadow_superring_events[i].momx) / 5;
-			cl_pred.superring_dust_my[d] = (3 * cl_pred.shadow_superring_events[i].momy) / 5;
-		}
-		cl_pred.superring_dust_scale = cl_pred.shadow_superring_events[i].scale;
-		cl_pred.superring_fx_tics = 14;
-
-		cl_pred.played_superring_cues[cl_pred.played_superring_cue_next] = rseq;
-		cl_pred.played_superring_cue_next = (cl_pred.played_superring_cue_next + 1) % CLPRED_MAX_PLAYED_CUES;
-	}
-}
-
-dboolean CL_PredConsumeSuppressedSelfItemSound(const player_t *player, sfxenum_t sfx)
-{
-	if (!player || !cv_cl_movement.value || !cl_pred.shadow_valid
-		|| !client || !netgame || demo.playback || splitscreen
-		|| !playeringame[consoleplayer] || player != &players[consoleplayer])
-	{
-		return false;
-	}
-
-	return CL_PredSeqCueMatch(cl_pred.self_item_cues, CLPRED_SEQ_SLOTS,
-		cl_pred.cur_confirmed_seq, (int32_t)sfx, true, 2, 2, true);
 }
 
 // [Netcode] Play lap / finish-line sound right away when our shadow kart crosses the line
@@ -3066,18 +3394,64 @@ static void CL_PredUpdateItemHitFeedback(void)
 	if (cl_pred.shadow_item_hit == CLPRED_HIT_GROWN_ORBI && cl_pred.prev_shadow_item_hit != CLPRED_HIT_GROWN_ORBI)
 	{
 		uint32_t seq = cl_pred.shadow_item_hit_seq ? cl_pred.shadow_item_hit_seq : cl_pred.last_head_seq;
+		uint32_t slot = cl_pred.ghost_vfx_next;
+		uint32_t aslot, j;
+		mobj_t *dst;
+		state_t *st = &states[mobjinfo[MT_BUMP].spawnstate];
+
 		if (playeringame[consoleplayer] && players[consoleplayer].mo && displayplayers[0] == consoleplayer)
-		{
 			S_StartSound(players[consoleplayer].mo, sfx_s3k7b);
-		}
 		CL_PredSeqCueAdd(cl_pred.item_hit_cues, CLPRED_SEQ_SLOTS, seq, 0);
-		CL_PredSeqCueAdd(cl_pred.bump_sound_cues, CLPRED_SEQ_SLOTS, seq, 0);
-		CL_PredSeqCueAdd(cl_pred.bump_vfx_cues, CLPRED_SEQ_SLOTS, seq, 0);
-		cl_pred.bump_fx_tics = 8;
-		cl_pred.bump_fx_x = cl_pred.shadow_item_hit_x + cl_pred.smooth_err_x;
-		cl_pred.bump_fx_y = cl_pred.shadow_item_hit_y + cl_pred.smooth_err_y;
-		cl_pred.bump_fx_z = cl_pred.shadow_item_hit_z + cl_pred.smooth_err_z;
-		cl_pred.bump_fx_scale = cl_pred.shadow_mo.scale;
+
+		aslot = cl_pred.auto_sound_cue_next;
+		cl_pred.auto_sound_cues[aslot].seq = seq;
+		cl_pred.auto_sound_cues[aslot].sfx = sfx_s3k49;
+		cl_pred.auto_sound_cues[aslot].origin_kind = CLPRED_SND_NEAR_SELF;
+		cl_pred.auto_sound_cues[aslot].raw_origin = NULL;
+		cl_pred.auto_sound_cue_next = (aslot + 1) % CLPRED_MAX_SOUND_CUES;
+
+		aslot = cl_pred.auto_vfx_cue_next;
+		cl_pred.auto_vfx_cues[aslot].seq = seq;
+		cl_pred.auto_vfx_cues[aslot].type = MT_BUMP;
+		cl_pred.auto_vfx_cue_next = (aslot + 1) % CLPRED_MAX_VFX_CUES;
+
+		for (j = 0; j < CLPRED_MAX_GHOST_VFX; j++)
+		{
+			uint32_t cand = (cl_pred.ghost_vfx_next + j) % CLPRED_MAX_GHOST_VFX;
+			if (!cl_pred.ghost_vfx[cand].active)
+			{
+				slot = cand;
+				break;
+			}
+		}
+		memset(&cl_pred.ghost_vfx[slot], 0, sizeof(cl_pred.ghost_vfx[slot]));
+		dst = &cl_pred.ghost_vfx[slot].mo;
+		dst->thinker.function = (actionf_p1)P_MobjThinker;
+		dst->type = MT_BUMP;
+		dst->info = &mobjinfo[MT_BUMP];
+		dst->flags = dst->info->flags;
+		dst->flags2 = dst->info->flags2;
+		dst->renderflags = dst->info->renderflags;
+		dst->state = st;
+		dst->tics = st->tics;
+		dst->sprite = st->sprite;
+		dst->frame = st->frame;
+		if (st->frame & FF_ANIMATE)
+			dst->anim_duration = (st->var2 > 0) ? (uint16_t)st->var2 : 1;
+		dst->scale = dst->destscale = dst->old_scale = cl_pred.shadow_mo.scale;
+		dst->realxscale = dst->realyscale = dst->spritexscale = dst->spriteyscale = dst->scale;
+		dst->x = dst->old_x = cl_pred.shadow_item_hit_x + cl_pred.smooth_err_x;
+		dst->y = dst->old_y = cl_pred.shadow_item_hit_y + cl_pred.smooth_err_y;
+		dst->z = dst->old_z = cl_pred.shadow_item_hit_z + cl_pred.smooth_err_z;
+		dst->resetinterp = true;
+		dst->subsector = R_PointInSubsector(dst->x, dst->y);
+		if (dst->subsector)
+		{
+			cl_pred.ghost_vfx[slot].active = true;
+			cl_pred.ghost_vfx[slot].spawn_seq = seq;
+			cl_pred.ghost_vfx[slot].max_age = 16;
+			cl_pred.ghost_vfx_next = (slot + 1) % CLPRED_MAX_GHOST_VFX;
+		}
 	}
 	else if (cl_pred.shadow_item_hit == CLPRED_HIT_MINE && cl_pred.prev_shadow_item_hit != CLPRED_HIT_MINE)
 	{
@@ -3307,10 +3681,9 @@ void CL_PredOnLocalTic(tic_t realtics)
 	}
 
 	cl_pred.last_head_seq = head_seq;
-	CL_PredUpdateDriftSound();
-	CL_PredUpdateWallBumpFeedback();
-	CL_PredUpdateSneakerFeedback();
-	CL_PredUpdateSelfItemFeedback();
+	CL_PredFlushShadowSounds();
+	CL_PredFlushShadowVfx();
+	cl_pred.prev_shadow_kart_overlap = cl_pred.shadow_kart_overlap_cur;
 	CL_PredUpdateLapFeedback();
 	CL_PredUpdateItemHitFeedback();
 
@@ -7095,142 +7468,9 @@ mobj_t *CL_PredGetExtrapItemMobj(uint32_t idx, sector_t **out_sec)
 	return mo;
 }
 
-static void CL_PredDrawTrackedMobjSprite(mobjtype_t type, uint32_t frame_idx,
-	fixed_t wx, fixed_t wy, fixed_t wz, fixed_t obj_scale, int32_t extra_flags)
-{
-	trackingResult_t res;
-	vector3_t pos;
-	const state_t *st;
-	spritedef_t *sprdef;
-	spriteframe_t *sprframe;
-	patch_t *patch;
-	fixed_t draw_scale;
-
-	pos.x = wx;
-	pos.y = wy;
-	pos.z = wz;
-	memset(&res, 0, sizeof(res));
-	K_ObjectTracking(&res, &pos, false);
-	if (res.scale <= 0 || abs(res.angle) > ANG60)
-		return;
-	if (!res.onScreen)
-	{
-		// Allow sprites whose ground anchor sits slightly past the bottom edge (e.g. boostcam zoom)
-		const fixed_t pad = 64 * FRACUNIT;
-		if (res.x < -pad || res.x > (vid.scaledwidth << FRACBITS) + pad
-			|| res.y < -pad || res.y > (vid.scaledheight << FRACBITS) + pad)
-		{
-			return;
-		}
-	}
-
-	st = &states[mobjinfo[type].spawnstate];
-	if (st->sprite >= numsprites)
-		return;
-	sprdef = &sprites[st->sprite];
-	if (!sprdef->spriteframes || sprdef->numframes == 0)
-		return;
-
-	if (frame_idx >= (uint32_t)sprdef->numframes)
-		frame_idx = (uint32_t)sprdef->numframes - 1;
-	sprframe = &sprdef->spriteframes[frame_idx];
-
-	patch = W_CachePatchNum(sprframe->lumppat[0], PU_CACHE);
-	if (!patch)
-		return;
-
-	draw_scale = FixedMul(res.scale, obj_scale > 0 ? obj_scale : FRACUNIT);
-	if (draw_scale > 3 * FRACUNIT)
-		draw_scale = 3 * FRACUNIT;
-	V_DrawFixedPatch(res.x, res.y, draw_scale, V_SPLITSCREEN | extra_flags, patch, NULL);
-}
-
-// [Netcode] Draw instant predicted visual effects (bump starbursts, boost flashes, item box bursts) in 3D screen space
+// [Netcode] Predicted visual effects are now rendered directly in 3D via ghost_vfx[] in r_things.cpp & hw_things.c
 void CL_PredDrawHUDFeedback(void)
 {
-	if (!cv_cl_movement.value || !cl_pred.shadow_valid
-		|| splitscreen || gamestate != GS_LEVEL || displayplayers[0] != consoleplayer)
-	{
-		return;
-	}
-
-	if (cl_pred.bump_fx_tics > 0)
-	{
-		uint32_t frame_idx = (uint32_t)((8 - cl_pred.bump_fx_tics) / 2);
-		CL_PredDrawTrackedMobjSprite(MT_BUMP, frame_idx,
-			cl_pred.bump_fx_x, cl_pred.bump_fx_y, cl_pred.bump_fx_z,
-			cl_pred.bump_fx_scale, 0);
-	}
-
-	// Instant client-only boost flame & twin exhaust clouds on predicted Sneaker / Dash Panel activation
-	if (cl_pred.boost_dust_tics > 0)
-	{
-		uint32_t elapsed = 10 - cl_pred.boost_dust_tics;
-		uint32_t dust_frame = elapsed / 2;
-		int32_t dust_flags = (elapsed >= 6) ? V_TRANSLUCENT : V_30TRANS;
-		int32_t d;
-		for (d = 0; d < 2; d++)
-		{
-			CL_PredDrawTrackedMobjSprite(MT_FASTDUST, dust_frame,
-				cl_pred.boost_dust_x[d], cl_pred.boost_dust_y[d], cl_pred.boost_dust_z[d],
-				cl_pred.boost_dust_scale, dust_flags);
-		}
-	}
-
-	if (cl_pred.boost_flare_tics > 0 && cl_pred.pose_new.valid
-		&& players[consoleplayer].sneakertimer == 0 && players[consoleplayer].mo)
-	{
-		fixed_t frac = R_GetTimeFrac(RTF_LEVEL);
-		fixed_t kx, ky, kz;
-		if (CL_PredGetInterpolatedMobjPos(players[consoleplayer].mo, frac, &kx, &ky, &kz))
-		{
-			angle_t rear_ang = cl_pred.pose_new.angle + (angle_t)cl_pred.smooth_err_angle + ANGLE_180;
-			fixed_t rear_off = players[consoleplayer].mo->radius / 2;
-			fixed_t fx = kx + FixedMul(rear_off, FINECOSINE((rear_ang >> ANGLETOFINESHIFT) & FINEMASK));
-			fixed_t fy = ky + FixedMul(rear_off, FINESINE((rear_ang >> ANGLETOFINESHIFT) & FINEMASK));
-			CL_PredDrawTrackedMobjSprite(MT_BOOSTFLAME, cl_pred.boost_flare_age % 6,
-				fx, fy, kz, cl_pred.pose_new.scale, 0);
-		}
-	}
-
-	// 5A: Instant client-only twin MT_FASTDUST clouds + orbiting gold MT_RING preview on predicted Super Ring
-	if (cl_pred.superring_fx_tics > 0)
-	{
-		uint32_t elapsed = 14 - cl_pred.superring_fx_tics;
-		int32_t d;
-
-		if (elapsed < 10)
-		{
-			uint32_t dust_frame = elapsed / 2;
-			int32_t dust_flags = (elapsed >= 6) ? V_TRANSLUCENT : V_30TRANS;
-			for (d = 0; d < 2; d++)
-			{
-				CL_PredDrawTrackedMobjSprite(MT_FASTDUST, dust_frame,
-					cl_pred.superring_dust_x[d], cl_pred.superring_dust_y[d], cl_pred.superring_dust_z[d],
-					cl_pred.superring_dust_scale, dust_flags);
-			}
-		}
-
-		// Compact inward-spiraling gold ring preview matching A_AttractChase until real MT_RING spawns
-		if (elapsed < 8 && cl_pred.pose_new.valid
-			&& players[consoleplayer].superring == 0 && players[consoleplayer].pickuprings == 0)
-		{
-			fixed_t frac = R_GetTimeFrac(RTF_LEVEL);
-			fixed_t kx, ky, kz;
-			if (CL_PredGetInterpolatedMobjPos(players[consoleplayer].mo, frac, &kx, &ky, &kz))
-			{
-				angle_t orb_ang = cl_pred.pose_new.angle + (angle_t)(elapsed * ANG30);
-				fixed_t orb_r = FixedMul((4 * (16 - (fixed_t)elapsed)) * FRACUNIT, cl_pred.pose_new.scale);
-				fixed_t rx = kx + FixedMul(orb_r, FINECOSINE((orb_ang >> ANGLETOFINESHIFT) & FINEMASK));
-				fixed_t ry = ky + FixedMul(orb_r, FINESINE((orb_ang >> ANGLETOFINESHIFT) & FINEMASK));
-				fixed_t rz = kz + FixedMul(24 * FRACUNIT, cl_pred.pose_new.scale);
-				fixed_t shrink = max(FRACUNIT / 4, FRACUNIT - (FRACUNIT / 14) * (fixed_t)elapsed);
-				fixed_t ring_scale = FixedMul(cl_pred.pose_new.scale / 2, shrink);
-				CL_PredDrawTrackedMobjSprite(MT_RING, elapsed % 4,
-					rx, ry, rz, ring_scale, 0);
-			}
-		}
-	}
 }
 
 // [Netcode] Return the remaining visual smoothing offset so the camera glides together with our predicted kart

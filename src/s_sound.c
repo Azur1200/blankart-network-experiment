@@ -380,8 +380,13 @@ void S_StopSoundByID(void *origin, sfxenum_t sfx_id)
 {
 	int32_t cnum;
 
-	// [Netcode] Never stop or play real game audio during hidden shadow prediction replays
+	// [Netcode] Route shadow prediction sound stops through the central dynamic sound filter
 	if (P_IsPredicting())
+	{
+		CL_PredOnShadowStopSound(origin, sfx_id);
+		return;
+	}
+	if (CL_PredShouldSuppressStopSound(origin, sfx_id))
 		return;
 
 	// Sounds without origin can have multiple sources, they shouldn't
@@ -530,11 +535,20 @@ void S_StartSoundAtVolumeEx(const void *origin_p, sfxenum_t sfx_id, int32_t volu
 	listener_t listener[MAXSPLITSCREENPLAYERS];
 	mobj_t *listenmobj[MAXSPLITSCREENPLAYERS];
 
-	if (P_IsPredicting() || S_SoundDisabled() || !sound_started)
+	if (S_SoundDisabled() || !sound_started)
 		return;
 
 	// Don't want a sound? Okay then...
 	if (sfx_id == sfx_None)
+		return;
+
+	// [Netcode] Central dynamic sound filter: capture predicted sounds once, mute delayed server duplicates
+	if (P_IsPredicting())
+	{
+		CL_PredOnShadowSound(origin_p, sfx_id, volume);
+		return;
+	}
+	if (CL_PredShouldSuppressSound(origin_p, sfx_id))
 		return;
 
 	for (i = 0; i <= r_splitscreen; i++)
@@ -738,7 +752,7 @@ void S_StartSoundAtVolumeEx(const void *origin_p, sfxenum_t sfx_id, int32_t volu
 
 void S_StartSound(const void *origin, sfxenum_t sfx_id)
 {
-	if (P_IsPredicting() || S_SoundDisabled())
+	if (S_SoundDisabled())
 		return;
 
 	// the volume is handled 8 bits
@@ -749,7 +763,7 @@ void S_StopSound(void *origin)
 {
 	int32_t cnum;
 
-	// [Netcode] Never stop or play real game audio during hidden shadow prediction replays
+	// [Netcode] Never stop all real game channels during shadow prediction replays
 	if (P_IsPredicting())
 		return;
 
@@ -1307,12 +1321,24 @@ int32_t S_IdPlaying(sfxenum_t id)
 int32_t S_SoundPlaying(void *origin, sfxenum_t id)
 {
 	int32_t cnum;
-	if (!origin)
+	const void *check_origin = origin;
+	if (!check_origin)
 		return 0;
+
+	// [Netcode] During shadow prediction, resolve our shadow kart to the real audio origin (and check pending shadow starts)
+	if (P_IsPredicting())
+	{
+		dboolean pending = false;
+		check_origin = CL_PredMapSoundOrigin(check_origin, id, &pending);
+		if (pending)
+			return 1;
+		if (!check_origin)
+			return 0;
+	}
 
 	for (cnum = 0; cnum < numofchannels; cnum++)
 	{
-		if (channels[cnum].origin == origin
+		if (channels[cnum].origin == check_origin
 		 && (size_t)(channels[cnum].sfxinfo - S_sfx) == (size_t)id)
 			return 1;
 	}

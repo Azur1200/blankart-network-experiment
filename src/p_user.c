@@ -1678,7 +1678,7 @@ dboolean P_PlayerHitFloor(player_t *player, dboolean fromAir)
 
 	clipmomz = !(P_CheckDeathPitCollide(player->mo));
 
-	if (player->airtime > 10 && player->prevonground == false && fromAir == true && !P_CheckDeathPitFOFs(player->mo) && !P_IsPredicting())
+	if (player->airtime > 10 && player->prevonground == false && fromAir == true && !P_CheckDeathPitFOFs(player->mo) && P_ShouldRunVisuals())
 	{
 		K_SpawnSplashForMobj(player->mo, abs(player->mo->momz));
 	}
@@ -2623,12 +2623,12 @@ void P_MovePlayer(player_t *player)
 	////////////////////////////
 
 	// SRB2kart - Drifting smoke and fire
+	if (P_ShouldRunVisuals() && (player->sneakertimer || player->flamestore)
+		&& onground && (leveltime & 1))
+		K_SpawnBoostTrail(player);
+
 	if (!P_IsPredicting())
 	{
-		if ((player->sneakertimer || player->flamestore)
-			&& onground && (leveltime & 1))
-			K_SpawnBoostTrail(player);
-
 		if (((player->invincibilitytimer) ||
 		     ((player->smonitortimer > 0) &&
 		      (((leveltime %
@@ -2697,7 +2697,7 @@ void P_MovePlayer(player_t *player)
 	if (K_AltShrinkArrowBulletCondition(player))
 	{
 		player->inarrowbullet = true;
-		if (!P_IsPredicting())
+		if (P_ShouldRunVisuals())
 			K_SpawnNormalSpeedLines(player);
 	}
 	else

@@ -1348,7 +1348,7 @@ void P_SetThingPosition(mobj_t *thing)
 		// inert things don't need to be in blockmap
 		P_SetBlockmapEntry(thing, blocklinks);
 	}
-	else
+	else if (thing->player)
 	{
 		P_PredUpdateTouchingSectors(thing);
 	}

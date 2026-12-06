@@ -11719,13 +11719,6 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 	state_t *st;
 	mobj_t *mobj;
 
-#ifdef PARANOIA
-	// [Netcode] Debug safety check: prediction must never spawn or delete real world objects
-	if (P_IsPredicting())
-		CONS_Printf("[CL_PRED] Unexpected P_SpawnMobj(type=%d) while predicting!\n", (int)type);
-	I_Assert(!P_IsPredicting());
-#endif
-
 	if (type == MT_NULL)
 	{
 #if 0
@@ -11739,9 +11732,15 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 		// Remove when dealt properly
 		CONS_Debug(DBG_GAMELOGIC, "Tried to spawn MT_NULL, using MT_RAY\n");
 		type = MT_RAY;
+		info = &mobjinfo[type];
 	}
 
-	mobj = P_AllocateMobj();
+	// [Netcode] Central visual-effect filter: during shadow prediction, allocate into a disposable scratch slot
+	// instead of touching real world memory, thinker lists, blockmaps, or Lua hooks.
+	if (P_IsPredicting())
+		mobj = CL_PredAllocScratchMobj(type);
+	else
+		mobj = P_AllocateMobj();
 
 	// this is officially a mobj, declared as soon as possible.
 	mobj->thinker.function = (actionf_p1)P_MobjThinker;
@@ -11848,6 +11847,17 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 
 	// Set shadowscale here, before spawn hook so that Lua can change it
 	P_DefaultMobjShadowScale(mobj);
+
+	// [Netcode] Finish scratch ghost spawn without touching real thinker lists or Lua hooks
+	if (P_IsPredicting())
+	{
+		mobj->old_x = mobj->x;
+		mobj->old_y = mobj->y;
+		mobj->old_z = mobj->z;
+		mobj->old_angle = mobj->angle;
+		mobj->old_scale = mobj->scale;
+		return mobj;
+	}
 
 	if (!(mobj->flags & MF_NOTHINK))
 		P_AddThinker(THINK_MOBJ, &mobj->thinker);
@@ -12432,11 +12442,12 @@ size_t iquehead = 0, iquetail = 0;
 #endif
 void P_RemoveMobj(mobj_t *mobj)
 {
-#ifdef PARANOIA
+	// [Netcode] During shadow prediction, simply discard scratch ghost spawns without touching real world state
 	if (P_IsPredicting())
-		CONS_Printf("[CL_PRED] Unexpected P_RemoveMobj(type=%d) while predicting!\n", mobj ? (int)mobj->type : -1);
-	I_Assert(!P_IsPredicting());
-#endif
+	{
+		CL_PredDiscardScratchMobj(mobj);
+		return;
+	}
 	I_Assert(mobj != NULL);
 	if (P_MobjWasRemoved(mobj))
 		return; // something already removing this mobj.

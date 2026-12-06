@@ -4436,10 +4436,8 @@ static void P_BouncePlayerMove(mobj_t *mo, TryMoveResult_t *result)
 			P_ClipAABBMoveToLine(result->line); // clip the moves
 		}
 
-		if (!P_IsPredicting())
+		if (P_ShouldRunVisuals())
 			K_SpawnBumpEffect(mo);
-		else if (mo->player)
-			CL_PredNoteShadowWallBump(mo->player, mo);
 	}
 
 	/*if (mo->health <= 0)

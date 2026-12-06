@@ -618,18 +618,11 @@ void K_ProcessSpringTerrainEffect(player_t *player, terrain_t *terrain)
 						 FixedMul(terrain->springStrength, si),
 						 angle);
 
-			if (P_IsPredicting())
-			{
-				if (!was_sprung && terrain->pogoSpring == 0)
-					CL_PredNoteShadowSpringSound(player, sfx_s3kb1);
-			}
-			else
-			{
+			if (!P_IsPredicting())
 				sector->soundorg.z = player->mo->z;
 
-				if (terrain->pogoSpring == 0 && !CL_PredConsumeSuppressedSelfItemSound(player, sfx_s3kb1))
-					S_StartSound(&sector->soundorg, sfx_s3kb1); // Don't play two spring sounds at once thx!
-			}
+			if (terrain->pogoSpring == 0 && (!P_IsPredicting() || !was_sprung))
+				S_StartSound(&sector->soundorg, sfx_s3kb1); // Don't play two spring sounds at once thx!
 		}
 	}
 
@@ -663,10 +656,7 @@ void K_ProcessSpringTerrainEffect(player_t *player, terrain_t *terrain)
 
 		if (!terrain->springStrength)
 			K_DoPogoSpring(player->mo, 0, 1);
-		// [Netcode] Play spring panel sound once on prediction and silence the delayed server duplicate
-		else if (P_IsPredicting())
-			CL_PredNoteShadowSpringSound(player, sfx_kc2f);
-		else if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_kc2f))
+		else
 			S_StartSound(player->mo, sfx_kc2f);
 	}
 }

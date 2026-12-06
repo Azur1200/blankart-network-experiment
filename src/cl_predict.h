@@ -48,6 +48,9 @@ static inline dboolean P_IsPredicting(void)
 	return cl_pred_active_flag;
 }
 
+dboolean CL_PredIsRecordingVisuals(void);
+#define P_ShouldRunVisuals() (!P_IsPredicting() || CL_PredIsRecordingVisuals())
+
 // [Netcode] One locally pressed input waiting for the server to confirm it
 typedef struct cl_pred_cmd_s
 {
@@ -136,7 +139,7 @@ void K_ResetNewKartCollisionLuaBlock(void);
 void K_MarkNewKartCollisionLuaBlocked(const player_t *p1, const player_t *p2);
 void K_RunNewKartCollision(void);
 void K_PredApplyNewKartCollision(player_t *player, uint32_t pred_step);
-void CL_PredNoteShadowKartOverlap(int32_t rival_idx, fixed_t mid_x, fixed_t mid_y, fixed_t mid_z, dboolean bubble_sfx);
+dboolean CL_PredNoteShadowKartOverlap(int32_t rival_idx);
 dboolean CL_PredGetRivalStepPos(int32_t rival_idx, uint32_t pred_step, fixed_t *out_x, fixed_t *out_y, fixed_t *out_z);
 
 // [Netcode] ---- Visual rendering, smoothing, camera & HUD helpers ----
@@ -188,22 +191,29 @@ struct sector_t *CL_PredGetExtrapItemRenderSector(const mobj_t *mobj);
 uint32_t CL_PredGetExtrapItemCount(void);
 mobj_t *CL_PredGetExtrapItemMobj(uint32_t idx, struct sector_t **out_sec);
 
-// [Netcode] Early sound/effect deduplication:
-// Plays sounds/flashes right away when our shadow kart triggers them, then mutes the late duplicate when the server catches up
-void CL_PredNoteShadowSpringSound(const player_t *player, sfxenum_t sfx);
-void CL_PredNoteShadowSelfItemSound(const player_t *player, sfxenum_t sfx, uint8_t volume, dboolean exact_seq);
-void CL_PredNoteShadowSneaker(const player_t *player, int32_t type);
-void CL_PredNoteShadowSuperRing(const player_t *player);
-void CL_PredNoteShadowWallBump(const player_t *player, const mobj_t *mo);
-dboolean CL_PredConsumeSuppressedDriftSound(const player_t *player, uint8_t newstage);
-dboolean CL_PredConsumeSuppressedWallBump(const mobj_t *mo);
-dboolean CL_PredConsumeSuppressedBumpSound(const mobj_t *mobj1, const mobj_t *mobj2);
+// [Netcode] Central dynamic visual-effect ghost pool:
+// Any cosmetic P_SpawnMobj called during live shadow prediction goes into a client-only 3D pool
+// (never touching real thinker lists, sector links, Lua, or authoritative RNG) and auto-hides the late duplicate.
+mobj_t *CL_PredAllocScratchMobj(mobjtype_t type);
+void CL_PredDiscardScratchMobj(mobj_t *mobj);
+uint32_t CL_PredGetGhostVfxCount(void);
+mobj_t *CL_PredGetGhostVfxMobj(uint32_t idx);
+
+// [Netcode] Central dynamic sound filter:
+// Automatically intercepts S_StartSound / S_StopSoundByID / S_SoundPlaying during shadow prediction,
+// plays each predicted sound once immediately, and mutes the late authoritative duplicate on confirmation.
+void CL_PredOnShadowSound(const void *origin_p, sfxenum_t sfx_id, int32_t volume);
+void CL_PredOnShadowStopSound(void *origin_p, sfxenum_t sfx_id);
+dboolean CL_PredShouldSuppressSound(const void *origin_p, sfxenum_t sfx_id);
+dboolean CL_PredShouldSuppressStopSound(const void *origin_p, sfxenum_t sfx_id);
+const void *CL_PredMapSoundOrigin(const void *origin_p, sfxenum_t sfx_id, dboolean *out_pending);
+
+// [Netcode] Hide confirmed duplicates of ghost VFX and predicted broken item boxes;
+// suppress duplicate sounds for extrapolated map/item interactions (lap line, item box, item hit, mine).
 dboolean CL_PredShouldHideMobj(const mobj_t *mobj);
-dboolean CL_PredConsumeSuppressedSneakerSound(const player_t *player);
 dboolean CL_PredConsumeSuppressedLapSound(const player_t *player, uint8_t new_laps);
 dboolean CL_PredConsumeSuppressedItemHitSound(const mobj_t *mo);
 dboolean CL_PredConsumeSuppressedMineExplosionSound(const mobj_t *mo);
-dboolean CL_PredConsumeSuppressedSelfItemSound(const player_t *player, sfxenum_t sfx);
 dboolean CL_PredConsumeSuppressedItemBoxSound(const mobj_t *mo);
 
 // [Netcode] Runs the chase camera directly on the predicted kart so steering feels instant

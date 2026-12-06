@@ -913,7 +913,7 @@ fixed_t K_GetMobjWeight(mobj_t *mobj, mobj_t *against)
 }
 
 // Checks if the bump interaction was a flip-over.
-static dboolean K_CheckMobjFlippedOver(mobj_t* mobj1, mobj_t* mobj2)
+static dboolean K_CheckMobjFlippedOver(const mobj_t* mobj1, const mobj_t* mobj2)
 {
     return ((mobj1->player && (mobj1->player->pflags & PF_JUSTFLIPPED)) ||
             (mobj2->player && (mobj2->player->pflags & PF_JUSTFLIPPED)));
@@ -1514,13 +1514,10 @@ void K_RunNewKartCollision(void)
 					bumped_by[i] = (int8_t)j;
 					bumped_by[j] = (int8_t)i;
 
-					if (!CL_PredConsumeSuppressedBumpSound(mobj1, mobj2))
-					{
-						if (players[i].itemtype == KITEM_BUBBLESHIELD || players[j].itemtype == KITEM_BUBBLESHIELD)
-							S_StartSound(mobj1, sfx_s3k44);
-						else if (!K_CheckMobjFlippedOver(mobj1, mobj2))
-							S_StartSound(mobj1, sfx_s3k49);
-					}
+					if (players[i].itemtype == KITEM_BUBBLESHIELD || players[j].itemtype == KITEM_BUBBLESHIELD)
+						S_StartSound(mobj1, sfx_s3k44);
+					else if (!K_CheckMobjFlippedOver(mobj1, mobj2))
+						S_StartSound(mobj1, sfx_s3k49);
 
 					fx = P_SpawnMobj(mobj1->x/2 + mobj2->x/2, mobj1->y/2 + mobj2->y/2, mobj1->z/2 + mobj2->z/2, MT_BUMP);
 					if (fx)
@@ -1608,7 +1605,23 @@ void K_PredApplyNewKartCollision(player_t *player, uint32_t pred_step)
 
 			player->mo->momx += px1;
 			player->mo->momy += py1;
-			CL_PredNoteShadowKartOverlap(j, mid_x, mid_y, mid_z, bubble_sfx);
+			if (CL_PredNoteShadowKartOverlap(j) && P_ShouldRunVisuals())
+			{
+				mobj_t *fx;
+				if (bubble_sfx)
+					S_StartSound(player->mo, sfx_s3k44);
+				else if (!K_CheckMobjFlippedOver(player->mo, omo))
+					S_StartSound(player->mo, sfx_s3k49);
+				fx = P_SpawnMobj(mid_x, mid_y, mid_z, MT_BUMP);
+				if (fx)
+				{
+					if (player->mo->eflags & MFE_VERTICALFLIP)
+						fx->eflags |= MFE_VERTICALFLIP;
+					else
+						fx->eflags &= ~MFE_VERTICALFLIP;
+					P_SetScale(fx, player->mo->scale);
+				}
+			}
 		}
 	}
 }
@@ -2601,9 +2614,7 @@ void K_SpawnBumpEffect(mobj_t *mo)
 		fx->eflags &= ~MFE_VERTICALFLIP;
 	fx->scale = mo->scale;
 
-	// [Netcode] Skip wall-bump sound if prediction already played it early for our kart
-	if (!CL_PredConsumeSuppressedWallBump(mo))
-		S_StartSound(mo, sfx_s3k49);
+	S_StartSound(mo, sfx_s3k49);
 }
 
 static void K_HonkFollowerHorn(player_t *honkPlayer)
@@ -2911,12 +2922,7 @@ static void K_RespawnChecker(player_t *player)
 				player->dropdash = 0;
 
 			if (player->dropdash == TICRATE/4)
-			{
-				if (P_IsPredicting())
-					CL_PredNoteShadowSpringSound(player, sfx_ddash);
-				else if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_ddash))
-					S_StartSound(player->mo, sfx_ddash);
-			}
+				S_StartSound(player->mo, sfx_ddash);
 
 			if ((player->dropdash >= TICRATE/4)
 				&& (player->dropdash & 1))
@@ -2930,12 +2936,9 @@ static void K_RespawnChecker(player_t *player)
 
 			if ((buttons & BT_ACCELERATE) && (player->dropdash >= TICRATE/4))
 			{
-				if (P_IsPredicting())
-					CL_PredNoteShadowSpringSound(player, sfx_s23c);
-				else if (!CL_PredConsumeSuppressedSelfItemSound(player, sfx_s23c))
-					S_StartSound(player->mo, sfx_s23c);
+				S_StartSound(player->mo, sfx_s23c);
 				player->startboost = 50;
-				if (!P_IsPredicting())
+				if (P_ShouldRunVisuals())
 					K_SpawnDashDustRelease(player, false);
 			}
 
@@ -5125,7 +5128,7 @@ void K_Player_CrashThinker(player_t *player)
 					S_StartSoundAtVolume(player->mo, sfx_s3kae, 192);
 					player->crash_rot += player->crashtimer * CRASH_TUMBLE_ROTBOUNCEDELTA * player->crash_side;
 
-					if (player->crashtimer && !P_IsPredicting())
+					if (player->crashtimer && P_ShouldRunVisuals())
 					{
 						K_SpawnBumpEffect(player->mo);
 					}
@@ -6616,10 +6619,6 @@ static void K_SneakerPanelStackSound(player_t *player, int32_t type)
 		sfx = smallsfx;
 	}
 
-	// [Netcode] Skip dash-panel/sneaker boost sound if prediction already played it early
-	if (CL_PredConsumeSuppressedSneakerSound(player))
-		return;
-
 	S_StopSoundByID(player->mo, normalsfx);
 	S_StopSoundByID(player->mo, smallsfx);
 	S_StopSoundByID(player->mo, sfx_kc3c);
@@ -6672,28 +6671,22 @@ void K_DoSneaker(player_t *player, int32_t type)
 
 	if (player->floorboost == 0 || player->floorboost == 3)
 	{
-		if (!P_IsPredicting())
+		if (P_ShouldRunVisuals())
 		{
 			K_SneakerPanelStackSound(player, type);
 			K_SpawnDashDustRelease(player, false);
-		}
-		else
-		{
-			CL_PredNoteShadowSneaker(player, type);
 		}
 		if (intendedboost > player->speedboost)
 			player->karthud[khud_destboostcam] = FixedMul(FRACUNIT, FixedDiv((intendedboost - player->speedboost), intendedboost));
 
 	}
 
-	if (!P_IsPredicting())
-	{
+	if (P_ShouldRunVisuals())
 		K_SneakerPanelEffect(player, type);
 
-		if (type != SNEAKERTYPE_PANEL && type != SNEAKERTYPE_WATERPANEL)
-		{
-			K_PlayBoostTaunt(player->mo);
-		}
+	if (!P_IsPredicting() && type != SNEAKERTYPE_PANEL && type != SNEAKERTYPE_WATERPANEL)
+	{
+		K_PlayBoostTaunt(player->mo);
 	}
 
 	player->sneakertimer = sneakerduration;
@@ -6809,18 +6802,10 @@ void K_DoPogoSpring(mobj_t *mo, fixed_t vertispeed, uint8_t sound)
 	if (mo->eflags & MFE_UNDERWATER)
 		mo->momz = (117 * mo->momz) / 200;
 
-	// [Netcode] Play the exact spring panel or Pogo Spring item sound once on prediction, and silence the server duplicate
 	if (sound)
 	{
 		sfxenum_t sfx = (sound == 1) ? (airdropbounce ? sfx_sprong : sfx_kc2f) : sfx_kpogos;
-		if (P_IsPredicting())
-		{
-			CL_PredNoteShadowSpringSound(mo->player, sfx);
-		}
-		else if (!(mo->player && CL_PredConsumeSuppressedSelfItemSound(mo->player, sfx)))
-		{
-			S_StartSound(mo, sfx);
-		}
+		S_StartSound(mo, sfx);
 	}
 }
 
@@ -8502,7 +8487,7 @@ static void K_RaceStart(player_t *player)
 			}
 			else
 			{
-				if (!P_IsPredicting())
+				if (P_ShouldRunVisuals())
 					K_SpawnDashDustRelease(player, false); // already handled for perfect boosts by K_DoSneaker
 				if ((!player->floorboost || player->floorboost == 3) && P_IsLocalPlayer(player))
 				{
@@ -11918,7 +11903,7 @@ static void K_KartDrift(player_t *player, dboolean onground)
 				S_StartSoundAtVolume(player->mo, sfx_s3k81, 160);
 
 			K_ApplyAirThrust(player, driftstage);
-			if (!P_IsPredicting())
+			if (P_ShouldRunVisuals())
 				K_SpawnDriftEFX(player, driftstage, true);
 		}
 	}
@@ -11972,7 +11957,7 @@ static void K_KartDrift(player_t *player, dboolean onground)
 
 			player->driftlevel = driftstage * 10; // * 10 to detect that this came from drift release
 
-			if (!P_IsPredicting())
+			if (P_ShouldRunVisuals())
 				K_SpawnDriftEFX(player, driftstage, false);
 		}
 
@@ -12070,8 +12055,7 @@ static void K_KartDrift(player_t *player, dboolean onground)
 			uint8_t newstage = K_GetKartDriftSparkStageForValue(player, player->driftcharge+driftadditive);
 			if (driftstage < newstage)
 			{
-				// [Netcode] Skip during prediction replay and silence the server chime if prediction already played it
-				if (!P_IsPredicting() && P_IsDisplayPlayer(player) && !CL_PredConsumeSuppressedDriftSound(player, newstage)) // UGHGHGH...
+				if (P_IsDisplayPlayer(player)) // UGHGHGH...
 					S_StartSoundAtVolume(player->mo, sfx_s3ka2, 192); // Ugh...
 
 				player->driftlevel = driftstage; // for rumble
@@ -12237,7 +12221,7 @@ static void K_KartSlipdash(player_t *player, dboolean onground)
 		P_Thrust(player->mo, player->mo->angle, FixedMul(K_GetKartSpeed(player, false, false), 2*player->slipdashcharge/3));
 		K_DoBoost(player, (2*player->slipdashcharge/3)/2, 0, 0, false, false);
 
-		if (!P_IsPredicting())
+		if (P_ShouldRunVisuals())
 		{
 			for (i = -1; i <= 1; i += 2)
 			{
@@ -12362,7 +12346,7 @@ static void K_RecoveryDash(player_t *player)
 				player->recoverydash = TICRATE;
 				player->flashing = 0;
 				S_StartSound(player->mo, sfx_s23c);
-				if (!P_IsPredicting())
+				if (P_ShouldRunVisuals())
 					K_SpawnDashDustRelease(player, true);
 			}
 			player->recoverydashcharge = 0;
@@ -14490,7 +14474,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 							player->itemflags &= ~(IF_ITEMOUT|IF_EGGMANOUT);
 						}
 						if (onground || player->pogospring)
-							CL_PredNoteShadowSelfItemSound(player, sfx_cdfm57, 170, false);
+							S_StartSoundAtVolume(player->mo, sfx_cdfm57, 170);
 						if (cv_kartbubble_boost_allow.value)
 							player->bubbleboost = BUBBLEBOOSTTIME;
 						player->flashing = 4*TICRATE/7;
@@ -14565,7 +14549,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 					{
 						if (player->flamestore == 0)
 						{
-							CL_PredNoteShadowSelfItemSound(player, sfx_s3k9b, 255, false);
+							S_StartSound(player->mo, sfx_s3k9b);
 							if (player->karthud[khud_flamecamtime] == 0)
 								player->karthud[khud_flamecamtime] = TICRATE/2;
 						}
@@ -14675,7 +14659,13 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 
 							player->rmomx = player->mo->momx - player->cmomx;
 							player->rmomy = player->mo->momy - player->cmomy;
-							CL_PredNoteShadowSuperRing(player);
+							if (P_ShouldRunVisuals())
+							{
+								S_StartSound(player->mo, sfx_turhit);
+								S_StartSound(player->mo, sfx_turhit);
+								S_StartSound(player->mo, sfx_s23c);
+								K_SpawnDashDustRelease(player, true);
+							}
 
 							player->itemamount--;
 							if (player->itemamount <= 0)
@@ -14733,7 +14723,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 								if (K_PlayerShrinkCheat(player))
 									player->mo->destscale = FixedMul(player->mo->destscale, SHRINK_SCALE);
 								player->growshrinktimer = (gametypes[gametype]->rules & GTR_CLOSERPLAYERS ? 8 : 12) * TICRATE;
-								CL_PredNoteShadowSelfItemSound(player, sfx_kc5a, 255, true);
+								S_StartSound(player->mo, sfx_kc5a);
 							}
 							break;
 
@@ -14748,7 +14738,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 									player->growshrinktimer = (int16_t)(ALTSHRINKTIME * -TICRATE);
 								else
 									player->growshrinktimer = (int16_t)((gametypes[gametype]->rules & GTR_CLOSERPLAYERS ? 8 : 12) * -TICRATE);
-								CL_PredNoteShadowSelfItemSound(player, sfx_kc46, 255, true);
+								S_StartSound(player->mo, sfx_kc46);
 								player->itemamount--;
 								if (player->itemamount <= 0)
 								{
@@ -14872,7 +14862,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 
 	if (player->walltransfered && onground)
 	{
-		if (!P_IsPredicting())
+		if (P_ShouldRunVisuals())
 			K_SpawnDashDustRelease(player, false);
 		S_StartSound(player->mo, sfx_s23c);
 		player->walltransferboost = 15;
