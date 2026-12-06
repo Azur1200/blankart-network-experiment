@@ -492,8 +492,9 @@ static int lib_lenLocalplayers(lua_State *L)
 	X(nulldrifttime) \
 	X(karttilt) \
 	X(karttiltmomentum) \
-	X(subitemtype) \
-	X(subitemamount) \
+	/* [Netcode] Directly reverted from subitem* (294c9bd4d) for BLua mod compat */ \
+	X(itemreservetype) \
+	X(itemreserveamount) \
 	X(clan) \
 	X(rankscore) \
 	X(realrankscore) \
@@ -875,10 +876,10 @@ static int player_get(lua_State *L)
 	case player_itemamount:
 		lua_pushinteger(L, plr->itemamount);
 		break;
-	case player_subitemtype:
+	case player_itemreservetype:
 		lua_pushinteger(L, plr->subitemtype);
 		break;
-	case player_subitemamount:
+	case player_itemreserveamount:
 		lua_pushinteger(L, plr->subitemamount);
 		break;
 	case player_equippeditem:
@@ -1805,10 +1806,10 @@ static int player_set(lua_State *L)
 	case player_itemamount:
 		plr->itemamount = luaL_checkinteger(L, 3);
 		break;
-	case player_subitemtype:
+	case player_itemreservetype:
 		plr->subitemtype = luaL_checkinteger(L, 3);
 		break;
-	case player_subitemamount:
+	case player_itemreserveamount:
 		plr->subitemamount = luaL_checkinteger(L, 3);
 		break;
 	case player_itemusecooldown:

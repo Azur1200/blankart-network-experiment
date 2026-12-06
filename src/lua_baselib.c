@@ -5872,7 +5872,8 @@ static int lib_kAwardPlayerItem(lua_State *L)
 	return 0;
 }
 
-static int lib_kAwardPlayerMainOrSubItem(lua_State *L)
+// [Netcode] Directly reverted from K_AwardPlayerMainOrSubItem / K_AddPlayerSubItem (294c9bd4d) for BLua mod compat
+static int lib_kAwardPlayerItemOrReserve(lua_State *L)
 {
 	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
 	kartitemtype_e type = luaL_checkinteger(L, 2);
@@ -5885,7 +5886,7 @@ static int lib_kAwardPlayerMainOrSubItem(lua_State *L)
 	return 0;
 }
 
-static int lib_kAddPlayerSubItem(lua_State *L)
+static int lib_kAddPlayerReserveItem(lua_State *L)
 {
 	player_t *player = *((player_t **)luaL_checkudata(L, 1, META_PLAYER));
 	kartitemtype_e type = luaL_checkinteger(L, 2);
@@ -6819,8 +6820,8 @@ static luaL_Reg lib[] = {
 
 	// k_items
 	{"K_AwardPlayerItem", lib_kAwardPlayerItem},
-	{"K_AwardPlayerMainOrSubItem", lib_kAwardPlayerMainOrSubItem},
-	{"K_AddPlayerSubItem", lib_kAddPlayerSubItem},
+	{"K_AwardPlayerItemOrReserve", lib_kAwardPlayerItemOrReserve},
+	{"K_AddPlayerReserveItem", lib_kAddPlayerReserveItem},
 	{"K_StartRoulette", lib_kStartRoulette},
 	{"K_SetPlayerItemCooldown", lib_kSetPlayerItemCooldown},
 	{"K_SpawnEquippedItem",lib_kSpawnEquippedItem},
