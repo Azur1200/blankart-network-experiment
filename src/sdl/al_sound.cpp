@@ -140,6 +140,7 @@ static LPALGETAUXILIARYEFFECTSLOTFV alGetAuxiliaryEffectSlotfv;
 
 // Loopback
 static LPALCLOOPBACKOPENDEVICESOFT alcLoopbackOpenDeviceSOFT;
+static LPALCISRENDERFORMATSUPPORTEDSOFT alcIsRenderFormatSupportedSOFT;
 static LPALCRENDERSAMPLESSOFT alcRenderSamplesSOFT;
 
 // fading
@@ -191,13 +192,21 @@ typedef struct audiostate_s
 {
 	I_mutex mutex;
 
+	// https://github.com/kcat/openal-soft/blob/master/examples/alloopback.c#L51
+	struct
+	{
+		SDL_AudioStream *stream;
+		SDL_AudioSpec obtained;
+
+		ALCsizei FrameSize;
+		void *Buffer;
+		int BufferSize;
+	} sdl;
 	viofile_t musicfile;
 	SNDFILE *musicstream;
 	SF_INFO musicinfo;
 	ALCdevice *device;
 	ALCcontext *context;
-	ALCdevice *loopbackdevice;
-	ALCcontext *loopbackcontext;
 	int bufferindex;
 	ALuint musicbuffers[BUFFERCOUNT];
 	ALuint music;
@@ -364,6 +373,27 @@ static void var_cleanup(void)
 	internal_volume = 1.0f;
 }
 
+// https://github.com/kcat/openal-soft/blob/master/examples/alloopback.c#L65
+void SDLCALL RenderSDLSamples(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount)
+{
+	LOCKAUDIO;
+
+	if(additional_amount < 0)
+		additional_amount = total_amount;
+	if(additional_amount <= 0)
+		return;
+
+	if(additional_amount > audio.sdl.BufferSize)
+	{
+		free(audio.sdl.Buffer);
+		audio.sdl.Buffer = malloc((unsigned int)additional_amount);
+		audio.sdl.BufferSize = additional_amount;
+	}
+	alcRenderSamplesSOFT(audio.device, audio.sdl.Buffer, additional_amount/audio.sdl.FrameSize);
+
+	SDL_PutAudioStreamData(stream, audio.sdl.Buffer, additional_amount);
+}
+
 void I_StartupSound(void)
 {
 	if (sound_started)
@@ -372,21 +402,118 @@ void I_StartupSound(void)
 	//LOCKAUDIO; don't need this on startup
 
 	CONS_Printf("I_StartupSound()...\n");
-	audio.device = alcOpenDevice(NULL);
-	if (audio.device == NULL)
+
+#define LOAD_PROC(T, x)  ((x) = FUNCTION_CAST(T, alGetProcAddress(#x)))
+	LOAD_PROC(LPALGENEFFECTS, alGenEffects);
+	LOAD_PROC(LPALDELETEEFFECTS, alDeleteEffects);
+	LOAD_PROC(LPALISEFFECT, alIsEffect);
+	LOAD_PROC(LPALEFFECTI, alEffecti);
+	LOAD_PROC(LPALEFFECTIV, alEffectiv);
+	LOAD_PROC(LPALEFFECTF, alEffectf);
+	LOAD_PROC(LPALEFFECTFV, alEffectfv);
+	LOAD_PROC(LPALGETEFFECTI, alGetEffecti);
+	LOAD_PROC(LPALGETEFFECTIV, alGetEffectiv);
+	LOAD_PROC(LPALGETEFFECTF, alGetEffectf);
+	LOAD_PROC(LPALGETEFFECTFV, alGetEffectfv);
+
+	LOAD_PROC(LPALGENAUXILIARYEFFECTSLOTS, alGenAuxiliaryEffectSlots);
+	LOAD_PROC(LPALDELETEAUXILIARYEFFECTSLOTS, alDeleteAuxiliaryEffectSlots);
+	LOAD_PROC(LPALISAUXILIARYEFFECTSLOT, alIsAuxiliaryEffectSlot);
+	LOAD_PROC(LPALAUXILIARYEFFECTSLOTI, alAuxiliaryEffectSloti);
+	LOAD_PROC(LPALAUXILIARYEFFECTSLOTIV, alAuxiliaryEffectSlotiv);
+	LOAD_PROC(LPALAUXILIARYEFFECTSLOTF, alAuxiliaryEffectSlotf);
+	LOAD_PROC(LPALAUXILIARYEFFECTSLOTFV, alAuxiliaryEffectSlotfv);
+	LOAD_PROC(LPALGETAUXILIARYEFFECTSLOTI, alGetAuxiliaryEffectSloti);
+	LOAD_PROC(LPALGETAUXILIARYEFFECTSLOTIV, alGetAuxiliaryEffectSlotiv);
+	LOAD_PROC(LPALGETAUXILIARYEFFECTSLOTF, alGetAuxiliaryEffectSlotf);
+	LOAD_PROC(LPALGETAUXILIARYEFFECTSLOTFV, alGetAuxiliaryEffectSlotfv);
+
+	LOAD_PROC(LPALCLOOPBACKOPENDEVICESOFT, alcLoopbackOpenDeviceSOFT);
+	LOAD_PROC(LPALCISRENDERFORMATSUPPORTEDSOFT, alcIsRenderFormatSupportedSOFT);
+	LOAD_PROC(LPALCRENDERSAMPLESSOFT, alcRenderSamplesSOFT);
+#undef LOAD_PROC
+
+	if(!SDL_Init(SDL_INIT_AUDIO))
 	{
-		CONS_Alert(CONS_ERROR, "OpenAL: Can't open audio device");
+		I_Error("OpenAL: Failed to init SDL audio:\n");
 		return;
 	}
 
-	// enable the limiter and disable hrtf
-	// idk if either is necessary tbh but fuckit
-	ALCint attrs[] = {
-		ALC_OUTPUT_LIMITER_SOFT, ALC_FALSE, // G: too noticeable
-		ALC_HRTF_SOFT, ALC_FALSE,
-		ALC_FREQUENCY, SAMPLERATE, // G: resampling to 48 kHz muffles the audio on My Machine
-		0
-	};
+	audio.sdl.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL, RenderSDLSamples, NULL);
+	if(!audio.sdl.stream)
+	{
+		I_Error("OpenAL: Failed to init SDL audio:%s\n", SDL_GetError());
+		return;
+	}
+
+	if(!SDL_GetAudioStreamFormat(audio.sdl.stream, &audio.sdl.obtained, NULL))
+	{
+		I_Error("OpenAL: Failed to query SDL audio format: %s\n", SDL_GetError());
+		return;
+	}
+
+	ALCint attrs[16];
+
+	/* Set up our OpenAL attributes based on what we got from SDL. */
+	attrs[0] = ALC_FORMAT_CHANNELS_SOFT;
+	if(audio.sdl.obtained.channels == 1)
+		attrs[1] = ALC_MONO_SOFT;
+	else if(audio.sdl.obtained.channels == 2)
+		attrs[1] = ALC_STEREO_SOFT;
+	else if(audio.sdl.obtained.channels == 4)
+		attrs[1] = ALC_QUAD_SOFT;
+	else if(audio.sdl.obtained.channels == 6)
+		attrs[1] = ALC_5POINT1_SOFT;
+	else if(audio.sdl.obtained.channels == 7)
+		attrs[1] = ALC_6POINT1_SOFT;
+	else if(audio.sdl.obtained.channels == 8)
+		attrs[1] = ALC_7POINT1_SOFT;
+	else
+	{
+		I_Error("OpenAL: Unhandled SDL channel count: %d\n", audio.sdl.obtained.channels);
+		return;
+	}
+
+	attrs[2] = ALC_FORMAT_TYPE_SOFT;
+	if(audio.sdl.obtained.format == SDL_AUDIO_U8)
+		attrs[3] = ALC_UNSIGNED_BYTE_SOFT;
+	else if(audio.sdl.obtained.format == SDL_AUDIO_S8)
+		attrs[3] = ALC_BYTE_SOFT;
+	else if(audio.sdl.obtained.format == SDL_AUDIO_S16)
+		attrs[3] = ALC_SHORT_SOFT;
+	else if(audio.sdl.obtained.format == SDL_AUDIO_S32)
+		attrs[3] = ALC_INT_SOFT;
+	else if(audio.sdl.obtained.format == SDL_AUDIO_F32)
+		attrs[3] = ALC_FLOAT_SOFT;
+	else
+	{
+		I_Error("OpenAL: Unhandled SDL format: 0x%04x\n", audio.sdl.obtained.format);
+		return;
+	}
+
+	attrs[4] = ALC_FREQUENCY;
+	attrs[5] = audio.sdl.obtained.freq;
+	attrs[6] = ALC_HRTF_SOFT;
+	attrs[7] = ALC_FALSE;
+	attrs[8] = ALC_OUTPUT_LIMITER_SOFT;
+	attrs[9] = ALC_FALSE;
+
+	attrs[10] = 0;
+
+	audio.sdl.FrameSize = audio.sdl.obtained.channels * (int)SDL_AUDIO_BITSIZE(audio.sdl.obtained.format) / 8;
+
+	audio.device = alcLoopbackOpenDeviceSOFT(NULL);
+	if (audio.device == NULL)
+	{
+		CONS_Alert(CONS_ERROR, "OpenAL: Can't open loopback device");
+		return;
+	}
+
+	if(alcIsRenderFormatSupportedSOFT(audio.device, attrs[5], attrs[1], attrs[3]) == ALC_FALSE)
+	{
+		I_Error("OpenAL: Render format not supported");
+		return;
+	}
 
 	audio.context = alcCreateContext(audio.device, attrs);
 	if (audio.context == NULL)
@@ -397,6 +524,8 @@ void I_StartupSound(void)
 	}
 
 	alcMakeContextCurrent(audio.context);
+
+	SDL_ResumeAudioStreamDevice(audio.sdl.stream);
 
 	const char *vendor = alGetString(AL_VENDOR);
 	const char *renderer = alGetString(AL_RENDERER);
@@ -420,57 +549,6 @@ void I_StartupSound(void)
 	{
 		I_ShutdownSound();
 		I_Error("OpenAL: Your OpenAL version does not seem to loopback.\n");
-	}
-
-#define LOAD_PROC(T, x)  ((x) = FUNCTION_CAST(T, alGetProcAddress(#x)))
-    LOAD_PROC(LPALGENEFFECTS, alGenEffects);
-    LOAD_PROC(LPALDELETEEFFECTS, alDeleteEffects);
-    LOAD_PROC(LPALISEFFECT, alIsEffect);
-    LOAD_PROC(LPALEFFECTI, alEffecti);
-    LOAD_PROC(LPALEFFECTIV, alEffectiv);
-    LOAD_PROC(LPALEFFECTF, alEffectf);
-    LOAD_PROC(LPALEFFECTFV, alEffectfv);
-    LOAD_PROC(LPALGETEFFECTI, alGetEffecti);
-    LOAD_PROC(LPALGETEFFECTIV, alGetEffectiv);
-    LOAD_PROC(LPALGETEFFECTF, alGetEffectf);
-    LOAD_PROC(LPALGETEFFECTFV, alGetEffectfv);
-
-    LOAD_PROC(LPALGENAUXILIARYEFFECTSLOTS, alGenAuxiliaryEffectSlots);
-    LOAD_PROC(LPALDELETEAUXILIARYEFFECTSLOTS, alDeleteAuxiliaryEffectSlots);
-    LOAD_PROC(LPALISAUXILIARYEFFECTSLOT, alIsAuxiliaryEffectSlot);
-    LOAD_PROC(LPALAUXILIARYEFFECTSLOTI, alAuxiliaryEffectSloti);
-    LOAD_PROC(LPALAUXILIARYEFFECTSLOTIV, alAuxiliaryEffectSlotiv);
-    LOAD_PROC(LPALAUXILIARYEFFECTSLOTF, alAuxiliaryEffectSlotf);
-    LOAD_PROC(LPALAUXILIARYEFFECTSLOTFV, alAuxiliaryEffectSlotfv);
-    LOAD_PROC(LPALGETAUXILIARYEFFECTSLOTI, alGetAuxiliaryEffectSloti);
-    LOAD_PROC(LPALGETAUXILIARYEFFECTSLOTIV, alGetAuxiliaryEffectSlotiv);
-    LOAD_PROC(LPALGETAUXILIARYEFFECTSLOTF, alGetAuxiliaryEffectSlotf);
-    LOAD_PROC(LPALGETAUXILIARYEFFECTSLOTFV, alGetAuxiliaryEffectSlotfv);
-	LOAD_PROC(LPALCLOOPBACKOPENDEVICESOFT, alcLoopbackOpenDeviceSOFT);
-	LOAD_PROC(LPALCRENDERSAMPLESSOFT, alcRenderSamplesSOFT);
-#undef LOAD_PROC
-
-	audio.loopbackdevice = alcLoopbackOpenDeviceSOFT(NULL);
-	if (audio.loopbackdevice == NULL)
-	{
-		CONS_Alert(CONS_ERROR, "OpenAL: Can't open audio loopback device");
-		return;
-	}
-
-	// loopback
-	ALCint loopbackattrs[] = {
-		ALC_FORMAT_TYPE_SOFT, ALC_FLOAT_SOFT,
-		ALC_FORMAT_CHANNELS_SOFT, ALC_STEREO_SOFT,
-		ALC_FREQUENCY, 48000,
-		0
-	};
-
-	audio.loopbackcontext = alcCreateContext(audio.loopbackdevice, loopbackattrs);
-	if (audio.loopbackcontext == NULL)
-	{
-		CONS_Alert(CONS_ERROR, "OpenAL: Can't create loopback context");
-		alcCloseDevice(audio.loopbackdevice);
-		return;
 	}
 
 	audio.globalefx.enabled = false;
@@ -524,11 +602,16 @@ void I_ShutdownSound(void)
 	}
 
 	// yay, the audio thread is dead! we can shut down now
+	SDL_PauseAudioStreamDevice(audio.sdl.stream);
+
+	if(audio.sdl.stream)
+		SDL_DestroyAudioStream(audio.sdl.stream);
+
 	alcMakeContextCurrent(NULL);
 	alcDestroyContext(audio.context);
 	alcCloseDevice(audio.device);
-	alcDestroyContext(audio.loopbackcontext);
-	alcCloseDevice(audio.loopbackdevice);
+
+	SDL_QuitSubSystem(SDL_INIT_AUDIO);
 
 #ifdef HAVE_GME
 	if (gme)
@@ -560,7 +643,6 @@ static dboolean I_UpdateMusicVolume(void)
 
 // Thank you random stack overflow user (second post)!
 // https://stackoverflow.com/questions/10160401/openal-get-the-current-playing-position-of-a-source
-
 static float SamplesToSeconds(sf_count_t samples, int sampleRate) {
 	return (float)samples / sampleRate;
 }
