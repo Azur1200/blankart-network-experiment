@@ -79,18 +79,16 @@ public:
 		std::optional<Video> video;
 	};
 
-	// TODO: remove once hwr2 twodee is finished
 	struct StagingVideoFrame
 	{
 		using instance_t = std::unique_ptr<StagingVideoFrame>;
 
-		std::array<RGBA_t, 256> palette;
 		std::vector<uint8_t> screen;
 		uint32_t width, height;
-		dboolean indexed;
+		uint8_t *linear;
 		int pts;
 
-		StagingVideoFrame(uint32_t width_, uint32_t height_, dboolean indexed_, int pts_) :
+		StagingVideoFrame(uint32_t width_, uint32_t height_, uint8_t * llinear,  int pts_) :
 			screen(width_ * height_ * 3), width(width_), height(height_), pts(pts_)
 		{
 		}
@@ -110,7 +108,7 @@ public:
 
 	// May return nullptr in case called between units of
 	// Config::frame_rate
-	StagingVideoFrame::instance_t new_staging_video_frame(uint32_t width, uint32_t height, dboolean indexed);
+	StagingVideoFrame::instance_t new_staging_video_frame(uint32_t width, uint32_t height);
 
 	void push_staging_video_frame(StagingVideoFrame::instance_t frame);
 

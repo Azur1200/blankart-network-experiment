@@ -239,7 +239,7 @@ void M_AVRecorder_CopySoftwareScreen(void)
 {
 	SRB2_ASSERT(g_av_recorder != nullptr);
 
-	auto frame = g_av_recorder->new_staging_video_frame(vid.width, vid.height, true);
+	auto frame = g_av_recorder->new_staging_video_frame(vid.width, vid.height);
 
 	if (!frame)
 	{
@@ -247,10 +247,24 @@ void M_AVRecorder_CopySoftwareScreen(void)
 	}
 
 	tcb::span<RGBA_t> pal(&pLocalPalette[std::max(st_palette, 0) * 256], 256);
-	tcb::span<uint8_t> scr(vid.screens[0], vid.width * vid.height);
+	uint8_t *screen = vid.screens[0];
+	tcb::span<uint8_t> linear((uint8_t *)malloc(3 * vid.width * vid.height), 3 * vid.width * vid.height);
 
-	std::copy(pal.begin(), pal.end(), frame->palette.begin());
-	std::copy(scr.begin(), scr.end(), frame->screen.begin());
+	// convert palette indexes to rgb8
+	for (int y = 0; y < vid.height; ++y)
+	{
+		for (int x = 0; x < vid.width; ++x)
+		{
+			int index = y * vid.width + x;
+			const RGBA_t &c = pal[screen[index]];
+
+			linear[index * 3] = c.s.red;
+			linear[index * 3 + 1] = c.s.green;
+			linear[index * 3 + 2] = c.s.blue;
+		}
+	}
+
+	std::copy(linear.begin(), linear.end(), frame->screen.begin());
 
 	g_av_recorder->push_staging_video_frame(std::move(frame));
 }
@@ -259,17 +273,19 @@ void M_AVRecorder_CopyOpenGLScreen(void)
 {
 	SRB2_ASSERT(g_av_recorder != nullptr);
 
-	auto frame = g_av_recorder->new_staging_video_frame(vid.width, vid.height, false);
+	auto frame = g_av_recorder->new_staging_video_frame(vid.width, vid.height);
 
 	if (!frame)
 	{
 		return;
 	}
 
-	tcb::span<const std::byte> linear = tcb::as_bytes(tcb::span(HWR_GetScreenshot(1), 3 * vid.width * vid.height));
+	uint8_t *linear = HWR_GetScreenshot(1);
+	tcb::span<const std::byte> data = tcb::as_bytes(tcb::span(linear, 3 * vid.width * vid.height));
 
-	auto linear_begin = reinterpret_cast<const uint8_t*>(linear.begin());
-	auto linear_end = reinterpret_cast<const uint8_t*>(linear.end());
-	std::copy(linear_begin, linear_end, frame->screen.begin());
+	auto data_begin = reinterpret_cast<const uint8_t *>(data.data());
+	auto data_end = reinterpret_cast<const uint8_t *>(data.data() + data.size_bytes());
+	std::copy(data_begin, data_end, frame->screen.begin());
 	g_av_recorder->push_staging_video_frame(std::move(frame));
+	//free(linear);
 }

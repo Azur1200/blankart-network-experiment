@@ -120,7 +120,7 @@ Impl::QueueState Impl::encode_queues()
 		}
 	};
 
-	auto encode_audio = [this](auto copy) { audio_encoder_->encode(copy); };
+	//auto encode_audio = [this](auto copy) { audio_encoder_->encode(copy); };
 	auto encode_video = [this](auto copy)
 	{
 		for (auto& p : copy)

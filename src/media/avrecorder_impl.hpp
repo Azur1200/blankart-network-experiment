@@ -151,7 +151,6 @@ private:
 
 	void container_dtor_handler(const MediaContainer& container) const;
 
-	// TODO: remove once hwr2 twodee is finished
 	VideoFrame::instance_t convert_staging_video_frame(const StagingVideoFrame& indexed);
 };
 

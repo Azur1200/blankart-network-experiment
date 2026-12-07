@@ -7,8 +7,6 @@
 // See the 'LICENSE' file for more details.
 //-----------------------------------------------------------------------------
 
-// TODO: remove this file once hwr2 twodee is finished
-
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -32,43 +30,25 @@ VideoFrame::instance_t Impl::convert_staging_video_frame(const StagingVideoFrame
 	const uint8_t* s = staging.screen.data();
 	uint8_t* p = buffer.plane.data();
 
-	if (!staging.indexed)
+	// Convert from RGB8 to RGBA8
+	for (int y = 0; y < frame->height(); ++y)
 	{
-		// Convert from RGB8 to RGBA8
-		for (int y = 0; y < frame->height(); ++y)
+		for (int x = 0; x < frame->width(); ++x)
 		{
-			for (int x = 0; x < frame->width(); ++x)
-			{
-				p[x * 4] = s[x * 3];
-				p[x * 4 + 1] = s[x * 3 + 1];
-				p[x * 4 + 2] = s[x * 3 + 2];
-				p[x * 4 + 3] = 255;
-			}
-
-			s += staging.width * 3;
-			p += buffer.row_stride;
+			p[x * 4] = s[x * 3];
+			p[x * 4 + 1] = s[x * 3 + 1];
+			p[x * 4 + 2] = s[x * 3 + 2];
+			p[x * 4 + 3] = 255;
 		}
-	}
-	else
-	{
-		for (int y = 0; y < frame->height(); ++y)
-		{
-			for (int x = 0; x < frame->width(); ++x)
-			{
-				const RGBA_t& c = staging.palette[s[x]];
 
-				reinterpret_cast<uint32_t*>(p)[x] = c.rgba;
-			}
-
-			s += staging.width;
-			p += buffer.row_stride;
-		}
+		s += staging.width * 3;
+		p += buffer.row_stride;
 	}
 
 	return frame;
 }
 
-AVRecorder::StagingVideoFrame::instance_t AVRecorder::new_staging_video_frame(uint32_t width, uint32_t height, dboolean indexed)
+AVRecorder::StagingVideoFrame::instance_t AVRecorder::new_staging_video_frame(uint32_t width, uint32_t height)
 {
 	std::optional<int> pts = impl_->advance_video_pts();
 
@@ -77,7 +57,7 @@ AVRecorder::StagingVideoFrame::instance_t AVRecorder::new_staging_video_frame(ui
 		return nullptr;
 	}
 
-	return std::make_unique<StagingVideoFrame>(width, height, indexed, *pts);
+	return std::make_unique<StagingVideoFrame>(width, height, nullptr, *pts);
 }
 
 void AVRecorder::push_staging_video_frame(StagingVideoFrame::instance_t frame)
