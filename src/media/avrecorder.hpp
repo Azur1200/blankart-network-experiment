@@ -85,10 +85,9 @@ public:
 
 		std::vector<uint8_t> screen;
 		uint32_t width, height;
-		uint8_t *linear;
 		int pts;
 
-		StagingVideoFrame(uint32_t width_, uint32_t height_, uint8_t * llinear,  int pts_) :
+		StagingVideoFrame(uint32_t width_, uint32_t height_,  int pts_) :
 			screen(width_ * height_ * 3), width(width_), height(height_), pts(pts_)
 		{
 		}

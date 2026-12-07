@@ -266,6 +266,7 @@ void M_AVRecorder_CopySoftwareScreen(void)
 
 	std::copy(linear.begin(), linear.end(), frame->screen.begin());
 
+	free(linear.data());
 	g_av_recorder->push_staging_video_frame(std::move(frame));
 }
 
@@ -287,5 +288,5 @@ void M_AVRecorder_CopyOpenGLScreen(void)
 	auto data_end = reinterpret_cast<const uint8_t *>(data.data() + data.size_bytes());
 	std::copy(data_begin, data_end, frame->screen.begin());
 	g_av_recorder->push_staging_video_frame(std::move(frame));
-	//free(linear);
+	//free(linear); // Allocated 'statically', no need to free now
 }

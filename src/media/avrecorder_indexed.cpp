@@ -57,7 +57,7 @@ AVRecorder::StagingVideoFrame::instance_t AVRecorder::new_staging_video_frame(ui
 		return nullptr;
 	}
 
-	return std::make_unique<StagingVideoFrame>(width, height, nullptr, *pts);
+	return std::make_unique<StagingVideoFrame>(width, height, *pts);
 }
 
 void AVRecorder::push_staging_video_frame(StagingVideoFrame::instance_t frame)
