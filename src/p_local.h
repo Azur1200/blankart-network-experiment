@@ -30,6 +30,7 @@ extern "C" {
 
 extern consvar_t cv_naturalcamera;
 extern consvar_t cv_lookbackinreplays;
+extern consvar_t cv_cameraslopetilt;
 
 #define FLOATSPEED (FRACUNIT*4)
 
@@ -614,6 +615,9 @@ extern struct minimapinfo
 void P_SpecialStageDamage(player_t *player, mobj_t *inflictor, mobj_t *source);
 dboolean P_DamageMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, int32_t damage, uint8_t damagetype);
 void P_KillMobj(mobj_t *target, mobj_t *inflictor, mobj_t *source, uint8_t damagetype);
+
+#define RING_LAYER_SIDE_SIZE (3)
+#define RING_LAYER_SIZE (RING_LAYER_SIDE_SIZE * 2)
 void P_PlayerRingBurst(player_t *player, int32_t num_rings); /// \todo better fit in p_user.c
 
 void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher, dboolean heightcheck);
