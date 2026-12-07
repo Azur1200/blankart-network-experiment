@@ -9687,10 +9687,15 @@ void P_LoadSoundsRange(uint16_t wadnum, uint16_t first, uint16_t num)
 	lumpinfo_t *lumpinfo = wadfiles[wadnum]->lumpinfo + first;
 	for (; num > 0; num--, lumpinfo++)
 	{
+		//todo: does this work properly with mixed-case file names?
+		uint32_t namehash = HASH32(lumpinfo->name + 2, 6);
 		// Let's check whether it's replacing an existing sound or it's a brand new one.
-		for (j = 1; j < NUMSFX; j++)
+		// normal sfx
+		for (j = 1; j < sfxfree; j++)
 		{
-			if (S_sfx[j].name && !strnicmp(S_sfx[j].name, lumpinfo->name + 2, 6))
+			if (S_sfx[j].namehash != namehash) continue;
+
+			if (fasticmp(S_sfx[j].name, lumpinfo->name + 2))
 			{
 				// the sound will be reloaded when needed,
 				// since sfx->data will be NULL
@@ -9698,7 +9703,24 @@ void P_LoadSoundsRange(uint16_t wadnum, uint16_t first, uint16_t num)
 
 				S_StopSounds();
 				I_FreeSfx(&S_sfx[j]);
-				break; // there shouldn't be two sounds with the same name, so stop looking
+				return; // there shouldn't be two sounds with the same name, so stop looking
+			}
+		}
+
+		// skin sfx
+		for (j = sfx_skinsoundslot0; j < skinsfxfree; j++)
+		{
+			if (S_sfx[j].namehash != namehash) continue;
+
+			if (fasticmp(S_sfx[j].name, lumpinfo->name + 2))
+			{
+				// the sound will be reloaded when needed,
+				// since sfx->data will be NULL
+				CONS_Debug(DBG_SETUP, "Sound %.8s replaced\n", lumpinfo->name);
+
+				S_StopSounds();
+				I_FreeSfx(&S_sfx[j]);
+				return; // there shouldn't be two sounds with the same name, so stop looking
 			}
 		}
 	}
@@ -9912,9 +9934,15 @@ static dboolean P_CheckSoundReplacements(char *name, size_t i)
 	{
 		if (name[1] == 'S')
 		{
-			for (i = 1; i < NUMSFX; i++)
+			//todo: does this work properly with mixed-case file names?
+			uint32_t namehash = HASH32(name + 2, 6);
+
+			// normal sfx
+			for (i = 1; i < sfxfree; i++)
 			{
-				if (S_sfx[i].name && !strnicmp(S_sfx[i].name, name + 2, 6))
+				if (S_sfx[i].namehash != namehash) continue;
+
+				if (fasticmp(S_sfx[i].name, name + 2))
 				{
 					// the sound will be reloaded when needed,
 					// since sfx->data will be NULL
@@ -9923,9 +9951,24 @@ static dboolean P_CheckSoundReplacements(char *name, size_t i)
 					S_StopSounds();
 					I_FreeSfx(&S_sfx[i]);
 
-					// Re-cache it
-					//if (S_PrecacheSound())
-						//S_sfx[j].data = I_GetSfx(&S_sfx[j]);
+					sreplaces++;
+					return true;
+				}
+			}
+
+			//skin sfx
+			for (i = sfx_skinsoundslot0; i < skinsfxfree; i++)
+			{
+				if (S_sfx[i].namehash != namehash) continue;
+
+				if (fasticmp(S_sfx[i].name, name + 2))
+				{
+					// the sound will be reloaded when needed,
+					// since sfx->data will be NULL
+					CONS_Debug(DBG_SETUP, "Sound %.8s replaced\n", name);
+
+					S_StopSounds();
+					I_FreeSfx(&S_sfx[i]);
 
 					sreplaces++;
 					return true;

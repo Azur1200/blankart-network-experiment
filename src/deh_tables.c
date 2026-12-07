@@ -379,7 +379,7 @@ const char *const PLAYERFLAG_LIST[] = {
 	"GODMODE",			 // Immortal.
 
 	"\x01",
-	"\x01",
+	"KILLBIND",			 // Successful respawn with the `respawn` command
 
 	// Look back VFX has been spawned
 	// TODO: Is there a better way to track this?
@@ -951,6 +951,7 @@ struct panel_func_s const PANEL_FUNCS[] = {
 	{ "VIEWSERVERPLAYERS", &MP_ViewServerPlayers },
 	{ "VIEWSERVERADDONS", &MP_ViewServerAddons },
 	{ "PREPADDONLIST", &MP_PrepAddonList },
+	{ "PREPLASTSERVERLIST", &MP_PrepLastServerList },
 	{ "STATSRECORDS", &MP_StatsRecords },
 	{ "STATSRECORDSBG", &MP_StatsRecordsBG },
 	{ "STATSPLAYTIME", &MP_StatsPlaytime },
@@ -970,6 +971,7 @@ struct panel_func_s const PANEL_FUNCS[] = {
 	{"TICKREPLAYHUTRANKINGS", &MP_TickReplayHutRankings},
 	{"TICKREPLAYHUTDEMOTITLE", &MP_TickReplayHutDemoTitle},
 	{"TICKOPTIONS", &MP_TickOptions},
+	{"TICKLASTSERVERLIST", &MP_TickLastServerList},
 
 	{ NULL, NULL }
 };
@@ -1938,6 +1940,7 @@ struct int_const_s const INT_CONST[] = {
 	//{"MAXBUBBLEHEALTH", MAXBUBBLEHEALTH},
 	//{"BUBBLEBUMPCHIP", BUBBLEBUMPCHIP},
 	//{"BUBBLEITMDAMAGE", BUBBLEITMDAMAGE},
+	{"MAXBUBBLEHEALTH_DEFAULT", MAXBUBBLEHEALTH_DEFAULT},
 	{"BUBBLEMINWEIGHT", BUBBLEMINWEIGHT},
 
 	// ring visual/audio stuff

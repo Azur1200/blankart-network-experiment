@@ -84,6 +84,7 @@ static void P_NukeAllPlayers(player_t *player);
 // Some people like the more limited camerea from V1 so why not.
 consvar_t cv_naturalcamera = CVAR_INIT ("naturalcamera", "Off", CV_SAVE, CV_OnOff, NULL);
 consvar_t cv_lookbackinreplays = CVAR_INIT ("lookbackinreplays", "Off", CV_SAVE, CV_OnOff, NULL);
+consvar_t cv_cameraslopetilt = CVAR_INIT ("cameraslopetilt", "1.5", CV_SAVE|CV_FLOAT, CV_Natural, NULL);
 
 //
 // Jingle stuff.
@@ -1691,11 +1692,16 @@ dboolean P_PlayerHitFloor(player_t *player, dboolean fromAir)
 		{
 			player->mo->momx = player->mo->momx/2;
 			player->mo->momy = player->mo->momy/2;
-							
+
+			S_StartSound(player->mo, sfx_s269);
+
+			// Can you even trigger this since braking gives forwardmove lmao
 			if (player->cmd.buttons & BT_BRAKE && !(player->cmd.forwardmove)) // FURTHER slowdown if you're braking.
 			{
 				player->mo->momx = player->mo->momx/2;
 				player->mo->momy = player->mo->momy/2;
+
+				S_StartSound(player->mo, sfx_s1a7);
 			}
 		}
 
@@ -3089,7 +3095,7 @@ consvar_t cv_cam_rotate[MAXSPLITSCREENPLAYERS] = {
 	CVAR_INIT ("cam4_rotate", "0", CV_CALL|CV_NOINIT, CV_CamRotate, CV_CamRotate4_OnChange)
 };
 
-consvar_t cv_tilting = CVAR_INIT ("tilting", "On", CV_SAVE, CV_OnOff, NULL);
+consvar_t cv_tilting = CVAR_INIT ("tilting", "Off", CV_SAVE, CV_OnOff, NULL);
 
 consvar_t cv_actionmovie = CVAR_INIT ("actionmovie", "On", CV_SAVE, CV_OnOff, NULL);
 
@@ -3396,7 +3402,7 @@ dboolean P_MoveChaseCamera(player_t *player, camera_t *thiscam, dboolean resetca
 
 	if (P_IsMachineLocalPlayer(player) || (demo.playback && cv_lookbackinreplays.value))
 		lookback = (!menustack[0] && !chat_on && G_PlayerInputDown(num, gc_lookback, false, DEADZONE_BUTTON));
-	else
+	else if (!thiscam->freecam)
 		lookback = player->cmd.buttons & BT_LOOKBACK;
 
 	camspeed = cv_cam_speed[num].value;
@@ -3603,7 +3609,8 @@ dboolean P_MoveChaseCamera(player_t *player, camera_t *thiscam, dboolean resetca
 
 	if (mo->standingslope)
 	{
-		pitch = (angle_t)FixedMul(P_ReturnThrustX(mo, thiscam->angle - mo->standingslope->xydirection, FRACUNIT), (fixed_t)mo->standingslope->zangle);
+		pitch = (angle_t)FixedMul(P_ReturnThrustX(mo, thiscam->angle - mo->standingslope->xydirection, cv_cameraslopetilt.value), (fixed_t)mo->standingslope->zangle);
+
 		if (mo->eflags & MFE_VERTICALFLIP)
 		{
 			if (pitch >= ANGLE_180)
@@ -3615,6 +3622,7 @@ dboolean P_MoveChaseCamera(player_t *player, camera_t *thiscam, dboolean resetca
 				pitch = 0;
 		}
 	}
+
 	pitch = thiscam->pitch + (angle_t)FixedMul(pitch - thiscam->pitch, camspeed/4);
 
 #ifdef HWRENDER
@@ -4313,6 +4321,9 @@ void P_PlayerThink(player_t *player)
 		CONS_Debug(DBG_GAMELOGIC, "P_PlayerThink: Player %s in PST_LIVE with 0 health. (\"Zombie bug\")\n", sizeu1(playeri));
 		player->playerstate = PST_DEAD;
 	}
+
+	if (player->spectator)
+		player->pflags &= ~(PF_KILLBIND); // Remove "KILLBIND" if we're spectating!
 
 	player->old_drawangle = player->drawangle;
 

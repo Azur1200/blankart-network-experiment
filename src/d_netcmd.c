@@ -468,7 +468,6 @@ consvar_t cv_controllerscale[MAXSPLITSCREENPLAYERS] = { //Alam: Dummy for save
 #endif
 
 // SRB2kart
-consvar_t cv_lastserver = CVAR_INIT ("lastserver", "", CV_SAVE, NULL, NULL);
 static CV_PossibleValue_t kartminimap_cons_t[] = {{0, "MIN"}, {10, "MAX"}, {0, NULL}};
 consvar_t cv_kartminimap = CVAR_INIT ("kartminimap", "4", CV_SAVE, kartminimap_cons_t, NULL);
 consvar_t cv_kartcheck = CVAR_INIT ("kartcheck", "Yes", CV_SAVE, CV_YesNo, NULL);
@@ -694,7 +693,7 @@ consvar_t cv_kartbumpspark = CVAR_INIT("kartbumpspark",
 
 consvar_t cv_kartbumpspring = CVAR_INIT ("kartbumpspring", "Yes", CV_NETVAR, CV_YesNo, NULL);
 
-consvar_t cv_kartexplosion_limitlifetime = CVAR_INIT ("kartexplosion_limitlifetime", "Off", CV_NETVAR, CV_OnOff, NULL);
+consvar_t cv_kartexplosion_limitlifetime = CVAR_INIT ("kartexplosion_limitlifetime", "On", CV_NETVAR, CV_OnOff, NULL);
 consvar_t cv_kartexplosion_limitlifetime_cap = CVAR_INIT ("kartexplosion_limitlifetime_cap", "12", CV_NETVAR, CV_Natural, NULL);
 
 consvar_t cv_kartslipdash = CVAR_INIT ("kartslipdash", "No", CV_NETVAR|CV_CALL|CV_NOINIT|CV_GUARD, CV_YesNo, KartSlipdash_OnChange);
@@ -878,6 +877,9 @@ consvar_t cv_kartsmonitor_decaytime = CVAR_INIT ("smonitor_decaytime", "2", CV_N
 
 consvar_t cv_kartsmonitor_intangible = CVAR_INIT ("smonitor_intangible", "On", CV_NETVAR|CV_CHEAT|CV_GUARD, CV_OnOff, NULL);
 
+static CV_PossibleValue_t bubble_health_cons_t[] = {{12, "MIN"}, {255, "MAX"}, {0, NULL}};
+consvar_t cv_kartbubble_health = CVAR_INIT ("kartbubble_health", "51", CV_NETVAR|CV_CHEAT|CV_GUARD, bubble_health_cons_t, NULL);
+
 // opinionated stuff for testing balance tweaks on the shields
 consvar_t cv_kartbubble_defense_canidle = CVAR_INIT ("kartbubble_defense_canidle", "On", CV_NETVAR, CV_OnOff, NULL);
 static CV_PossibleValue_t bubble_defense_damagerate_cons_t[] = {{0, "MIN"}, {FRACUNIT, "MAX"}, {0, NULL}};
@@ -886,6 +888,7 @@ consvar_t cv_kartbubble_boost_allow = CVAR_INIT ("kartbubble_boost_allow", "On",
 consvar_t cv_kartbubble_boost_offroadignore = CVAR_INIT ("kartbubble_boost_offroadignore", "On", CV_NETVAR, CV_OnOff, NULL);
 consvar_t cv_kartbubble_pierceshield = CVAR_INIT ("kartbubble_pierceshield", "On", CV_NETVAR, CV_OnOff, NULL);
 consvar_t cv_kartbubble_killonreflect = CVAR_INIT ("kartbubble_killonreflect", "On", CV_NETVAR, CV_OnOff, NULL);
+consvar_t cv_kartbubble_pvp = CVAR_INIT ("kartbubble_pvp", "None", CV_NETVAR, playerbump_cons_t, NULL);
 
 consvar_t cv_kartflame_fastfuel = CVAR_INIT ("kartflame_fastfuel", "On", CV_NETVAR, CV_OnOff, NULL);
 consvar_t cv_kartflame_offroadburn = CVAR_INIT ("kartflame_offroadburn", "On", CV_NETVAR, CV_OnOff, NULL);
@@ -1117,6 +1120,8 @@ consvar_t cv_neospringrightz = CVAR_INIT ("srz", "0", 0, CV_Signed, NULL);
 
 // NOTE: this should be in hw_main.c, but we can't put it there as it breaks dedicated build
 consvar_t cv_glallowshaders = CVAR_INIT ("gr_allowclientshaders", "On", CV_NETVAR, CV_OnOff, NULL);
+
+consvar_t cv_randomizeplayerstarts = CVAR_INIT ("randomizeplayerstarts", "Off", CV_NETVAR, CV_OnOff, NULL);
 
 char timedemo_name[256];
 dboolean timedemo_csv;
@@ -1370,6 +1375,7 @@ void D_RegisterServerCommands(void)
 	CV_RegisterVar(&cv_forceskin);
 	CV_RegisterVar(&cv_downloading);
 	CV_RegisterVar(&cv_votemaxrows);
+	CV_RegisterVar(&cv_randomizeplayerstarts);
 
 	CV_RegisterVar(&cv_rngpeek);
 
@@ -1594,6 +1600,7 @@ void D_RegisterClientCommands(void)
 	// GIF variables
 	CV_RegisterVar(&cv_gif_optimize);
 	CV_RegisterVar(&cv_gif_downscale);
+	CV_RegisterVar(&cv_gif_downscale_div);
 	CV_RegisterVar(&cv_gif_dynamicdelay);
 	CV_RegisterVar(&cv_gif_localcolortable);
 
@@ -1801,9 +1808,6 @@ void D_RegisterClientCommands(void)
 	CV_RegisterVar(&cv_ps_samplesize);
 	CV_RegisterVar(&cv_ps_descriptor);
 	CV_RegisterVar(&cv_lua_profile);
-
-	//Value used to store last server player has joined
-	CV_RegisterVar(&cv_lastserver);
 
 	CV_RegisterVar(&cv_laglesscam);
 
@@ -3348,6 +3352,7 @@ void D_Cheat(int32_t playernum, int32_t cheat, ...)
 
 		case CHEAT_GIVEITEM:
 			COPY(WRITEINT8, int);
+			COPY(WRITEUINT8, unsigned int);
 			COPY(WRITEUINT8, unsigned int);
 			break;
 
@@ -5135,7 +5140,14 @@ static void Got_Respawn(uint8_t **cp, int32_t playernum)
 		if (!P_IsObjectOnGround(players[respawnplayer].mo))
 			return;
 
-		P_DamageMobj(players[respawnplayer].mo, NULL, NULL, 1, DMG_INSTAKILL);
+		if (LUA_HookPlayerKillbind(&players[respawnplayer]))
+		{
+			// If Lua lets us, kill the player!
+			P_DamageMobj(players[respawnplayer].mo, NULL, NULL, 1, DMG_INSTAKILL);
+			players[respawnplayer].pflags |= PF_KILLBIND;
+		}
+
+		// Set the demo data regardless
 		demo_extradata[respawnplayer] |= DXD_RESPAWN;
 	}
 }
@@ -5209,9 +5221,9 @@ static void Got_Clearscores(uint8_t **cp, int32_t playernum)
 
 static void Command_ScoreboardAdd(void)
 {
-	if (!server)
+	if (!server && !IsPlayerAdmin(consoleplayer))
 	{
-		CONS_Printf(M_GetText("Only the server can use this.\n"));
+		CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
 		return;
 	}
 
@@ -5266,21 +5278,21 @@ static void Command_ScoreboardAdd(void)
 			CONS_Printf(M_GetText("Scoreboard text line has been added.\n"));
 		}
 
-		ServerInfoUpdateSend();
+		ServerInfoUpdateAll();
 		Z_Free(finalstring);
 	}
 }
 
 static void Command_ScoreboardClear(void)
 {
-	if (!server)
+	if (!server && !IsPlayerAdmin(consoleplayer))
 	{
-		CONS_Printf(M_GetText("Only the server can use this.\n"));
+		CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
 		return;
 	}
 
 	memset(&connectedserverdescription, 0, sizeof(connectedserverdescription));
-	ServerInfoUpdateSend();
+	ServerInfoUpdateAll();
 	CONS_Printf(M_GetText("Scoreboard text have been reset by the server.\n"));
 }
 
@@ -6150,11 +6162,9 @@ static void Command_MotD_f(void)
 		return;
 	}
 
-	// TODO: make PT_ServerInfoUpdate support external admin players.
-	if (!(server /*|| (IsPlayerAdmin(consoleplayer))*/))
+	if (!(server || (IsPlayerAdmin(consoleplayer))))
 	{
-		//CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
-		CONS_Printf(M_GetText("Only the server can use this.\n"));
+		CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
 		return;
 	}
 
@@ -6184,7 +6194,7 @@ static void Command_MotD_f(void)
 	}
 
 	strcpy(connectedservermotd, mymotd);
-	ServerInfoUpdateSend();
+	ServerInfoUpdateAll();
 	CONS_Printf(M_GetText("Message of the day set.\n"));
 
 	Z_Free(mymotd);
@@ -7823,16 +7833,25 @@ static void Got_Cheat(uint8_t **cp, int32_t playernum)
 		case CHEAT_GIVEITEM: {
 			uint8_t item = READUINT8(*cp);
 			uint8_t amt = READUINT8(*cp);
+			uint8_t sub = READUINT8(*cp);
 
 			item = min(item, numkartitems - 1);
+			
+			if (sub != 0 && (player->itemtype || player->itemroulette))
+			{
+				player->subitemtype = item;
+				player->subitemamount = amt;
+			}
+			else
+			{
+				K_StripItems(player);
 
-			K_StripItems(player);
+				// Cancel roulette if rolling
+				player->itemroulette = 0;
 
-			// Cancel roulette if rolling
-			player->itemroulette = 0;
-
-			player->itemtype = item;
-			player->itemamount = amt;
+				player->itemtype = item;
+				player->itemamount = amt;
+			}
 
 			if (amt == 0)
 			{
@@ -8307,7 +8326,9 @@ static void Command_KartGiveItem_f(void)
 
 	int           ac;
 	const char *name;
+	const char *sub = NULL;
 	int32_t       item;
+	uint8_t trysub = 0;
 
 	int i;
 
@@ -8315,7 +8336,7 @@ static void Command_KartGiveItem_f(void)
 	if (ac < 2)
 	{
 		CONS_Printf(
-			"give <item> [amount]: Give yourself an item\n"
+			"give <item> [amount] [sub]: Give yourself an item\n"
 		);
 	}
 	else
@@ -8355,8 +8376,17 @@ static void Command_KartGiveItem_f(void)
 				amt = atoi(COM_Argv(2));
 			else
 				amt = (item != KITEM_NONE);/* default to one quantity, or zero, if KITEM_NONE */
+			
+			if (ac > 3)
+			{
+				sub = COM_Argv(3);
+				if (sub != NULL)
+				{
+					trysub = 1;
+				}
+			}
 
-			D_Cheat(localplayer, CHEAT_GIVEITEM, item, amt);
+			D_Cheat(localplayer, CHEAT_GIVEITEM, item, amt, trysub);
 		}
 		else
 		{

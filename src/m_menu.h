@@ -4,7 +4,7 @@
 // Copyright (C) 1998-2000 by DooM Legacy Team.
 // Copyright (C) 2011-2016 by Matthew "Kaito Sinclaire" Walsh.
 // Copyright (C) 1999-2025 by Sonic Team Junior.
-// Copyright (C) 2026 by Team BlanKart.
+// Copyright (C) 2026 by BlanKart Team.
 //
 // This program is free software distributed under the
 // terms of the GNU General Public License, version 2.
@@ -225,8 +225,8 @@ extern messagebox_t messageboxqueue[NUMMENULEVELS];
 #define MB_NONE (messagebox_callback){0}
 
 const char *M_ButtonName(uint8_t p, gamecontrols_e gc, dboolean forcekeyboard);
-char *M_MessageConfirmText(dboolean gamequit, dboolean forcekeyboard);
-char *M_MessageCancelText(dboolean gamequit, dboolean forcekeyboard);
+char *M_MessageConfirmText(dboolean gamequit);
+char *M_MessageCancelText(dboolean gamequit);
 
 void M_MessageboxClose(dboolean clearstack);
 
@@ -478,7 +478,7 @@ MP_PrepReplayList, MP_ReplayHutStart, MP_VideoModeList, MP_MultiplayerPause,
 MP_PlayerSplitscreen, MP_SetupJoystick, MP_PrepareLevelPlatter, MP_LevelPlatterOptions,
 MP_TimeAttackMenu, MP_TimeAttackPresets, MP_SetupViewServer, MP_ViewServerPlayers,
 MP_ViewServerAddons, MP_PrepAddonList, MP_StatsRecords, MP_StatsRecordsBG,
-MP_StatsPlaytime, MP_StatsExtra, MP_UnlockablesChecklist
+MP_StatsPlaytime, MP_StatsExtra, MP_UnlockablesChecklist, MP_PrepLastServerList
 ;
 int32_t MR_Addons(int32_t choice);
 int32_t MR_QuitAddons(int32_t choice);
@@ -597,6 +597,8 @@ void MP_TickReplayHutRankings(menupanelinst_t *pi);
 void MP_TickReplayHutDemoTitle(menupanelinst_t *pi);
 
 void MP_TickOptions(menupanelinst_t *pi);
+
+void MP_TickLastServerList(menupanelinst_t *pi);
 
 // Maybe this goes here????? Who knows.
 dboolean M_MouseNeeded(void);

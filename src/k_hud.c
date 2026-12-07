@@ -399,6 +399,18 @@ void K_RegisterKartHUDStuff(void)
 	CV_RegisterVar(&cv_hudfeed_enabled);
 	CV_RegisterVar(&cv_hudfeed_show_grades);
 	CV_RegisterVar(&cv_hudfeed_position);
+	CV_RegisterVar(&cv_hudfeed_displaytime);
+	CV_RegisterVar(&cv_hudfeed_fadetime);
+	CV_RegisterVar(&cv_hudfeed_shifttime);
+	CV_RegisterVar(&cv_hudfeed_fadeinstart);
+	CV_RegisterVar(&cv_hudfeed_fadeoutstart);
+	CV_RegisterVar(&cv_hudfeed_spacingy);
+	CV_RegisterVar(&cv_hudfeed_maxupdates);
+	CV_RegisterVar(&cv_hudfeed_scale);
+	CV_RegisterVar(&cv_hudfeed_itemscale);
+	CV_RegisterVar(&cv_hudfeed_xoffset);
+	CV_RegisterVar(&cv_hudfeed_yoffset);
+	CV_RegisterVar(&cv_hudfeed_background);
 	RR_FeedCom();
 }
 
@@ -2168,9 +2180,11 @@ static void K_drawKartItem(void)
 				   info.hudScale);
 	}
 
-	// draw the item reserve
+	// draw the sub item
 	if (stplyr->subitemtype && stplyr->subitemamount > 0)
 	{
+		fixed_t subscale = tiny ? abs(info.hudScale>>1) : abs(info.hudScale);
+
 		localpatch = K_GetCachedItemPatch(stplyr->subitemtype, true, stplyr->subitemamount);
 
 		if (localpatch == NULL)
@@ -2185,22 +2199,20 @@ static void K_drawKartItem(void)
 			colmap = NULL;
 		}
 		
-		fx = (fx<<FRACBITS) + ((tiny ? 16 : 34) * (flipamount ? -info.hudScale : info.hudScale));
-		fy = (fy<<FRACBITS) + ((tiny ? -10 : -7) * info.hudScale);
-		if (!tiny)
-		{
-			dark = K_GetItemFlags(stplyr->subitemtype) & KIF_DARKBG;
-			localbg = K_getItemBoxPatch(true, dark);
-			
-			V_DrawFixedPatch(fx, fy, info.hudScale, boxpatchflags, localbg, colormap);
-		}
+		fx = (fx<<FRACBITS) + ((tiny ? (flipamount ? -6 : 29) : 34) * info.hudScale);
+		fy = (fy<<FRACBITS) + ((tiny ? 12 : -7) * subscale);
+
+		dark = K_GetItemFlags(stplyr->subitemtype) & KIF_DARKBG;
+		localbg = K_getItemBoxPatch(true, dark);
 		
-		V_DrawFixedPatch(fx, fy, info.hudScale, localpatchflags, localpatch, colmap);
+		V_DrawFixedPatch(fx, fy, subscale, boxpatchflags, localbg, colormap);
+		
+		V_DrawFixedPatch(fx, fy, subscale, localpatchflags, localpatch, colmap);
 
 		// numbers
 		if (stplyr->subitemamount >= K_GetItemNumberDisplayMin(stplyr->subitemtype, true))
 		{
-			V_DrawPingNumScaled(fx + (26*(flipamount ? -info.hudScale : info.hudScale)), fy + (26*info.hudScale), info.hudScale, V_ALLOWLOWERCASE|V_HUDTRANS|fflags, stplyr->subitemamount, colmap);
+			V_DrawPingNumScaled(fx + ((flipamount ? 22 : 32) * subscale), fy + (26*subscale), abs(info.hudScale), V_HUDTRANS|fflags, stplyr->subitemamount, NULL);
 		}
 	}
 }
@@ -4826,7 +4838,7 @@ position_t K_GetKartObjectPosToMinimapPos(fixed_t objx, fixed_t objy)
 	return (position_t){amnumxpos, amnumypos};
 }
 
-static inline void K_drawKartMinimapIcon(fixed_t objx, fixed_t objy, int32_t hudx, int32_t hudy, int32_t flags, angle_t ang, patch_t *icon, uint8_t *colormap, vector2_t *origin)
+static inline void K_drawKartMinimapIcon(fixed_t objx, fixed_t objy, int32_t hudx, int32_t hudy, int32_t flags, angle_t ang, patch_t *icon, uint8_t *colormap, vector2_t *origin, dboolean isplayerdot)
 {
 	// amnum xpos & ypos are the icon's speed around the HUD.
 	// The number being divided by is for how fast it moves.
@@ -4853,7 +4865,7 @@ static inline void K_drawKartMinimapIcon(fixed_t objx, fixed_t objy, int32_t hud
 	}
 
 
-	if (!cv_showminimapangle.value && (icon == kp_minimapdot))
+	if (((!cv_showminimapangle.value) && (!isplayerdot)) && (icon == kp_minimapdot))
 		return;
 
 	if (cv_minihead.value)
@@ -4865,12 +4877,6 @@ static inline void K_drawKartMinimapIcon(fixed_t objx, fixed_t objy, int32_t hud
 	amypos = amnumpos.y + ((hudy + (minimapinfo.minimap_pic->height-h)/2)<<FRACBITS);
 
 	if (cv_minihead.value && (!(icon == kp_minimapdot)) && (!origin))
-	{
-		amxpos += 2 * FRACUNIT;
-		amypos += 2 * FRACUNIT;
-	}
-
-	if (cv_minihead.value && (icon == kp_wantedreticle))
 	{
 		amxpos += 2 * FRACUNIT;
 		amypos += 2 * FRACUNIT;
@@ -5238,7 +5244,7 @@ static void K_drawKartMinimap(void)
 			iconoffsets.x = widthhalf;
 			iconoffsets.y = heighthalf;
 
-			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, ghostPic, colormap, &iconoffsets);
+			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, ghostPic, colormap, &iconoffsets, true);
 			g = g->next;
 		}
 
@@ -5379,7 +5385,7 @@ static void K_drawKartMinimap(void)
 				interpx = R_InterpolateFixed(mobj->old_x, mobj->x);
 				interpy = R_InterpolateFixed(mobj->old_y, mobj->y);
 
-				K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, &iconoffsets);
+				K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, &iconoffsets, true);
 
 #ifdef ROTSPRITE
 				if ((players[i].smonitortimer) && (smntrgradient))
@@ -5434,7 +5440,8 @@ static void K_drawKartMinimap(void)
 										  rollangle,
 									      rotsparkle,
 									      colormap,
-									      &iconoffsets);
+									      &iconoffsets,
+									      false);
 						}
 					}
 				}
@@ -5457,7 +5464,7 @@ static void K_drawKartMinimap(void)
 					iconoffsets.x = widthhalf;
 					iconoffsets.y = heighthalf;
 
-					K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, kp_wantedreticle, NULL, &iconoffsets);
+					K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, kp_wantedreticle, NULL, &iconoffsets, false);
 				}
 			}
 		}
@@ -5516,7 +5523,7 @@ static void K_drawKartMinimap(void)
 		interpx = R_InterpolateFixed(mobj->old_x, mobj->x);
 		interpy = R_InterpolateFixed(mobj->old_y, mobj->y);
 
-		K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, NULL);
+		K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, NULL, false);
 	}
 
 	for (mobj = misccap; mobj; mobj = next)
@@ -5553,7 +5560,7 @@ static void K_drawKartMinimap(void)
 		interpx = R_InterpolateFixed(mobj->old_x, mobj->x);
 		interpy = R_InterpolateFixed(mobj->old_y, mobj->y);
 
-		K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, NULL);
+		K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, NULL, false);
 	}
 
 	// ...but first, any boss targets.
@@ -5582,7 +5589,7 @@ static void K_drawKartMinimap(void)
 			interpy = R_InterpolateFixed(bossinfo.weakspots[i].spot->old_y, bossinfo.weakspots[i].spot->y);
 
 			// temporary graphic?
-			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, kp_wantedreticle, colormap, NULL);
+			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, kp_wantedreticle, colormap, NULL, false);
 		}
 	}
 
@@ -5729,7 +5736,8 @@ static void K_drawKartMinimap(void)
 							0,
 							kp_minimapdot,
 							misccolormap,
-							NULL
+							NULL,
+							false
 					);
 				}
 				else if (cv_showminimapangle.value == 2)
@@ -5746,7 +5754,7 @@ static void K_drawKartMinimap(void)
 				}
 			}
 
-			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, &iconoffsets);
+			K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, rollangle, workingPic, colormap, &iconoffsets, true);
 
 #ifdef ROTSPRITE
 			if ((!nocontest) && (players[localplayers[i]].smonitortimer) && (smntrgradient))
@@ -5798,7 +5806,8 @@ static void K_drawKartMinimap(void)
 									rollangle,
 									rotsparkle,
 									colormap,
-									&iconoffsets);
+									&iconoffsets,
+									false);
 					}
 				}
 			}
@@ -5815,7 +5824,7 @@ static void K_drawKartMinimap(void)
 				iconoffsets.x = widthhalf;
 				iconoffsets.y = heighthalf;
 
-				K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, 0, kp_wantedreticle, NULL, &iconoffsets);
+				K_drawKartMinimapIcon(interpx, interpy, x, y, splitflags, 0, kp_wantedreticle, NULL, &iconoffsets, false);
 			}
 
 			K_drawKartMinimapNametag(interpx, interpy, x, y, splitflags, mobj->player);
@@ -6251,8 +6260,21 @@ static void K_drawInput(void)
 	const int32_t accent2 = splitflags | skincolors[hudcolor].ramp[9];
 	const uint8_t *hudcolormap = R_GetTranslationColormap(0, hudcolor, GTC_CACHE);
 
+	dboolean usingtilt = (stplyr->cmd.flags & TICCMD_USINGTILT);
+	dboolean excesstilt = (stplyr->cmd.flags & TICCMD_EXCESSTILT);
+	fixed_t tilt;
+	uint8_t *colormap;
+
 	if (r_splitscreen)
 		return;
+	
+	if (usingtilt)
+	{
+		if (demo.playback || !P_IsMachineLocalPlayer(stplyr))
+			tilt = -1;
+		else
+			tilt = G_GetGamepadGravity(stplyrnum).x;
+	}
 
 #define BUTTW 8
 #define BUTTH 11
@@ -6286,6 +6308,7 @@ static void K_drawInput(void)
 
 	if (cv_showinput.value > 1)
 	{
+		int16_t turning = encoremode ? -stplyr->cmd.turning : stplyr->cmd.turning;
 		int32_t joyx, joyxoffs, joyy, joyyoffs;
 		joyxoffs = -8, joyyoffs = -24;
 		joyx = x>>FRACBITS, joyy = y>>FRACBITS;
@@ -6302,40 +6325,49 @@ static void K_drawInput(void)
 			V_DrawFill(joyx+joyxoffs, joyy+joyyoffs+15, 16, 1, splitflags|31);
 		}
 
-		if (stplyr->cmd.turning || stplyr->cmd.throwdir)
+		if (cv_showinput.value == 2)
 		{
-			int16_t turning = encoremode ? -stplyr->cmd.turning : stplyr->cmd.turning;
-			if (cv_showinput.value == 2)
-			{
-				V_DrawFixedPatch((joyx+joyxoffs+3-turning/80)<<FRACBITS, (joyy+joyyoffs+2-stplyr->cmd.throwdir/80)<<FRACBITS, FRACUNIT, splitflags, joyknob, shadowcolormap);
-				V_DrawFixedPatch((joyx+joyxoffs+3-turning/64)<<FRACBITS, (joyy+joyyoffs+1-stplyr->cmd.throwdir/64)<<FRACBITS, FRACUNIT, splitflags, joyknob, hudcolormap);
-			}
-			else
-			{
-				// joystick hole
-				V_DrawFill(joyx+joyxoffs+5, joyy+joyyoffs+4, 6, 6, splitflags|accent1);
-				// joystick top and back
-				V_DrawFill(joyx+joyxoffs+3-turning/80,
-					joyy+joyyoffs+2-stplyr->cmd.throwdir/80,
-					10, 10, splitflags|31);
-				V_DrawFill(joyx+joyxoffs+3-turning/64,
-					joyy+joyyoffs+1-stplyr->cmd.throwdir/64,
-					10, 10, splitflags|accent1);
-			}
+			V_DrawFixedPatch(((joyx+joyxoffs+3)<<FRACBITS)-((turning<<FRACBITS)/80), ((joyy+joyyoffs+2)<<FRACBITS)-((stplyr->cmd.throwdir<<FRACBITS)/80), FRACUNIT, splitflags, joyknob, shadowcolormap);
+			V_DrawFixedPatch(((joyx+joyxoffs+3)<<FRACBITS)-((turning<<FRACBITS)/64), ((joyy+joyyoffs+1)<<FRACBITS)-((stplyr->cmd.throwdir<<FRACBITS)/64), FRACUNIT, splitflags, joyknob, hudcolormap);
 		}
 		else
 		{
-			if (cv_showinput.value == 2)
+			// joystick hole
+			if (stplyr->cmd.turning || stplyr->cmd.throwdir)
 			{
-				V_DrawFixedPatch((joyx+joyxoffs+3)<<FRACBITS, (joyy+joyyoffs+8)<<FRACBITS, FRACUNIT, splitflags, joyshadow, shadowcolormap);
-				V_DrawFixedPatch((joyx+joyxoffs+3)<<FRACBITS, (joyy+joyyoffs+1)<<FRACBITS, FRACUNIT, splitflags, joyknob, hudcolormap);
+				V_DrawFill(joyx+joyxoffs+5, joyy+joyyoffs+4, 6, 6, splitflags|accent1);
+			}
+			// joystick top and back
+			V_DrawFill(joyx+joyxoffs+3-turning/80,
+				joyy+joyyoffs+2-stplyr->cmd.throwdir/80,
+				10, 10, splitflags|31);
+			V_DrawFill(joyx+joyxoffs+3-turning/64,
+				joyy+joyyoffs+1-stplyr->cmd.throwdir/64,
+				10, 10, splitflags|accent1);
+		}
+
+		if (usingtilt)
+		{
+			angle_t rotate = 0;
+			fixed_t localx = 0, localy = 0;
+			
+			if (P_IsMachineLocalPlayer(stplyr) && !demo.playback)
+				rotate = FixedAngle(150 * abs(tilt));
+			else
+				rotate = FixedAngle(110 * FixedDiv(abs(turning), 1024) * intsign(turning));
+
+			localx = 12*FSIN(rotate) * intsign(tilt);
+			localy = ((cv_showinput.value == 2) ? 10 : 8)*FCOS(rotate);
+			splitflags |= (((leveltime % 3 == 0) && excesstilt) ? V_ADD|V_20TRANS : 0);
+
+			if (!K_GetHudColor())
+			{
+				V_DrawFixedPatch(((joyx+joyxoffs+5)<<FRACBITS) + localx, ((joyy+joyyoffs+4)<<FRACBITS) - localy, FRACUNIT, splitflags, kp_minimapdot, NULL);
 			}
 			else
 			{
-				V_DrawFill(joyx+joyxoffs+3, joyy+joyyoffs+11, 10, 1, splitflags|accent2);
-				V_DrawFill(joyx+joyxoffs+3,
-					joyy+joyyoffs+1,
-					10, 10,splitflags|accent1);
+				colormap = R_GetTranslationColormap(0, K_GetHudColor(), GTC_CACHE);
+				V_DrawFixedPatch(((joyx+joyxoffs+5)<<FRACBITS) + localx, ((joyy+joyyoffs+4)<<FRACBITS) - localy, FRACUNIT, splitflags, kp_minimapdot, colormap);
 			}
 		}
 	}
@@ -6346,7 +6378,6 @@ static void K_drawInput(void)
 
 		int16_t turning = encoremode ? -stplyr->cmd.turning : stplyr->cmd.turning;
 		angle_t rotate = FixedAngle(60 * FixedDiv(abs(turning), 1024) * intsign(turning));
-		uint8_t *colormap;
 
 		if (!K_GetHudColor())
 		{
@@ -6361,16 +6392,14 @@ static void K_drawInput(void)
 		}
 
 		// a la GT7
-		if (stplyr->cmd.flags & TICCMD_USINGTILT)
+		if (usingtilt)
 		{
-			fixed_t tilt = G_GetGamepadGravity(stplyrnum).x;
-			if (demo.playback || !P_IsMachineLocalPlayer(stplyr))
-				tilt = -1;
-			else
+			if (P_IsMachineLocalPlayer(stplyr) && !demo.playback)
 				rotate = FixedAngle(120 * abs(tilt));
+
 			x += 17*FSIN(rotate) * intsign(tilt);
 			y -= 17*FCOS(rotate);
-			splitflags |= (((leveltime % 3 == 0) && (stplyr->cmd.flags & TICCMD_EXCESSTILT)) ? V_ADD|V_20TRANS : 0);
+			splitflags |= (((leveltime % 3 == 0) && excesstilt) ? V_ADD|V_20TRANS : 0);
 
 			if (!K_GetHudColor())
 			{
@@ -7701,11 +7730,10 @@ void K_DrawDriftGauge(void)
 	// Actually have it enabled?
 	if (!cv_driftgauge.value)
 		return;
-	// Not in RA
-	if (modeattacking != ATTACKING_NONE)
-		return;
 	// Make sure we actually have one, lmao
 	if (stplyr->mo == NULL || P_MobjWasRemoved(stplyr->mo))
+		return;
+	if (camera[R_GetViewNumber()].freecam)
 		return;
 	// Check for chasecam
 	// TODO: Check for this better ffs

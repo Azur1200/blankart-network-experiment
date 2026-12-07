@@ -27,7 +27,7 @@
 #define MAXPACKETLENGTH 1673
 /// \def INETPACKETLENGTH
 ///  For use on the internet
-#define INETPACKETLENGTH 1450
+#define INETPACKETLENGTH 1024
 
 #define NO_BAN_TIME (time_t)(-1)
 
@@ -35,7 +35,7 @@
 extern "C" {
 #endif
 
-extern int16_t hardware_MAXPACKETLENGTH;
+extern int16_t hardware_maxpacketlength;
 extern int32_t net_bandwidth; // in byte/s
 
 struct doomcom_t

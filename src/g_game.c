@@ -1524,12 +1524,12 @@ static void G_DoCameraTurn(ticcmd_t *cmd, int32_t realtics, uint8_t ssplayer, pl
 {
 	uint8_t viewnum = G_PartyPosition(g_localplayers[ssplayer-1]);
 
-	if (player->mo)
+	if (player->mo && !(camera[viewnum].freecam))
 		cmd->angle = K_GetKartTurnValue(player, cmd->angle);
 
 	cmd->angle *= realtics;
 
-	if (P_CanPlayerTurn(player, cmd))
+	if (camera[viewnum].freecam || P_CanPlayerTurn(player, cmd))
 		localangle[viewnum] += (cmd->angle<<TICCMD_REDUCE);
 
 	cmd->angle = (int16_t)(localangle[viewnum] >> TICCMD_REDUCE);
@@ -3255,7 +3255,7 @@ void G_PlayerReborn(int32_t player, dboolean betweenmaps)
 	totalring = players[player].totalring;
 	xtralife = players[player].xtralife;
 
-	pflags = (players[player].pflags & (PF_WANTSTOJOIN|PF_KICKSTARTACCEL|PF_SHRINKME|PF_SHRINKACTIVE|PF_FLIPCAM));
+	pflags = (players[player].pflags & (PF_WANTSTOJOIN|PF_KICKSTARTACCEL|PF_SHRINKME|PF_SHRINKACTIVE|PF_FLIPCAM|PF_KILLBIND));
 
 	memcpy(&public_key, &players[player].public_key, sizeof(public_key));
 	strncpy(clan, players[player].clan, MAXCLANTAG);
@@ -3866,61 +3866,67 @@ mapthing_t *G_FindRaceStart(int32_t playernum)
 		if (!playeringame[playernum] || players[playernum].spectator)
 			return playerstarts[0]; // go to first spot if you're a spectator
 
-		for (i = 0; i < MAXPLAYERS; i++)
+		if (!cv_randomizeplayerstarts.value)
 		{
-			if (!playeringame[i] || players[i].spectator)
-				continue;
-			if (i == playernum)
-				continue;
-
-			if (players[i].score < players[playernum].score)
+			for (i = 0; i < MAXPLAYERS; i++)
 			{
-				uint8_t j;
-				uint8_t num = 0;
+				if (!playeringame[i] || players[i].spectator)
+					continue;
+				if (i == playernum)
+					continue;
 
-				for (j = 0; j < MAXPLAYERS; j++) // I hate similar loops inside loops... :<
+				if (players[i].score < players[playernum].score)
 				{
-					if (!playeringame[j] || players[j].spectator)
-						continue;
-					if (j == playernum)
-						continue;
-					if (j == i)
-						continue;
+					uint8_t j;
+					uint8_t num = 0;
 
-					if ((netgame || (demo.playback && demo.netgame)) && cv_kartusepwrlv.value)
+					for (j = 0; j < MAXPLAYERS; j++) // I hate similar loops inside loops... :<
 					{
-						if (clientpowerlevels[j][PWRLV_RACE] == clientpowerlevels[i][PWRLV_RACE])
-							num++;
+						if (!playeringame[j] || players[j].spectator)
+							continue;
+						if (j == playernum)
+							continue;
+						if (j == i)
+							continue;
+
+						if ((netgame || (demo.playback && demo.netgame)) && cv_kartusepwrlv.value)
+						{
+							if (clientpowerlevels[j][PWRLV_RACE] == clientpowerlevels[i][PWRLV_RACE])
+								num++;
+						}
+						else
+						{
+							if (players[j].score == players[i].score)
+								num++;
+						}
 					}
-					else
-					{
-						if (players[j].score == players[i].score)
-							num++;
-					}
+
+					if (num > 1) // found dupes
+						pos++;
 				}
-
-				if (num > 1) // found dupes
-					pos++;
-			}
-			else
-			{
-				if (i < playernum)
-					pos++;
 				else
 				{
-					if ((netgame || (demo.playback && demo.netgame)) && cv_kartusepwrlv.value)
-					{
-						if (clientpowerlevels[i][PWRLV_RACE] > clientpowerlevels[playernum][PWRLV_RACE])
-							pos++;
-					}
+					if (i < playernum)
+						pos++;
 					else
 					{
-						if (players[i].score > players[playernum].score)
-							pos++;
+						if ((netgame || (demo.playback && demo.netgame)) && cv_kartusepwrlv.value)
+						{
+							if (clientpowerlevels[i][PWRLV_RACE] > clientpowerlevels[playernum][PWRLV_RACE])
+								pos++;
+						}
+						else
+						{
+							if (players[i].score > players[playernum].score)
+								pos++;
+						}
 					}
 				}
 			}
 		}
+
+		if (cv_randomizeplayerstarts.value)
+			pos = P_RandomRange(PR_PLAYERSTARTS, 0, 31);
 
 		if (G_CheckSpot(playernum, playerstarts[pos % numcoopstarts]))
 			return playerstarts[pos % numcoopstarts];
@@ -6386,7 +6392,7 @@ void G_LoadGame(uint32_t slot, mapnum_t mapoverride)
 	{
 #ifdef SAVEGAME_OTHERVERSIONS
 		M_StartMessage2("Save Version Mismatch", M_GetText("Save game from different version.\nYou can load this savegame, but\nsaving afterwards will be disabled.\n\nDo you want to continue anyway?\n"),
-		               M_ForceLoadGameResponse, MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+		               M_ForceLoadGameResponse, MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 		//Freeing done by the callback function of the above message
 #else
 		M_ClearMenus(true); // so ESC backs out to title

@@ -8161,8 +8161,15 @@ static dboolean P_MobjDeadThink(mobj_t *mobj)
 		P_SetObjectMomZ(mobj, -2*FRACUNIT/3, true);
 	}
 	break;
-	case MT_ORBINAUT:
 	case MT_BANANA:
+		if (cv_bananthrowroll.value)
+		{
+			const angle_t speen = (angle_t)FixedMul(FixedDiv(abs(mobj->momz), 8 * mobj->scale), ANGLE_67h);
+			//mobj->angle -= speen;
+			mobj->rollangle += speen;
+		}
+		/* FALLTHRU */
+	case MT_ORBINAUT:
 	case MT_EGGMANITEM:
 	case MT_LANDMINE:
 	case MT_EGGMINE:
@@ -8388,6 +8395,7 @@ static void P_TrapBubbleThink(mobj_t* mobj)
 					}
 					break;
 				case S_TRAPBUBBLE_SPAWN:
+				{
 					const uint32_t flagsmask = ~FF_FRAMEMASK;
 					if (mobj->frame & FF_FRAMEMASK)
 					{
@@ -8402,6 +8410,7 @@ static void P_TrapBubbleThink(mobj_t* mobj)
 						mobj->target->renderflags = RF_DONTDRAW;
 					}
 					break;
+				}
 				default:
 					mobj->target->sprite = SPR_NULL;
 					mobj->target->renderflags = RF_DONTDRAW;
@@ -9240,8 +9249,19 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 			break;
 		}
 	case MT_EGGMANITEM:
-		/* FALLTHRU */
 	case MT_BANANA:
+	{
+		dboolean grounded = P_IsObjectOnGround(mobj);
+
+		// rotate thrown eggboxes and bananas mid air!
+		if (cv_bananthrowroll.value && !grounded)
+		{
+			// tilt n tumble
+			const angle_t speen = (angle_t)FixedMul(FixedDiv(abs(mobj->momz), 8 * mobj->scale), ANGLE_67h);
+			//mobj->angle += speen;
+			mobj->rollangle -= speen;
+		}
+
 		mobj->friction = ORIG_FRICTION/4;
 		P_MobjCheckWater(mobj);
 
@@ -9256,7 +9276,7 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 			}
 		}
 
-		if (P_IsObjectOnGround(mobj) && mobj->health > 1)
+		if (grounded && mobj->health > 1)
 		{
 			S_StartSound(mobj, mobj->info->activesound);
 			mobj->momx = mobj->momy = 0;
@@ -9268,6 +9288,7 @@ static dboolean P_MobjRegularThink(mobj_t *mobj)
 		if (mobj->threshold > 0)
 			mobj->threshold--;
 		break;
+	}
 	case MT_SPB:
 	case MT_BALLHOG:
 		{
@@ -12130,6 +12151,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 			Obj_SneakerPanelSpawnerSpawn(mobj);
 			break;
 		case MT_TRAPBUBBLE:
+		{
 			mobj_t *bubble_bg = P_SpawnMobjFromMobj(mobj, 0, 0, 0, MT_OVERLAY);
 
 			if (!P_MobjWasRemoved(bubble_bg))
@@ -12151,6 +12173,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type)
 				bubble_bg->momy = 0;
 				bubble_bg->momz = 0;
 			}
+		}
 		default:
 			break;
 	}
@@ -15440,8 +15463,9 @@ mobj_t *P_SPMAngle(mobj_t *source, mobjtype_t type, angle_t angle, uint8_t allow
 //
 void P_FlashPal(player_t *pl, uint16_t type, uint16_t duration)
 {
-	if (!pl)
+	if (!pl || cv_reducevfx.value) // no palette flashing with reducevfx
 		return;
+
 	pl->flashcount = duration;
 	pl->flashpal = type;
 }

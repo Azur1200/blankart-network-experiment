@@ -787,6 +787,8 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].airthrustdir);
 
 		SYNC(players[i].offroad);
+		SYNCBOOLEAN(players[i].applyoffroad);
+
 		SYNC(players[i].tiregrease);
 		SYNC(players[i].pogospring);
 		SYNC(players[i].brakestop);
@@ -884,6 +886,7 @@ static void P_NetSyncPlayers(savebuffer_t *save)
 		SYNC(players[i].floorboost);
 		SYNC(players[i].chaintimer);
 		SYNC(players[i].panelgraze);
+		SYNCBOOLEAN(players[i].dowaterrun);
 
 		SYNC(players[i].boostcharge);
 

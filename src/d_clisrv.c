@@ -352,7 +352,7 @@ static inline void *G_ScpyTiccmd(ticcmd_t* dest, void* src, const size_t n)
 // Some software don't support largest packet
 // (original sersetup, not exactely, but the probability of sending a packet
 // of 512 bytes is like 0.1)
-uint16_t software_MAXPACKETLENGTH = 0;
+uint16_t software_maxpacketlength = 0;
 
 /** Guesses the full value of a tic from its lowest byte, for a specific node
   *
@@ -1854,7 +1854,7 @@ static dboolean CL_FinishedFileList(void)
 		M_StartMessage2("Too many addons", M_GetText(
 			"You have too many addons loaded\n"
 			"to add ones the server is using.\n"
-			"Please restart SRB2Kart before connecting.\n\n"
+			"Please restart BlanKart before connecting.\n\n"
 		), MB_NONE, MM_NOTHING, "Press any key", NULL);
 		return false;
 	}
@@ -1867,7 +1867,7 @@ static dboolean CL_FinishedFileList(void)
 			"You have the wrong addons loaded.\n\n"
 			"To play on this server, restart\n"
 			"the game and don't load any addons.\n"
-			"SRB2Kart will automatically add\n"
+			"BlanKart will automatically add\n"
 			"everything you need when you join.\n\n"
 		), MB_NONE, MM_NOTHING, "Press any key", NULL);
 		return false;
@@ -1880,7 +1880,7 @@ static dboolean CL_FinishedFileList(void)
 				"This server is full!\n"
 				"\n"
 				"You may load server addons (if any), and wait for a slot.\n"
-			), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false, keyboardcontrolled), M_MessageCancelText(false, keyboardcontrolled));
+			), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 			cl_mode = CL_CONFIRMCONNECT;
 			ChangeServMusic(SERVMUS_2, true,true);
 		}
@@ -1939,11 +1939,11 @@ static dboolean CL_FinishedFileList(void)
 					"Download of %s additional content is required to join.\n"
 					"\n"
 					"You may download, load server addons, and wait for a slot.\n"
-				), downloadsize), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false, keyboardcontrolled), M_MessageCancelText(false, keyboardcontrolled));
+				), downloadsize), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 			else
 				M_StartMessage2("Downloading Content", va(M_GetText(
 					"Download of %s additional content is required to join.\n"
-				), downloadsize), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false, keyboardcontrolled), M_MessageCancelText(false, keyboardcontrolled));
+				), downloadsize), MB_ROUTINE(M_ConfirmConnect), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 
 			Z_Free(downloadsize);
 			cl_mode = CL_CONFIRMCONNECT;
@@ -2285,6 +2285,8 @@ static dboolean CL_ServerConnectionTicker(const char *tmpsave, tic_t *oldtic, ti
 			{
 				ev = &events[eventtail];
 
+				M_HandleDpadEvent(ev);
+
 				G_MapEventsToControls(ev);
 
 				if (ev->type == ev_keydown && ev->data1 > 0 && ev->data1 < NUMKEYS)
@@ -2348,6 +2350,8 @@ static dboolean CL_ServerConnectionTicker(const char *tmpsave, tic_t *oldtic, ti
 
 				if (!menustack[0] && fastcmp(curbgname, "SRB2KTTL"))
 					F_TitleBGScroll(5, menuanimtimer);
+				else if (!menustack[0] && fastcmp(curbgname, "BLANKTTL"))
+					F_BlanTitleBG(menuanimtimer, SKINCOLOR_ABYSS);
 				else if (!menustack[0])
 					F_SkyScroll(curbgxspeed, curbgyspeed, curbgname); // title sky
 			}
@@ -2474,6 +2478,36 @@ static void CL_ConnectToServer(void)
 	DEBFILE(va("Synchronisation Finished\n"));
 
 	displayplayers[0] = consoleplayer;
+
+	// At this point we've succesfully joined the server, if we joined by IP (ie: a valid joinedIP string), save it!
+
+	// No IP? Try to find it then!
+	if (I_GetNodeAddress && !joinedIP[0])
+	{
+		const char* address = I_GetNodeAddress(servernode);
+		strcpy(joinedIP, address);
+	}
+
+	if (joinedIP[0])	// false if we have "" which is \0
+	{
+		time_t t;
+		struct tm *tmp;
+		time(&t);
+		tmp = localtime(&t);
+
+		char date[256];
+		strftime(date, sizeof(date), "%Y/%m/%d %H:%M:%S", tmp);
+
+		if (*connectedservername)
+		{
+			M_AddToJoinedIPs(joinedIP, date, connectedservername);
+		}
+		else
+		{
+			M_AddToJoinedIPs(joinedIP, date, joinedIP);
+		}
+	}
+	joinedIP[0] = '\0';
 }
 
 static void Command_ShowBan(void) //Print out ban list
@@ -2759,6 +2793,9 @@ static void Command_ReloadBan(void)  //recheck ban.txt
 
 static void Command_connect(void)
 {
+	// By default, clear the saved address that we'd save after succesfully joining just to be sure:
+	joinedIP[0] = '\0';
+
 	if (COM_Argc() < 2 || *COM_Argv(1) == 0)
 	{
 		CONS_Printf(M_GetText(
@@ -2799,6 +2836,14 @@ static void Command_connect(void)
 	connectedtodedicated = false;
 
 	{
+
+		// quickly reconnect to the last joined server
+		if (!stricmp(COM_Argv(1), "last"))
+		{
+			COM_BufAddText(va("connect %s\n", joinedIPlist[0][0]));
+			return;
+		}
+
 		// used in menu to connect to a server in the list
 		if (netgame && fasticmp(COM_Argv(1), "node"))
 		{
@@ -2846,9 +2891,6 @@ static void Command_connect(void)
 			return;
 		}
 	}
-
-	if (I_GetNodeAddress)
-		CV_Set(&cv_lastserver, I_GetNodeAddress(servernode));
 
 	if (splitscreen != cv_splitplayers.value-1)
 	{
@@ -3017,6 +3059,7 @@ void CL_Reset(void)
 	}
 	D_CloseConnection(); // netgame = false
 	multiplayer = false;
+	joinedIP[0] = '\0';	// Make sure to empty this so that we don't save garbage when we start our own game. (because yes we use this for netgames too....)
 	servernode = 0;
 	server = true;
 	connectedtodedicated = false;
@@ -3852,7 +3895,7 @@ static void Joinable_OnChange(void)
 // called one time at init
 void D_ClientServerInit(void)
 {
-	DEBFILE(va("- - -== SRB2Kart v%d.%d "VERSIONSTRING" debugfile ==- - -\n",
+	DEBFILE(va("- - -== BlanKart v%d.%d "VERSIONSTRING" debugfile ==- - -\n",
 		VERSION, SUBVERSION));
 
 	COM_AddCommand("getplayernum", Command_GetPlayerNum);
@@ -4681,12 +4724,12 @@ static void HandleConnect(int8_t node)
 	else if (strncmp(netbuffer->u.clientcfg.application, SRB2APPLICATION,
 				sizeof netbuffer->u.clientcfg.application))
 	{
-		SV_SendRefuse(node, "Different SRB2Kart modifications\nare not compatible.");
+		SV_SendRefuse(node, "Different BlanKart modifications\nare not compatible.");
 	}
 	else if (netbuffer->u.clientcfg.version != VERSION
 		|| netbuffer->u.clientcfg.subversion != SUBVERSION)
 	{
-		SV_SendRefuse(node, va(M_GetText("Different SRB2Kart versions cannot\nplay a netgame!\n(server version %d.%d)"), VERSION, SUBVERSION));
+		SV_SendRefuse(node, va(M_GetText("Different BlanKart versions cannot\nplay a netgame!\n(server version %d.%d)"), VERSION, SUBVERSION));
 	}
 	else if (!cv_allownewplayer.value && node)
 	{
@@ -4808,7 +4851,6 @@ static void HandleConnect(int8_t node)
 				return; // restart the while
 			}
 
-			ServerInfoUpdateSend();
 			//if (gamestate != GS_LEVEL) // GS_INTERMISSION, etc?
 			//	SV_SendPlayerConfigs(node); // send bare minimum player info
 			G_SetGamestate(backupstate);
@@ -4825,6 +4867,9 @@ static void HandleConnect(int8_t node)
 				names[2], lastReceivedKey[node][2], names[3], lastReceivedKey[node][3]);
 			joindelay += cv_joindelay.value * TICRATE;
 			player_joining = true;
+
+			// Send node server info.
+			ServerInfoUpdateNode(node);
 		}
 	}
 }
@@ -4844,24 +4889,60 @@ static void HandleShutdown(int8_t node)
 	M_StartMessage2("Server Shutdown", M_GetText("Server has shutdown\n"), MB_NONE, MM_NOTHING, "Press any key", NULL);
 }
 
-void ServerInfoUpdateSend(void)
+void ServerInfoUpdateAll(void)
 {
 	uint32_t n;
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
-	for (n = 1; n < MAXNETNODES; n++)
+	// Allow server admins and servers to update server info.
+	if (consoleplayer != serverplayer && !IsPlayerAdmin(consoleplayer))
+		return;
+
+	if (consoleplayer != serverplayer && IsPlayerAdmin(consoleplayer))
 	{
-		if (!nodeingame[n])
-			continue;
+		strncpy(netbuffer->u.adminserverinfoupdate.servermotd, connectedservermotd, MAXSERVERMOTD);
+		strncpy(netbuffer->u.adminserverinfoupdate.serverdescription, connectedserverdescription, MAXSERVERDESCRIPTION);
 
-		strncpy(netbuffer->u.serverinfoupdate.servermotd, connectedservermotd, MAXSERVERMOTD);
-		CopyCaretColors(netbuffer->u.serverinfoupdate.servername, cv_servername.string, MAXSERVERNAME);
-		CopyCaretColors(netbuffer->u.serverinfoupdate.servercontact, cv_server_contact.string, MAXSERVERCONTACT);
-		strncpy(netbuffer->u.serverinfoupdate.serverdescription, connectedserverdescription, MAXSERVERDESCRIPTION);
-
-		netbuffer->packettype = PT_SERVERINFOUPDATE;
-		HSendPacket(n, true, 0, sizeof(netbuffer->u.serverinfoupdate));
+		netbuffer->packettype = PT_ADMINSERVERINFOUPDATE;
+		HSendPacket(servernode, true, 0, sizeof(netbuffer->u.adminserverinfoupdate));
 	}
+	else
+	{
+		for (n = 1; n < MAXNETNODES; n++)
+		{
+			if (!nodeingame[n])
+				continue;
+
+			strncpy(netbuffer->u.serverinfoupdate.servermotd, connectedservermotd, MAXSERVERMOTD);
+			CopyCaretColors(netbuffer->u.serverinfoupdate.servername, cv_servername.string, MAXSERVERNAME);
+			CopyCaretColors(netbuffer->u.serverinfoupdate.servercontact, cv_server_contact.string, MAXSERVERCONTACT);
+			strncpy(netbuffer->u.serverinfoupdate.serverdescription, connectedserverdescription, MAXSERVERDESCRIPTION);
+
+			netbuffer->packettype = PT_SERVERINFOUPDATE;
+			HSendPacket(n, true, 0, sizeof(netbuffer->u.serverinfoupdate));
+		}
+	}
+}
+
+// Admins never call this so don't use it in that context.
+void ServerInfoUpdateNode(int8_t node)
+{
+	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
+
+	// Allow server admins and servers to update server info.
+	if (consoleplayer != serverplayer)
+		return;
+
+	if (!nodeingame[node])
+		return;
+
+	strncpy(netbuffer->u.serverinfoupdate.servermotd, connectedservermotd, MAXSERVERMOTD);
+	CopyCaretColors(netbuffer->u.serverinfoupdate.servername, cv_servername.string, MAXSERVERNAME);
+	CopyCaretColors(netbuffer->u.serverinfoupdate.servercontact, cv_server_contact.string, MAXSERVERCONTACT);
+	strncpy(netbuffer->u.serverinfoupdate.serverdescription, connectedserverdescription, MAXSERVERDESCRIPTION);
+
+	netbuffer->packettype = PT_SERVERINFOUPDATE;
+	HSendPacket(node, true, 0, sizeof(netbuffer->u.serverinfoupdate));
 }
 
 static void PT_ServerInfoUpdate(int8_t node)
@@ -4878,6 +4959,28 @@ static void PT_ServerInfoUpdate(int8_t node)
 	CopyCaretColors(connectedservername, netbuffer->u.serverinfoupdate.servername, MAXSERVERNAME);
 	CopyCaretColors(connectedservercontact, netbuffer->u.serverinfoupdate.servercontact, MAXSERVERCONTACT);
 	strncpy(connectedserverdescription, netbuffer->u.serverinfoupdate.serverdescription, MAXSERVERDESCRIPTION);
+}
+
+static void PT_AdminServerInfoUpdate(int32_t netconsole)
+{
+	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
+
+	if (client)
+		return;
+
+	if (netconsole == -1)
+		return;
+
+	if (!IsPlayerAdmin(netconsole))
+		return;
+
+	if ((size_t)doomcom->datalength < sizeof(netbuffer->u.adminserverinfoupdate))/* ignore partial sends */
+		return;
+
+	strncpy(connectedservermotd, netbuffer->u.adminserverinfoupdate.servermotd, MAXSERVERMOTD);
+	strncpy(connectedserverdescription, netbuffer->u.adminserverinfoupdate.serverdescription, MAXSERVERDESCRIPTION);
+
+	ServerInfoUpdateAll();
 }
 
 /** Called when a PT_NODETIMEOUT packet is received
@@ -5484,7 +5587,7 @@ static void PT_TextCmd(int8_t node, int32_t netconsole)
 
 		// check if tic that we are making isn't too large else we cannot send it :(
 		// doomcom->numslots+1 "+1" since doomcom->numslots can change within this time and sent time
-		j = software_MAXPACKETLENGTH
+		j = software_maxpacketlength
 		- (incoming_size + 3 + BASESERVERTICSSIZE
 		+ (doomcom->numslots+1)*sizeof(ticcmd_t));
 
@@ -5518,6 +5621,8 @@ static void PT_Login(int8_t node)
 {
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
+	I_OutputMsg("got PT_Login packet\n");
+
 	if (client)
 	{
 		I_OutputMsg("[PT_Login] node isn't server!\n");
@@ -5531,6 +5636,9 @@ static void PT_Login(int8_t node)
 	adminsalt[node][8] = '\0'; // convenience
 	netbuffer->packettype = PT_LOGINCHALLENGE;
 	memcpy(netbuffer->u.salt, adminsalt[node], sizeof(adminsalt[node]));
+
+	I_OutputMsg("sending PT_LoginChallenge packet to node %d\n", node);
+
 	HSendPacket(node, true, 0, sizeof(adminsalt[node]));
 }
 
@@ -5539,6 +5647,9 @@ static void PT_LoginAuth(int8_t node, int32_t netconsole)
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 	uint8_t finalsha256[32];/* Well, it's the cool thing to do? */
 	uint32_t i;
+
+	I_OutputMsg("got PT_LoginAuth packet\n");
+
 	if (client)
 	{
 		I_OutputMsg("[PT_LoginAuth] node isn't server!\n");
@@ -5913,6 +6024,8 @@ static void PT_LoginChallenge(int8_t node)
 	char salt[9];
 	doomdata_t *netbuffer = DOOMCOM_DATA(doomcom);
 
+	I_OutputMsg("got PT_LoginChallenge packet\n");
+
 	if (node != servernode)
 	{
 		I_OutputMsg("[PT_LoginChallenge] node isn't server!\n");
@@ -5935,6 +6048,8 @@ static void PT_LoginChallenge(int8_t node)
 	D_SHA256PasswordPass((const uint8_t *)reqpass, strlen(reqpass), salt, netbuffer->u.sha256sum);
 	Z_Free(reqpass);
 	reqpass = NULL;
+
+	I_OutputMsg("sending PT_LoginAuth packet to server\n");
 
 	netbuffer->packettype = PT_LOGINAUTH;
 	HSendPacket(servernode, true, 0, sizeof(netbuffer->u.sha256sum));
@@ -6347,7 +6462,8 @@ static void HandlePacketFromPlayer(int8_t node)
 		case PT_FILEACK            : PT_FileAck            (node            ); break;
 		case PT_FILERECEIVED       : PT_FileReceived       (node            ); break;
 		case PT_LOGINCHALLENGE     : PT_LoginChallenge     (node            ); break;
-		case PT_SERVERINFOUPDATE   : PT_ServerInfoUpdate   (node            ); break;
+		case PT_SERVERINFOUPDATE   : PT_ServerInfoUpdate   (node); break;
+		case PT_ADMINSERVERINFOUPDATE   : PT_AdminServerInfoUpdate   (netconsole); break;
 		case PT_WILLRESENDGAMESTATE: PT_WillResendGamestate(node            ); break;
 		case PT_WILLDIAGNOSERNG    : PT_WillDiagnoseRNG    (node, netconsole); break;
 		case PT_SENDINGLUAFILE     : PT_SendingLuaFile     (node            ); break;
@@ -6930,7 +7046,7 @@ static void SV_SendTics(void)
 			packsize += sizeof (ticcmd_t) * doomcom->numslots;
 			packsize += TotalTextCmdPerTic(i);
 
-			if (packsize > software_MAXPACKETLENGTH)
+			if (packsize > software_maxpacketlength)
 			{
 				DEBFILE(va("packet too large (%s) at tic %d (should be from %d to %d)\n",
 						   sizeu1(packsize), i, realfirsttic, lasttictosend));
@@ -7067,8 +7183,6 @@ static void SV_Maketic(void)
 
 dboolean TryRunTics(tic_t realtics)
 {
-	dboolean ticking;
-
 	// the machine has lagged but it is not so bad
 	if (realtics > TICRATE/7) // FIXME: consistency failure!!
 	{
@@ -7123,91 +7237,75 @@ dboolean TryRunTics(tic_t realtics)
 	}
 #endif
 
-	ticking = neededtic > gametic;
-
-	if (ticking)
+	if (neededtic > gametic)
 	{
 		if (realtics)
 			hu_stopped = false;
-	}
 
-	if (player_joining)
-	{
-		if (realtics)
-			hu_stopped = true;
-		return false;
-	}
-
-	if (ticking)
-	{
+		// run the count * tics
+		while (neededtic > gametic)
 		{
+			dboolean dontRun = false;
+			dboolean update_stats = !(paused || P_AutoPause());
 
-			// run the count * tics
-			while (neededtic > gametic)
+			DEBFILE(va("============ Running tic %d (local %d)\n", gametic, localgametic));
+
+			if (update_stats)
 			{
-				dboolean dontRun = false;
+				ps_prevtictime.value.p = ps_tictime.value.p;
+				PS_START_TIMING(ps_tictime);
+			}
 
-				dboolean update_stats = !(paused || P_AutoPause());
+			dontRun = ExtraDataTicker();
 
-				DEBFILE(va("============ Running tic %d (local %d)\n", gametic, localgametic));
+			if (levelloading == false
+				|| gametic > levelstarttic + 5) // Don't lock-up if a malicious client is sending tons of netxcmds
+			{
+				// During level load, we want to pause
+				// execution until we've finished loading
+				// all of the netxcmds in our buffer.
+				dontRun = false;
+			}
 
-				if (update_stats)
+			if (dontRun == false)
+			{
+				if (levelloading == true)
 				{
-					ps_prevtictime.value.p = ps_tictime.value.p;
-					PS_START_TIMING(ps_tictime);
+					P_PostLoadLevel();
 				}
 
+				G_Ticker((gametic % NEWTICRATERATIO) == 0);
+			}
+			if (Playing() && netgame && (gametic % TICRATE == 0))
+			{
+				Schedule_Run();
+			}
 
-				dontRun = ExtraDataTicker();
+			gametic++;
+			Consistancy(&consistancy[gametic%BACKUPTICS], gametic%BACKUPTICS);
 
-				if (levelloading == false
-					|| gametic > levelstarttic + 5) // Don't lock-up if a malicious client is sending tons of netxcmds
-				{
-					// During level load, we want to pause
-					// execution until we've finished loading
-					// all of the netxcmds in our buffer.
-					dontRun = false;
-				}
+			if (update_stats)
+			{
+				PS_STOP_TIMING(ps_tictime);
+				PS_UpdateTickStats();
+			}
 
-				if (dontRun == false)
-				{
-					if (levelloading == true)
-					{
-						P_PostLoadLevel();
-					}
-
-					G_Ticker((gametic % NEWTICRATERATIO) == 0);
-				}
-				if (Playing() && netgame && (gametic % TICRATE == 0))
-				{
-					Schedule_Run();
-				}
-
-				gametic++;
-				Consistancy(&consistancy[gametic%BACKUPTICS], gametic%BACKUPTICS);
-
-				if (update_stats)
-				{
-					PS_STOP_TIMING(ps_tictime);
-					PS_UpdateTickStats();
-				}
-
-				// Leave a certain amount of tics present in the net buffer as long as we've ran at least one tic this frame.
-				if (client && gamestate == GS_LEVEL && leveltime > 1 && neededtic <= gametic + cv_netticbuffer.value)
-				{
-					break;
-				}
+			// Leave a certain amount of tics present in the net buffer as long as we've ran at least one tic this frame.
+			if (client && gamestate == GS_LEVEL && leveltime > 1 && neededtic <= gametic + cv_netticbuffer.value)
+			{
+				break;
 			}
 		}
+
+		return true;
 	}
 	else
 	{
 		if (realtics)
 			hu_stopped = true;
+
+		return false;
 	}
-
-
-	return ticking;
 }
 
 
@@ -7570,7 +7668,9 @@ static void RenewHolePunch(void)
 
 	if ((now - past) > 20)
 	{
-		I_NetRegisterHolePunch();
+		if (cv_rendezvousserver.string[0])
+			I_NetRegisterHolePunch();
+
 		past = now;
 	}
 }

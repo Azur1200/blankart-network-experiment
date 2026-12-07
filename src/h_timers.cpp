@@ -2,7 +2,7 @@
 //-----------------------------------------------------------------------------
 // Copyright (C) 2025 by haya3218.
 // Copyright (C) 2018-2024 by Kart Krew
-// Copyright (C) 2026 by Team Blankart.
+// Copyright (C) 2026 by BlanKart Team.
 //
 // This program is free software distributed under the
 // terms of the GNU General Public License, version 2.
@@ -275,9 +275,13 @@ static int32_t getLuaTimer(itimer_t *itimer)
 		return 0;
 	}
 
-	// TODO - print error if returned value isn't integer?
 	if (lua_isnumber(gL, -1))
 		itimer->timer = lua_tointeger(gL, -1);
+	else
+	{
+		CONS_Alert(CONS_ERROR, "Value returned from Lua timer function does not return a number.\n");
+		itimer->timer = 0;
+	}
 
 	lua_pop(gL, 3); // Pop function result, timers table and error handler
 
@@ -313,6 +317,12 @@ void K_DisplayItemTimers(void)
 	// I love and hate you C++
 	std::vector<itimer_t> timers =
 	{
+		{ // drift boost
+			"driftsparkboost",
+			stplyr->driftboost,
+			{qche("K_TISRK1"), qche("K_TISRK2")},
+			2,
+		},
 		{ // sneaker
 			"shoe",
 			stplyr->sneakertimer,
@@ -351,22 +361,10 @@ void K_DisplayItemTimers(void)
 			{qche("K_TIHYUD")},
 			1,
 		},
-		{ // drift boost
-			"driftsparkboost",
-			stplyr->driftboost,
-			{qche("K_TISRK1"), qche("K_TISRK2")},
-			2,
-		},
 		{ // start boost
 			"startboost",
 			stplyr->startboost,
 			{qche("K_TISTB")},
-			1,
-		},
-		{ // ring boost
-			"ringboost",
-			stplyr->ringboost,
-			{qche("K_TIRING")},
 			1,
 		},
 		{ // bubbleshield
@@ -395,6 +393,16 @@ void K_DisplayItemTimers(void)
 	// Sort them based on time
 	std::sort(timers.begin(), timers.end(), sorttimers);
 
+	// Display ringtimer on the right so it doesn't  keep moving around
+	timers.push_back(
+		{ // ring boost
+			"ringboost",
+			stplyr->ringboost,
+			{qche("K_TIRING")},
+			1,
+			TIMER_YELLOW
+		}
+	);
 	// Spinout and shrink are always last
 	timers.push_back(
 		{ // spinout
@@ -445,146 +453,145 @@ void K_DisplayItemTimers(void)
 	// insert unsortable timers
 	timers.insert(timers.end(), addTimers_unsorted.begin(), addTimers_unsorted.end());
 
-	if (!modeattacking) // "HOME" style, with icons at the bottom
-	{
-		int32_t itemx = 0, itemy = 0;
-		int32_t flags = 0;
-		int32_t step = 25;
-		int32_t offs = 0;
+	int32_t itemx = 0, itemy = 0;
+	int32_t flags = 0;
+	int32_t step = 25;
+	int32_t offs = 0;
 
-		drawinfo_t info;
-		K_getTimersDrawinfo(&info);
-		itemx = info.x;
-		itemy = info.y;
+	drawinfo_t info;
+	K_getTimersDrawinfo(&info);
+	itemx = info.x;
+	itemy = info.y;
+	flags = info.flags;
+
+	if (cv_itemtimers_mode.value == ITM_FOLLOW)
+		step = 10;
+
+	offs = -step;
+
+	for (itimer_t& t : timers)
+	{
+		int32_t timer = t.timer;
+		if (t.timer_func_ref != LUA_NOREF) timer = getLuaTimer(&t);
+		if (stplyr->deadtimer) continue;
+		if (timer > 0)
+			offs += step;
+	}
+
+	if (cv_itemtimers_mode.value == ITM_HUD)
+		itemx -= offs/2;
+
+	// draw relevant timers
+	for (itimer_t& t : timers)
+	{
+		if (t.timer <= 0) continue;
+		if (stplyr->deadtimer) continue;
+
+		int32_t timer = t.timer;
+		int32_t seconds = timer / TICRATE, _centiseconds = G_TicsToCentiseconds(timer);
+
+		const char* str = va("%d.%02d", seconds, _centiseconds);
+		if (seconds > 9) // exceeds 9 seconds?
+			str = va("%d.%01d", seconds, G_TicsToDeciseconds(timer));
+		if (seconds > 99) // exceeds 100 seconds?
+			str = va("%d", seconds);
+		int32_t animsize = t.patches.size();
+		int32_t patchnum = (leveltime % (t.anim_frames * animsize) / t.anim_frames);
+		uint8_t *cmap = NULL, *textcmap = NULL;
+		int32_t font = TINY_FONT;
+
 		flags = info.flags;
 
-		if (cv_itemtimers_mode.value == ITM_FOLLOW)
-			step = 10;
-
-		offs = -step;
-
-		for (itimer_t& t : timers)
+		if (fastcmp(t.name, "driftsparkboost"))
 		{
-			int32_t timer = t.timer;
-			if (t.timer_func_ref != LUA_NOREF) timer = getLuaTimer(&t);
-			if (stplyr->deadtimer) continue;
-			if (timer > 0)
-				offs += step;
+			if (timer > 85) // rainbow
+				cmap = R_GetTranslationColormap(TC_DEFAULT, (skincolornum_t)K_RainbowColor(leveltime), GTC_CACHE);
+			else if (timer > 50 && K_PurpleDriftActive()) // purple
+				cmap = R_GetTranslationColormap(TC_DEFAULT, SKINCOLOR_PURPLE, GTC_CACHE);
+			else if (timer > 25) // ketchup
+				cmap = R_GetTranslationColormap(TC_DEFAULT, SKINCOLOR_KETCHUP, GTC_CACHE);
+			else // blu
+				cmap = R_GetTranslationColormap(TC_DEFAULT, SKINCOLOR_SAPPHIRE, GTC_CACHE);
+			textcmap = cmap;
 		}
 
-		if (cv_itemtimers_mode.value == ITM_HUD)
-			itemx -= offs/2;
-
-		// draw relevant timers
-		for (itimer_t& t : timers)
+		if (t.flags & TIMER_COUNTER) // don't show up as time
 		{
-			if (t.timer <= 0) continue;
-			if (stplyr->deadtimer) continue;
-			int32_t timer = t.timer;
-			int32_t seconds = timer / TICRATE, _centiseconds = G_TicsToCentiseconds(timer);
-
-			const char* str = va("%d.%02d", seconds, _centiseconds);
-			if (seconds > 9) // exceeds 9 seconds?
-				str = va("%d.%01d", seconds, G_TicsToDeciseconds(timer));
-			if (seconds > 99) // exceeds 100 seconds?
-				str = va("%d", seconds);
-			int32_t animsize = t.patches.size();
-			int32_t patchnum = (leveltime % (t.anim_frames * animsize) / t.anim_frames);
-			uint8_t *cmap = NULL, *textcmap = NULL;
-			int32_t font = TINY_FONT;
-
-			if (fastcmp(t.name, "driftsparkboost"))
-			{
-				if (timer > 85) // rainbow
-					cmap = R_GetTranslationColormap(TC_DEFAULT, (skincolornum_t)K_RainbowColor(leveltime), GTC_CACHE);
-				else if (timer > 50 && K_PurpleDriftActive()) // purple
-					cmap = R_GetTranslationColormap(TC_DEFAULT, SKINCOLOR_PURPLE, GTC_CACHE);
-				else if (timer > 25) // ketchup
-					cmap = R_GetTranslationColormap(TC_DEFAULT, SKINCOLOR_KETCHUP, GTC_CACHE);
-				else // blu
-					cmap = R_GetTranslationColormap(TC_DEFAULT, SKINCOLOR_SAPPHIRE, GTC_CACHE);
-				textcmap = cmap;
-			}
-
-			if (t.flags & TIMER_COUNTER) // don't show up as time
-			{
-				str = va("%d", timer);
-				font = HU_FONT;
-			}
-			int32_t width = V_StringScaledWidth(FRACUNIT, FRACUNIT, FRACUNIT, flags|V_MONOSPACE, font, str) >> FRACBITS;
+			str = va("%d", timer);
+			font = HU_FONT;
+		}
+		int32_t width = V_StringScaledWidth(FRACUNIT, FRACUNIT, FRACUNIT, flags|V_MONOSPACE, font, str) >> FRACBITS;
 
 #define COLORTIMER(color) \
-	if (t.flags & TIMER_##color) \
-		flags |= V_##color##MAP\
+if (t.flags & TIMER_##color) \
+	flags |= V_##color##MAP\
 
-			// Color timers!
-			COLORTIMER(RED);
-			COLORTIMER(PURPLE);
-			COLORTIMER(YELLOW);
-			COLORTIMER(GREEN);
-			COLORTIMER(BLUE);
-			COLORTIMER(RED);
-			COLORTIMER(GRAY);
-			COLORTIMER(ORANGE);
-			COLORTIMER(SKY);
-			COLORTIMER(LAVENDER);
-			COLORTIMER(GOLD);
-			COLORTIMER(AQUA);
-			COLORTIMER(MAGENTA);
-			COLORTIMER(PINK);
-			COLORTIMER(BROWN);
-			COLORTIMER(TAN);
+		// Color timers!
+		COLORTIMER(RED);
+		COLORTIMER(PURPLE);
+		COLORTIMER(YELLOW);
+		COLORTIMER(GREEN);
+		COLORTIMER(BLUE);
+		COLORTIMER(RED);
+		COLORTIMER(GRAY);
+		COLORTIMER(ORANGE);
+		COLORTIMER(SKY);
+		COLORTIMER(LAVENDER);
+		COLORTIMER(GOLD);
+		COLORTIMER(AQUA);
+		COLORTIMER(MAGENTA);
+		COLORTIMER(PINK);
+		COLORTIMER(BROWN);
+		COLORTIMER(TAN);
 
-			patch_t *item = t.patches[patchnum];
+		patch_t *item = t.patches[patchnum];
 
+		if (cv_itemtimers_mode.value == ITM_HUD)
+		{
+			V_DrawFixedPatch((itemx - (item->width/2))<<FRACBITS, (itemy - 2)<<FRACBITS, FRACUNIT, flags, t.patches[patchnum], cmap);
 
-			if (cv_itemtimers_mode.value == ITM_HUD)
+			if (!(t.flags & TIMER_NONUMBER))
 			{
-				V_DrawFixedPatch((itemx - (item->width/2))<<FRACBITS, (itemy - 2)<<FRACBITS, FRACUNIT, flags, t.patches[patchnum], cmap);
-
-				if (!(t.flags & TIMER_NONUMBER))
-				{
-					V_DrawStringScaledEx(
-						(itemx - (width/2) - item->leftoffset) << FRACBITS,
-						(itemy + 12) << FRACBITS,
-						FRACUNIT,
-						FRACUNIT,
-						FRACUNIT,
-						FRACUNIT,
-						flags|V_MONOSPACE,
-						textcmap,
-						font,
-						str
-					);
-				}
+				V_DrawStringScaledEx(
+					(itemx - (width/2) - item->leftoffset) << FRACBITS,
+					(itemy + 12) << FRACBITS,
+					FRACUNIT,
+					FRACUNIT,
+					FRACUNIT,
+					FRACUNIT,
+					flags|V_MONOSPACE,
+					textcmap,
+					font,
+					str
+				);
 			}
-			else
-			{
-				V_DrawFixedPatch((itemx - (item->width/2))<<FRACBITS, (itemy)<<FRACBITS, FRACUNIT/2, flags, t.patches[patchnum], cmap);
-
-				if (!(t.flags & TIMER_NONUMBER))
-				{
-					V_DrawStringScaledEx(
-						(itemx) << FRACBITS,
-						(t.flags & TIMER_COUNTER ? itemy + 2 : itemy) << FRACBITS,
-						FRACUNIT,
-						FRACUNIT,
-						FRACUNIT,
-						FRACUNIT,
-						flags|V_MONOSPACE,
-						textcmap,
-						font,
-						str
-					);
-				}
-
-			}
-
-
-			if (cv_itemtimers_mode.value == ITM_HUD)
-				itemx += step;
-			else
-				itemy += step;
 		}
+		else
+		{
+			V_DrawFixedPatch((itemx - (item->width/2))<<FRACBITS, (itemy)<<FRACBITS, FRACUNIT/2, flags, t.patches[patchnum], cmap);
+
+			if (!(t.flags & TIMER_NONUMBER))
+			{
+				V_DrawStringScaledEx(
+					(itemx) << FRACBITS,
+					(t.flags & TIMER_COUNTER ? itemy + 2 : itemy) << FRACBITS,
+					FRACUNIT,
+					FRACUNIT,
+					FRACUNIT,
+					FRACUNIT,
+					flags|V_MONOSPACE,
+					textcmap,
+					font,
+					str
+				);
+			}
+
+		}
+
+
+		if (cv_itemtimers_mode.value == ITM_HUD)
+			itemx += step;
+		else
+			itemy += step;
 	}
 }
