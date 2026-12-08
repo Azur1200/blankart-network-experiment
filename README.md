@@ -37,6 +37,7 @@ This is still in active development and things are going to change. If you find 
 - libsndfile (Client only, Windows/Linux/OS X)
 - OpenAL-Soft (Client only, Linux/OS X only)
 - patch (Client only, Windows Only, MSYS2)
+- Make
 
 ## Compiling
 MSVC is unsupported, so please use GCC, Clang or Zig as your compiler.
