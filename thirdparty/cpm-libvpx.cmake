@@ -26,10 +26,10 @@ if(libvpx_ADDED)
 		USES_TERMINAL_BUILD ON
 	)
 
-	add_library(webm::libvpx STATIC IMPORTED GLOBAL)
-	add_dependencies(webm::libvpx libvpx)
+	add_library(libvpx::libvpx STATIC IMPORTED GLOBAL)
+	add_dependencies(libvpx::libvpx libvpx)
 	set_target_properties(
-		webm::libvpx
+		libvpx::libvpx
 		PROPERTIES
 		IMPORTED_LOCATION "${libvpx_BINARY_DIR}/libvpx.a"
 		INTERFACE_INCLUDE_DIRECTORIES "${libvpx_SOURCE_DIR}"
