@@ -9,6 +9,13 @@ CPMAddPackage(
 if(libvpx_ADDED)
 	include(ExternalProject)
 
+	# Windows moment
+	if(${CMAKE_SYSTEM} MATCHES Windows)
+		set(LIBVPX_MAKECOMMAND "mingw32-make")
+	elseif()
+		set(LIBVPX_MAKECOMMAND "make")
+	endif()
+
 	# libvpx configure script does CPU detection. So lets just
 	# call it instead of trying to do all that in CMake.
 	ExternalProject_Add(libvpx
@@ -19,7 +26,7 @@ if(libvpx_ADDED)
 		--enable-vp8 --disable-vp9 --disable-vp8-decoder
 		--disable-examples --disable-tools --disable-docs
 		--disable-webm-io --disable-libyuv --disable-unit-tests
-		BUILD_COMMAND "make"
+		BUILD_COMMAND "${LIBVPX_MAKECOMMAND}"
 		BUILD_BYPRODUCTS "${libvpx_BINARY_DIR}/libvpx.a"
 		INSTALL_COMMAND ""
 		USES_TERMINAL_CONFIGURE ON
