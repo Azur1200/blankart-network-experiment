@@ -24,6 +24,8 @@ class VideoFrame
 public:
 	using instance_t = std::unique_ptr<VideoFrame>;
 
+	virtual ~VideoFrame() = default;
+
 	enum class BufferMethod
 	{
 		// Returns an already allocated buffer for each

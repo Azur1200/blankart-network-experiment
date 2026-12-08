@@ -46,7 +46,7 @@ public:
 	{
 	}
 
-	~YUV420pFrame() = default;
+	virtual ~YUV420pFrame() = default;
 
 	// Simply resets PTS and RGBA buffer while keeping YUV
 	// buffers intact.
