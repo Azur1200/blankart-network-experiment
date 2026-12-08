@@ -34,7 +34,6 @@ add_executable(BLANKART MACOSX_BUNDLE WIN32
 	m_anigif.c
 	m_animkeyframe.c
 	m_argv.c
-	m_avrecorder.cpp
 	m_bbox.c
 	m_cheat.c
 	m_cond.c
@@ -166,6 +165,10 @@ add_executable(BLANKART MACOSX_BUNDLE WIN32
 	stun.c
 	lonesha256.c
 )
+
+if(SRB2_CONFIG_ENABLE_WEBM_MOVIES)
+	target_sources(BLANKART PRIVATE m_avrecorder.cpp)
+endif()
 
 if (SRB2_CONFIG_DEDICATED)
 	target_compile_definitions(BLANKART PRIVATE -DDEDICATED_BUILD)
@@ -315,7 +318,10 @@ add_subdirectory(objects)
 add_subdirectory(core)
 add_subdirectory(acs)
 add_subdirectory(monocypher)
-add_subdirectory(media)
+
+if (SRB2_CONFIG_ENABLE_WEBM_MOVIES)
+	add_subdirectory(media)
+endif()
 
 # OS macros
 if (UNIX)
@@ -370,15 +376,17 @@ target_link_libraries(BLANKART PRIVATE fmt::fmt-header-only)
 target_link_libraries(BLANKART PRIVATE Tracy::TracyClient)
 
 if(NOT "${SRB2_CONFIG_SYSTEM_LIBRARIES}" AND NOT SRB2_CONFIG_DEDICATED)
-target_link_libraries(BLANKART PRIVATE sndfile)
-#target_link_libraries(BLANKART PRIVATE Vorbis::vorbis Vorbis::vorbisenc)
-#target_link_libraries(BLANKART PRIVATE Opus::opus)
-#target_link_libraries(BLANKART PRIVATE Ogg::ogg)
+	target_link_libraries(BLANKART PRIVATE sndfile)
+	#target_link_libraries(BLANKART PRIVATE Opus::opus)
 endif()
 
-target_link_libraries(BLANKART PRIVATE webm::libwebm webm::libvpx)
-target_link_libraries(BLANKART PRIVATE libyuv::libyuv)
-target_link_libraries(BLANKART PRIVATE Vorbis::vorbis Vorbis::vorbisenc)
+if(SRB2_CONFIG_ENABLE_WEBM_MOVIES)
+	target_link_libraries(BLANKART PRIVATE webm::libwebm_mkvmuxer)
+	target_link_libraries(BLANKART PRIVATE libvpx::libvpx)
+	target_link_libraries(BLANKART PRIVATE libyuv::libyuv)
+	target_link_libraries(BLANKART PRIVATE Vorbis::vorbis Vorbis::vorbisenc)
+	target_compile_definitions(BLANKART PRIVATE -DSRB2_CONFIG_ENABLE_WEBM_MOVIES)
+endif()
 
 if(SRB2_CONFIG_UPNP)
 	target_compile_definitions(BLANKART PRIVATE -DHAVE_MINIUPNPC)
