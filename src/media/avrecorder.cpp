@@ -42,7 +42,7 @@ Impl::Impl(Config cfg) :
 		[this](const MediaContainer& container) { container_dtor_handler(container); },
 	})),
 
-	// audio_encoder_(make_audio_encoder(cfg)),
+	audio_encoder_(make_audio_encoder(cfg)),
 	video_encoder_(make_video_encoder(cfg)),
 
 	epoch_(I_GetTime()),
@@ -51,7 +51,7 @@ Impl::Impl(Config cfg) :
 {
 }
 
-/*std::unique_ptr<AudioEncoder> Impl::make_audio_encoder(const Config cfg) const
+std::unique_ptr<AudioEncoder> Impl::make_audio_encoder(const Config cfg) const
 {
 	if (!cfg.audio)
 	{
@@ -61,7 +61,7 @@ Impl::Impl(Config cfg) :
 	const Config::Audio& a = *cfg.audio;
 
 	return container_->make_audio_encoder({2, a.sample_rate});
-}*/
+}
 
 std::unique_ptr<VideoEncoder> Impl::make_video_encoder(const Config cfg) const
 {
@@ -86,10 +86,10 @@ Impl::~Impl()
 		// Finally flush encoders, unless queues were finished
 		// already due to time or size constraints.
 
-		/*if (!audio_queue_.finished())
+		if (!audio_queue_.finished())
 		{
 			audio_encoder_->flush();
-		}*/
+		}
 
 		if (!video_queue_.finished())
 		{
@@ -189,7 +189,7 @@ const char* AVRecorder::format_name() const
 	return impl_->container_->name();
 }
 
-/*void AVRecorder::push_audio_samples(audio_buffer_t buffer)
+void AVRecorder::push_audio_samples(audio_buffer_t buffer)
 {
 	const auto _ = impl_->queue_guard();
 
@@ -206,7 +206,7 @@ const char* AVRecorder::format_name() const
 	std::copy(p.begin(), p.end(), std::back_inserter(q.vec_));
 
 	impl_->wake_up_worker();
-}*/
+}
 
 bool AVRecorder::invalid() const
 {

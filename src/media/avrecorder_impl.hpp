@@ -101,7 +101,7 @@ public:
 	std::unique_ptr<AudioEncoder> audio_encoder_;
 	std::unique_ptr<VideoEncoder> video_encoder_;
 
-	//Queue<AudioEncoder> audio_queue_ {audio_encoder_, *this};
+	Queue<AudioEncoder> audio_queue_ {audio_encoder_, *this};
 	Queue<VideoEncoder> video_queue_ {video_encoder_, *this};
 
 	// This class becomes invalid if:

@@ -50,6 +50,8 @@
 #define GME_BASS 1.0f
 #endif // HAVE_GME
 
+using audio_sample_t = srb2::media::Sample<2>;
+
 #define INVALID_HANDLE 0
 #define SAMPLERATE 44100
 #define BUFFERSIZE 4096
@@ -199,7 +201,7 @@ typedef struct audiostate_s
 		SDL_AudioSpec obtained;
 
 		ALCsizei FrameSize;
-		void *Buffer;
+		audio_sample_t *Buffer;
 		int BufferSize;
 	} sdl;
 	viofile_t musicfile;
@@ -386,10 +388,16 @@ void SDLCALL RenderSDLSamples(void *userdata, SDL_AudioStream *stream, int addit
 	if(additional_amount > audio.sdl.BufferSize)
 	{
 		free(audio.sdl.Buffer);
-		audio.sdl.Buffer = malloc((unsigned int)additional_amount);
+		audio.sdl.Buffer = (audio_sample_t *)malloc((unsigned int)additional_amount);
 		audio.sdl.BufferSize = additional_amount;
 	}
 	alcRenderSamplesSOFT(audio.device, audio.sdl.Buffer, additional_amount/audio.sdl.FrameSize);
+
+	if (audio.av_recorder)
+	{
+		size_t float_len = (size_t)additional_amount / sizeof(audio_sample_t);
+		audio.av_recorder->push_audio_samples(tcb::span {audio.sdl.Buffer, float_len});
+	}
 
 	SDL_PutAudioStreamData(stream, audio.sdl.Buffer, additional_amount);
 }
@@ -439,7 +447,13 @@ void I_StartupSound(void)
 		return;
 	}
 
-	audio.sdl.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL, RenderSDLSamples, NULL);
+	SDL_AudioSpec spec;
+
+	spec.format = SDL_AUDIO_F32,
+	spec.channels = 2,
+	spec.freq = SAMPLERATE;
+
+	audio.sdl.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, RenderSDLSamples, NULL);
 	if(!audio.sdl.stream)
 	{
 		I_Error("OpenAL: Failed to init SDL audio:%s\n", SDL_GetError());
@@ -456,18 +470,8 @@ void I_StartupSound(void)
 
 	/* Set up our OpenAL attributes based on what we got from SDL. */
 	attrs[0] = ALC_FORMAT_CHANNELS_SOFT;
-	if(audio.sdl.obtained.channels == 1)
-		attrs[1] = ALC_MONO_SOFT;
-	else if(audio.sdl.obtained.channels == 2)
+	if(audio.sdl.obtained.channels == 2)
 		attrs[1] = ALC_STEREO_SOFT;
-	else if(audio.sdl.obtained.channels == 4)
-		attrs[1] = ALC_QUAD_SOFT;
-	else if(audio.sdl.obtained.channels == 6)
-		attrs[1] = ALC_5POINT1_SOFT;
-	else if(audio.sdl.obtained.channels == 7)
-		attrs[1] = ALC_6POINT1_SOFT;
-	else if(audio.sdl.obtained.channels == 8)
-		attrs[1] = ALC_7POINT1_SOFT;
 	else
 	{
 		I_Error("OpenAL: Unhandled SDL channel count: %d\n", audio.sdl.obtained.channels);
@@ -475,15 +479,7 @@ void I_StartupSound(void)
 	}
 
 	attrs[2] = ALC_FORMAT_TYPE_SOFT;
-	if(audio.sdl.obtained.format == SDL_AUDIO_U8)
-		attrs[3] = ALC_UNSIGNED_BYTE_SOFT;
-	else if(audio.sdl.obtained.format == SDL_AUDIO_S8)
-		attrs[3] = ALC_BYTE_SOFT;
-	else if(audio.sdl.obtained.format == SDL_AUDIO_S16)
-		attrs[3] = ALC_SHORT_SOFT;
-	else if(audio.sdl.obtained.format == SDL_AUDIO_S32)
-		attrs[3] = ALC_INT_SOFT;
-	else if(audio.sdl.obtained.format == SDL_AUDIO_F32)
+	if(audio.sdl.obtained.format == SDL_AUDIO_F32)
 		attrs[3] = ALC_FLOAT_SOFT;
 	else
 	{
@@ -2883,9 +2879,9 @@ void I_UpdateSpeedofSoundScale(fixed_t scale)
 
 void I_UpdateAudioRecorder(void)
 {
-	// LOCKAUDIO;
+	LOCKAUDIO;
 
-	// audio.av_recorder = g_av_recorder;
+	audio.av_recorder = g_av_recorder;
 }
 
 #endif // defined(HAVE_OPENAL)

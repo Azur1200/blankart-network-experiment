@@ -120,7 +120,7 @@ Impl::QueueState Impl::encode_queues()
 		}
 	};
 
-	//auto encode_audio = [this](auto copy) { audio_encoder_->encode(copy); };
+	auto encode_audio = [this](auto copy) { audio_encoder_->encode(copy); };
 	auto encode_video = [this](auto copy)
 	{
 		for (auto& p : copy)
@@ -133,7 +133,7 @@ Impl::QueueState Impl::encode_queues()
 		update_video_frame_rate_avg();
 	};
 
-	//check(audio_queue_, encode_audio);
+	check(audio_queue_, encode_audio);
 	check(video_queue_, encode_video);
 
 	if (flushed)
