@@ -2785,7 +2785,7 @@ void M_OpenVirtualKeyboard(textinput_t *textinput, char *buffer, uint32_t buffer
 		return;
 	}
 
-	if (M_StringCvarLength(menutyping.item->cvar) > buffersize)
+	if (M_StringCvarLength(item->cvar) > buffersize)
 	{
 		M_StartMessage2("Failed to open Keyboard", "Failed to open Keyboard dialog.\nSize of CVAR string longer than buffer size.\n", MB_NONE, MM_NOTHING, "Press any key", NULL);
 		return;
