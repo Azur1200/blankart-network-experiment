@@ -555,6 +555,7 @@ int32_t MR_LevelPlatterRandom(int32_t choice);
 #ifdef HAVE_DISCORDRPC
 int32_t MR_HandleDiscordRequests(int32_t choice);
 #endif
+int32_t MR_Options(int32_t choice);
 
 void MD_DrawLevelStats(menupanelinst_t *pi);
 void MD_DrawReplayHut(menupanelinst_t *pi);

@@ -829,14 +829,20 @@ fixed_t M_GetMapThumbnail(mapnum_t mapnum, patch_t **out)
 }
 
 // Options
+int32_t MR_Options(int32_t choice)
+{
+	(void)choice;
+
+	if (gamestate == GS_MENU || menustack[1] == MN_PLAYBACK)
+		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MAIN].fadestrength;
+	else
+		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MPAUSE].fadestrength;
+
+	return true;
+}
 
 void MP_TickOptions(menupanelinst_t *pi)
 {
-	if (gamestate == GS_MENU)
-		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MAIN].fadestrength;
-	else
-		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MPAUSE].fadestrength;;
-
 	M_SetItemDisabled(pi, "CUSTOM", menudefs[MN_OP_CUSTOM].numpanels == 0);
 }
 
