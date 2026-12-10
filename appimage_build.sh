@@ -143,7 +143,7 @@ fi
 __PROGRAM_NAME="${PROGRAM_NAME:-"BlanKart"}"
 __PROGRAM_DESCRIPTION="${PROGRAM_DESCRIPTION:-"BlanKart"}"
 __PROGRAM_FILENAME="${PROGRAM_FILENAME:-"blankart_appimagebuild"}"
-__PROGRAM_ASSETS="${PROGRAM_ASSETS:-"$__ROOT_DIR/assets/installer"}"
+__PROGRAM_ASSETS="${PROGRAM_ASSETS:-"$__ROOT_DIR/assets"}"
 
 __BUILD_DIR="${1:-"$__ROOT_DIR/build/bin"}"
 __OUTPUT_FILENAME="${2:-"$__PROGRAM_FILENAME.AppImage"}"
