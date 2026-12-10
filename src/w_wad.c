@@ -1114,8 +1114,8 @@ uint16_t W_InitFile(const char *filename, dboolean mainfile, dboolean startup, d
 		important = false;
 	else
 	{
-		important = W_VerifyNMUSbufferlumps(filebuffer, filesize, filename, startup);
-		if ((!startup) && (!important))
+		important = W_VerifyNMUSbufferlumps(filebuffer, filesize, filename, mainfile);
+		if ((!mainfile) && (!important))
 		{
 			G_SetGameModified(true, false);
 		}
