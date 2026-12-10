@@ -48,6 +48,8 @@ libjson
 libreadline
 libwrap
 libtinfo
+libyuv
+libvpx
 libtirpc"
 
 # these kinda look like macros don't they
