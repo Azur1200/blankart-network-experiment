@@ -438,9 +438,7 @@ static dboolean M_ItemSelectable(const menuitem_t *item)
 // TODO this ought to be controlled by the item argument...
 static uint32_t M_StringCvarLength(consvar_t *cv)
 {
-	if (cv == &cv_dummyip)
-		return 33;
-	else if (cv == &cv_dummyname || cv == &cv_playername[0] || cv == &cv_playername[1] || cv == &cv_playername[2] || cv == &cv_playername[3])
+	if (cv == &cv_dummyname || cv == &cv_playername[0] || cv == &cv_playername[1] || cv == &cv_playername[2] || cv == &cv_playername[3])
 		return MAXPLAYERNAME + 1;
 	else if (cv == &cv_dummyreplaysave)
 		return 65;
@@ -831,14 +829,20 @@ fixed_t M_GetMapThumbnail(mapnum_t mapnum, patch_t **out)
 }
 
 // Options
+int32_t MR_Options(int32_t choice)
+{
+	(void)choice;
+
+	if (gamestate == GS_MENU || menustack[1] == MN_PLAYBACK)
+		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MAIN].fadestrength;
+	else
+		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MPAUSE].fadestrength;
+
+	return true;
+}
 
 void MP_TickOptions(menupanelinst_t *pi)
 {
-	if (gamestate == GS_MENU)
-		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MAIN].fadestrength;
-	else
-		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MPAUSE].fadestrength;;
-
 	M_SetItemDisabled(pi, "CUSTOM", menudefs[MN_OP_CUSTOM].numpanels == 0);
 }
 
@@ -2773,11 +2777,23 @@ sfxenum_t M_MenuTypingSounds(int32_t key)
 	}
 }
 
-void M_OpenVirtualKeyboard(textinput_t *textinput, char *buffer, menuitem_t *item)
+void M_OpenVirtualKeyboard(textinput_t *textinput, char *buffer, uint32_t buffersize, menuitem_t *item)
 {
 	if (item == NULL)
 	{
 		M_StartMessage2("Failed to open Keyboard", "Failed to open Keyboard dialog.\nSupplied item does not exist.\n", MB_NONE, MM_NOTHING, "Press any key", NULL);
+		return;
+	}
+
+	if (item->cvar == NULL)
+	{
+		M_StartMessage2("Failed to open Keyboard", "Failed to open Keyboard dialog.\nItem does not contain CVAR.\n", MB_NONE, MM_NOTHING, "Press any key", NULL);
+		return;
+	}
+
+	if (M_StringCvarLength(item->cvar) > buffersize)
+	{
+		M_StartMessage2("Failed to open Keyboard", "Failed to open Keyboard dialog.\nSize of CVAR string longer than buffer size.\n", MB_NONE, MM_NOTHING, "Press any key", NULL);
 		return;
 	}
 
@@ -2793,6 +2809,7 @@ void M_OpenVirtualKeyboard(textinput_t *textinput, char *buffer, menuitem_t *ite
 
 	M_TextInputInit(menutyping.textinput, buffer, M_StringCvarLength(menutyping.item->cvar));
 	M_TextInputSetString(menutyping.textinput, menutyping.item->cvar->string);
+
 	I_SetTextInput(true);
 }
 
@@ -3222,7 +3239,7 @@ static void M_HandleMenuInput(void)
 				return;
 
 			menutyping.keyboardtyping = thisMenuKey != 0 ? true : false;	// If we entered this menu by pressing a menu Key, default to keyboard typing, otherwise use controller.
-			M_OpenVirtualKeyboard(&menuinput, menu_text_input_buf, item);
+			M_OpenVirtualKeyboard(&menuinput, menu_text_input_buf, MAXSTRINGLENGTH, item);
 			return;
 		}
 	}
@@ -5370,7 +5387,7 @@ fallback:
 	}
 }
 
-char *M_MessageConfirmText(dboolean gamequit)
+const char *M_MessageConfirmText(dboolean gamequit)
 {
 	messagequit = gamequit;
 
@@ -5386,7 +5403,7 @@ char *M_MessageConfirmText(dboolean gamequit)
 	return "[CONFIRMSTRING]";
 }
 
-char *M_MessageCancelText(dboolean gamequit)
+const char *M_MessageCancelText(dboolean gamequit)
 {
 	messagequit = gamequit;
 
@@ -6332,7 +6349,7 @@ int32_t MR_HandleAddons(int32_t choice)
 	}
 	else if (M_MenuButtonPressed(0, MBT_INFO2))
 	{
-		M_OpenVirtualKeyboard(&menusearch, menusearchbuf, &addonsearch);
+		M_OpenVirtualKeyboard(&menusearch, menusearchbuf, MAXSTRINGLENGTH+1,  &addonsearch);
 	}
 	else
 	{
@@ -6742,7 +6759,7 @@ int32_t MR_HandleReplayHutList(int32_t choice)
 		return false;
 	else if (M_MenuButtonPressed(0, MBT_INFO2))
 	{
-		M_OpenVirtualKeyboard(&replayqueryinput, replayqueryinput_buffer, &replaysearch);
+		M_OpenVirtualKeyboard(&replayqueryinput, replayqueryinput_buffer, MAXREPLAYQUERY+1, &replaysearch);
 	}
 
 	if (replayquerycheck != sizedirmenu)

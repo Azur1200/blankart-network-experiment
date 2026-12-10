@@ -1,6 +1,6 @@
 // RING RACERS
 //-----------------------------------------------------------------------------
-// Copyright (C) 2023 by James Robert Roman
+// Copyright (C) 2023-2024 by James Robert Roman
 //
 // This program is free software distributed under the
 // terms of the GNU General Public License, version 2.
@@ -36,17 +36,15 @@ public:
 		int height() const { return height_; }
 
 	private:
-		int width_, height_;
+		int width_ = 0;
+		int height_ = 0;
 
 		std::vector<uint8_t> vec_;
 	};
 
-	YUV420pFrame(int pts, Buffer y, Buffer u, Buffer v, const BufferRGBA& rgba) :
-		VideoFrame(pts), y_(y), u_(u), v_(v), rgba_(&rgba)
-	{
-	}
+	YUV420pFrame(int pts, Buffer y, Buffer u, Buffer v, const BufferRGBA& rgba);
 
-	virtual ~YUV420pFrame() = default;
+	virtual ~YUV420pFrame();
 
 	// Simply resets PTS and RGBA buffer while keeping YUV
 	// buffers intact.
