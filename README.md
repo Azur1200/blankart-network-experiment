@@ -131,6 +131,8 @@ make -j$(nproc)
 
 The compiled `.exe` will be placed in `build/bin/`.
 
+> **Note:** If `main.pk3` or other packed asset `.pk3` files give you hash mismatch errors (for example, when packed locally with a different `zlib` implementation), add `-DSRB2_CONFIG_NOVERIFYIWADS=ON` to the `cmake` command above. Make sure both the server and connecting clients still use the same `.pk3` files.
+
 ---
 
 ## Compiling(Debug Enabled)
@@ -142,6 +144,7 @@ Use this build for **testing, crash reporting, and network debugging**. Turning 
 - Optional extra flags you can add if specifically hunting bugs:
   - `-DSRB2_CONFIG_DEV_BUILD=ON` — enables developer build features (`DEVELOP`).
   - `-DSRB2_CONFIG_MOBJCONSISTANCY=ON` — enables heavy per-object network sync checks (`MOBJCONSISTANCY`); only turn this on when diagnosing desyncs, as it adds network/CPU overhead in busy lobbies.
+  - `-DSRB2_CONFIG_NOVERIFYIWADS=ON` — disables startup base-asset hash checks (useful if `main.pk3` or other locally packed asset `.pk3` files keep triggering hash mismatch warnings/errors; server and clients should still use the same `.pk3` files).
 
 ### Linux (Debug Enabled)
 
