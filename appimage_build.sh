@@ -28,6 +28,7 @@ url="https://github.com/AppImage/AppImageKit/releases/download/continuous/appima
 # please don't add a newline at the end of this or i will cry :(
 libraryWhitelist="
 libSDL3
+libbacktrace
 libopenal
 libgme
 libopenmpt
