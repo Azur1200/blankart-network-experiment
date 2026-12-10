@@ -1865,6 +1865,7 @@ void D_RegisterClientCommands(void)
 
 	CV_RegisterVar(&cv_connectawaittime);
 	CV_RegisterVar(&cv_serverinfoscreen);
+	CV_RegisterVar(&cv_serveraddoninfo);
 }
 
 static void RestatForPlayer(uint32_t ssplayer)
