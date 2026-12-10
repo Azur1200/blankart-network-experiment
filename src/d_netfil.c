@@ -81,6 +81,8 @@ static filetran_t transfer[MAXNETNODES];
 // Receiver structure
 int32_t fileneedednum; // Number of files needed to join the server
 fileneeded_t fileneeded[MAX_WADFILES]; // List of needed files
+multifilesearch_t *mfsinfo;
+
 static tic_t lasttimeackpacketsent = 0;
 #ifdef HAVE_THREADS
 static I_mutex downloadmutex;
@@ -595,6 +597,12 @@ int32_t CL_CheckFiles(void)
 		return 1;
 	}
 
+	// let's go hunting!!!
+	if (multifindfile(fileneeded, fileneedednum, true) == -1)
+	{
+		return 4;
+	}
+
 	for (i = 0; i < fileneedednum; i++)
 	{
 		if (fileneeded[i].status == FS_NOTFOUND || fileneeded[i].status == FS_BADHASH || fileneeded[i].status == FS_FALLBACK)
@@ -605,8 +613,6 @@ int32_t CL_CheckFiles(void)
 
 		if (fileneeded[i].status != FS_NOTCHECKED) // since we're running this over multiple tics now, its possible for us to come across files checked in previous tics
 			continue;
-		
-		CONS_Debug(DBG_NETPLAY, "searching for '%s' ", fileneeded[i].filename);
 
 		// Check in already loaded files
 #ifdef DEVELOP
@@ -624,16 +630,9 @@ int32_t CL_CheckFiles(void)
 				{
 					CONS_Debug(DBG_NETPLAY, "already loaded\n");
 					fileneeded[i].status = FS_OPEN;
-					return 4;
 				}
 			}
 		}
-
-		//packetsize += nameonlylength(fileneeded[i].filename) + 22;
-
-		fileneeded[i].status = findfile(fileneeded[i].filename, fileneeded[i].hash, true);
-		CONS_Debug(DBG_NETPLAY, "found %d\n", fileneeded[i].status);
-		return 4;
 	}
 
 	//now making it here means we've checked the entire list and no FS_NOTCHECKED files remain
@@ -749,6 +748,8 @@ dboolean CL_LoadServerFiles(void)
 				fileneeded[i].status, s);
 		}
 	}
+	
+	W_ResFreeWadBuffer();
 	return true;
 }
 
@@ -1871,6 +1872,85 @@ filestatus_t checkfilehash(const char *filename, uint64_t wantedhash)
 #endif
 }
 
+// I agree it was kinda stupid lol
+int32_t multifindfile(fileneeded_t neededfiles[], int32_t neededfilesnum, dboolean completepath)
+{
+	int32_t searchresult = 0;
+
+	if (mfsinfo->stage == 0 && mfsinfo->nextnewstage)
+	{
+		if (cv_addons_option.value == 3 && *cv_addons_folder.string != '\0')
+		{
+			// first, check any custom directory if specified
+			mfsinfo = initmultifilesearch(cv_addons_folder.string, completepath, 10, 10, mfsinfo);
+			mfsinfo->stage = 0;
+			mfsinfo->nextnewstage = false;
+		}
+		else
+		{
+			mfsinfo->stage++;
+		}
+	}
+
+	// multifile search is more efficient at just checking "." right away
+	// it doesn't remember directories it has already traversed so these two being before that made it slower
+	// // next, check "DOWNLOAD" directory
+	// // next, check "addons" directory
+
+	if (mfsinfo->stage == 1 && mfsinfo->nextnewstage)
+	{
+		if (nfastcmp(srb2home, "."))
+		{
+			// check SRB2's "home" directory
+			mfsinfo = initmultifilesearch(srb2home, completepath, 10, 10, mfsinfo);
+			mfsinfo->stage = 1;
+			mfsinfo->nextnewstage = false;
+		}
+		else
+		{
+			mfsinfo->stage++;
+		}
+	}
+	
+	if (mfsinfo->stage == 2 && mfsinfo->nextnewstage)
+	{
+		if (nfastcmp(srb2path, "."))
+		{
+			// check SRB2's "path" directory
+			mfsinfo = initmultifilesearch(srb2path, completepath, 10, 10, mfsinfo);
+			mfsinfo->stage = 2;
+			mfsinfo->nextnewstage = false;
+		}
+		else
+		{
+			mfsinfo->stage++;
+		}
+	}
+
+	if (mfsinfo->stage == 3 && mfsinfo->nextnewstage)
+	{
+		mfsinfo = initmultifilesearch(".", completepath, 10, 10, mfsinfo);
+		mfsinfo->stage = 3;
+		mfsinfo->nextnewstage = false;
+	}
+
+	searchresult = multifilesearch(neededfiles, neededfilesnum, mfsinfo);
+	if (searchresult == 1) // we found all the files, so return that we have :)
+	{
+		return 1;
+	}
+	else if (searchresult == 0) // some files are missing or have bad hashes
+	{
+		if (mfsinfo->stage > 3) // we have nowhere left to look
+		{
+			return 0;
+		}
+	}
+
+	// continue the search next tick (will either be the same stage or a new stage)
+	return -1;
+}
+
 // Rewritten by Monster Iestyn to be less stupid
 // Note: if completepath is true, "filename" is modified, but only if FS_FOUND is going to be returned
 // (Don't worry about WinCE's version of filesearch, nobody cares about that OS anymore)
@@ -1889,7 +1969,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 		if (cv_addons_option.value == 3 && *cv_addons_folder.string != '\0')
 		{
 			// first, check any custom directory if specified
-			homecheck = filesearch(filename, cv_addons_folder.string, wantedhash, completepath, 10);
+			homecheck = filesearch(filename, cv_addons_folder.string, wantedhash, completepath, 10, 10);
 
 			if (homecheck == FS_FOUND) // we found the file, so return that we have :)
 				return FS_FOUND;
@@ -1899,7 +1979,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 		}
 
 		// next, check "DOWNLOAD" directory
-		homecheck = filesearch(filename, "DOWNLOAD", wantedhash, completepath, 10);
+		homecheck = filesearch(filename, "DOWNLOAD", wantedhash, completepath, 10, 10);
 
 		if (homecheck == FS_FOUND) // we found the file, so return that we have :)
 			return FS_FOUND;
@@ -1908,7 +1988,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 		// if not found at all, just move on without doing anything
 
 		// next, check "addons" directory
-		homecheck = filesearch(filename, "addons", wantedhash, completepath, 10);
+		homecheck = filesearch(filename, "addons", wantedhash, completepath, 10, 10);
 
 		if (homecheck == FS_FOUND) // we found the file, so return that we have :)
 			return FS_FOUND;
@@ -1920,7 +2000,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 	// first, check SRB2's "home" directory
 	if (nfastcmp(srb2home, "."))
 	{
-		homecheck = filesearch(filename, srb2home, wantedhash, completepath, 10);
+		homecheck = filesearch(filename, srb2home, wantedhash, completepath, 10, 10);
 
 		if (homecheck == FS_FOUND) // we found the file, so return that we have :)
 			return FS_FOUND;
@@ -1932,7 +2012,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 	if (nfastcmp(srb2path, "."))
 	{
 		// next, check SRB2's "path" directory
-		homecheck = filesearch(filename, srb2path, wantedhash, completepath, 10);
+		homecheck = filesearch(filename, srb2path, wantedhash, completepath, 10, 10);
 
 		if (homecheck == FS_FOUND) // we found the file, so return that we have :)
 			return FS_FOUND;
@@ -1942,7 +2022,7 @@ filestatus_t findfile(char *filename, uint64_t wantedhash, dboolean completepath
 	}
 
 	// finally check "." directory
-	homecheck = filesearch(filename, ".", wantedhash, completepath, 10);
+	homecheck = filesearch(filename, ".", wantedhash, completepath, 10, 10);
 
 	if (homecheck != FS_NOTFOUND) // if not found this time, fall back on the below return statement
 		return homecheck; // otherwise return the result we got

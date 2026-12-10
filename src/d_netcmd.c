@@ -6322,6 +6322,7 @@ static void Command_Addfilelocal(void)
 	// lua. Great for complex but client-side customizations, like different
 	// level cards or anything like that.
 	P_AddWadFile(fn, compat, true);
+	W_ResFreeWadBuffer();
 }
 
 /** Adds a pwad at runtime.
@@ -6475,6 +6476,8 @@ static void Command_Addfile(void)
 		else
 			SendNetXCmd(XD_ADDFILE, buf, buf_p - buf);
 	}
+	
+	W_ResFreeWadBuffer();
 }
 
 static void Got_RequestAddfilecmd(uint8_t **cp, int32_t playernum)
