@@ -4680,7 +4680,8 @@ static dboolean CL_PredIsKartAttachableType(const mobj_t *mobj)
 		MT_PLAYERWANTED, MT_INSTASHIELDA, MT_INSTASHIELDB, MT_GAINAX, MT_SMOLDERING,
 		MT_BANANA_SHIELD, MT_ORBINAUT_SHIELD, MT_JAWZ_SHIELD, MT_EGGMANITEM_SHIELD,
 		MT_EGGMINE_SHIELD, MT_SSMINE_SHIELD, MT_SINK_SHIELD,
-		MT_FLAMESHIELD, MT_THUNDERSHIELD, MT_ATTRACTIONSHIELD, MT_BUBBLESHIELD)
+		MT_FLAMESHIELD, MT_THUNDERSHIELD, MT_ATTRACTIONSHIELD, MT_BUBBLESHIELD,
+		MT_FOLLOWER, MT_FOLLOWERBUBBLE_FRONT, MT_FOLLOWERBUBBLE_BACK, MT_FOLLOWERHORN)
 		|| CL_PredIsGenericVisualModMobj(mobj);
 }
 
@@ -4756,11 +4757,14 @@ static dboolean CL_PredIsOwnedByKart(const mobj_t *mobj, const mobj_t *kmo)
 	}
 	else if (mobj->target && !P_MobjWasRemoved(mobj->target)
 		&& (mobj->type == MT_OVERLAY || mobj->type == MT_BOOSTFLAME || mobj->type == MT_BOOSTSMOKE
-			|| mobj->type == MT_THOK || mobj->type == MT_GHOST || is_mod_vfx)
+			|| mobj->type == MT_THOK || mobj->type == MT_GHOST
+			|| mobj->type == MT_FOLLOWERBUBBLE_FRONT || mobj->type == MT_FOLLOWERBUBBLE_BACK
+			|| mobj->type == MT_FOLLOWERHORN || is_mod_vfx)
 		&& CL_PredIsParentOwnedByKart(mobj->target, kmo))
 	{
 		// Netcode: Universal 2-hop children: playerarrow item icons/counts, trapbubble bg/waves,
-		// rocket sneaker exhaust, shield overlays, and multi-part BLua mod effects
+		// follower bubble layers and horn popups, rocket sneaker exhaust, shield overlays,
+		// and multi-part BLua mod effects
 		owned = true;
 	}
 	else if ((is_mod_vfx || mobj->type == MT_OVERLAY) && cl_pred.unlinked_follower_count > 0)
@@ -4839,7 +4843,8 @@ static dboolean CL_PredIsWorldSpaceAttached(const mobj_t *mobj)
 		MT_WATERZAP, MT_SPLISH, MT_LAVASPLISH, MT_SMALLBUBBLE, MT_MEDIUMBUBBLE,
 		MT_BUBBLESHIELD_DEBRIS, MT_DEZLASER, MT_GOTEMERALD, MT_FINISHFLAG,
 		MT_TRAPBUBBLE, MT_GHOST, MT_BATTLEPOINT, MT_PLAYERRETICULE,
-		MT_PLAYERARROW, MT_PLAYERWANTED);
+		MT_PLAYERARROW, MT_PLAYERWANTED,
+		MT_FOLLOWER, MT_FOLLOWERBUBBLE_FRONT, MT_FOLLOWERBUBBLE_BACK, MT_FOLLOWERHORN);
 }
 
 // Netcode: Shift (and rotate when kart-aligned) an attached sprite from a confirmed kart onto its predicted pose.
