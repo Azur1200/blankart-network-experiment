@@ -78,9 +78,6 @@ extern consvar_t cv_spectatorreentry, cv_antigrief;
 	extern consvar_t cv_debugtraversemax;
 #endif
 
-//Save server ip
-extern consvar_t cv_lastserver;
-
 extern consvar_t cv_kartminimap;
 extern consvar_t cv_kartcheck;
 extern consvar_t cv_kartinvinsfx;
@@ -253,6 +250,7 @@ extern consvar_t cv_kartrank_progressionpoints, cv_kartrank_spbtimepoints,
 extern consvar_t cv_kartrank_partimehelper;
 
 // opinionated stuff for testing
+extern consvar_t cv_kartbubble_health;
 extern consvar_t cv_kartbubble_defense_canidle;
 extern consvar_t cv_kartbubble_defense_damagerate;
 extern consvar_t cv_kartbubble_boost_allow;
@@ -412,6 +410,8 @@ extern consvar_t cv_neospringleftz;
 extern consvar_t cv_neospringrightx;
 extern consvar_t cv_neospringrighty;
 extern consvar_t cv_neospringrightz;
+
+extern consvar_t cv_randomizeplayerstarts;
 
 extern char timedemo_name[256];
 extern dboolean timedemo_csv;

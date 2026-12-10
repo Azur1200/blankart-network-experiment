@@ -66,6 +66,7 @@ TYPEDEF (clientconfig_pak);
 TYPEDEF (serverinfo_pak);
 TYPEDEF (serverrefuse_pak);
 TYPEDEF (serverinfoupdate_pak);
+TYPEDEF (adminserverinfoupdate_pak);
 TYPEDEF (askinfo_pak);
 TYPEDEF (msaskinfo_pak);
 TYPEDEF (plrinfo);
@@ -134,6 +135,9 @@ TYPEDEF (mapheader_lighting_t);
 
 // f_finale.h
 TYPEDEF (fademask_t);
+
+// filesrch.h
+TYPEDEF (multifilesearch_t);
 
 // font.h
 TYPEDEF (font_t);

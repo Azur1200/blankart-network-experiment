@@ -504,9 +504,17 @@ static void I_ShowErrorMessageBox(const char *messagefordevelopers)
 	// which should fail gracefully if it can't put a message box up
 	// on the target system
 	if (!M_CheckParm("-dedicated"))
+	{
+#ifdef COMMITVERSION
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+			va("BlanKart %s (%.*s) Error", VERSIONSTRING, GIT_SHA_ABBREV * 2, comprevision),
+			finalmessage, NULL);
+#else
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
 			"BlanKart " VERSIONSTRING " Error",
 			finalmessage, NULL);
+#endif
+	}
 
 	// Note that SDL_ShowSimpleMessageBox does *not* require SDL to be
 	// initialized at the time, so calling it after SDL_Quit() is
@@ -1663,6 +1671,7 @@ void I_Quit(void)
 		R_SaveVoicePreferences();
 
 	M_SaveConfig(NULL); //save game config, cvars..
+	M_SaveJoinedIPs(); // Not in dedicated because you shouldnt be able to connect there
 	D_SaveBan(); // save the ban list
 
 	// Make sure you lose points for ALT-F4
@@ -1772,10 +1781,17 @@ FUNCIERROR void ATTRNORETURN I_Error(const char *error, ...)
 			// which should fail gracefully if it can't put a message box up
 			// on the target system
 			if (!M_CheckParm("-dedicated"))
+			{
+#ifdef COMMITVERSION
+				SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+					va("BlanKart %s (%.*s) Recursive Error", VERSIONSTRING, GIT_SHA_ABBREV * 2, comprevision),
+					buffer, NULL);
+#else
 				SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
 					"BlanKart " VERSIONSTRING " Recursive Error",
 					buffer, NULL);
-
+#endif
+			}
 			exit(-1); // recursive errors detected
 		}
 	}
@@ -2195,7 +2211,7 @@ static const char *searchWad(const char *searchDir)
 	filestatus_t fstemp;
 
 	snprintf(tempsw, sizeof(tempsw), "%s", WADKEYWORD);
-	fstemp = filesearch(tempsw,searchDir,0,true,20);
+	fstemp = filesearch(tempsw,searchDir,0,true,20,20);
 	if (fstemp == FS_FOUND)
 	{
 		pathonly(tempsw, sizeof(tempsw));

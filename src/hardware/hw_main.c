@@ -1238,47 +1238,51 @@ void HWR_DoPostProcessor(player_t *player)
 	//camera_t *thiscam = &camera[viewnum];
 	camera_t *thiscam = &camera[0];
 
-	// Drunken vision! WooOOooo~
-	if (thiscam->postimgflags & POSTIMG_WATER || thiscam->postimgflags & POSTIMG_HEAT)
+	if (!cv_reducevfx.value)
 	{
-		// 10 by 10 grid. 2 coordinates (xy)
-		float v[SCREENVERTS][SCREENVERTS][2];
-		float disStart = (leveltime-1) + FIXED_TO_FLOAT(R_GetTimeFrac(RTF_LEVEL));
-
-		uint8_t x, y;
-		int32_t WAVELENGTH;
-		int32_t AMPLITUDE;
-		int32_t FREQUENCY;
-
-		// Modifies the wave.
-		if (thiscam->postimgflags & POSTIMG_WATER)
+		// Drunken vision! WooOOooo~
+		if (thiscam->postimgflags & POSTIMG_WATER || thiscam->postimgflags & POSTIMG_HEAT)
 		{
-			WAVELENGTH = 5;
-			AMPLITUDE = 40;
-			FREQUENCY = 8;
-		}
-		else
-		{
-			WAVELENGTH = 10;
-			AMPLITUDE = 60;
-			FREQUENCY = 4;
-		}
+			// 10 by 10 grid. 2 coordinates (xy)
+			float v[SCREENVERTS][SCREENVERTS][2];
+			float disStart = (leveltime-1) + FIXED_TO_FLOAT(R_GetTimeFrac(RTF_LEVEL));
 
-		for (x = 0; x < SCREENVERTS; x++)
-		{
-			for (y = 0; y < SCREENVERTS; y++)
+			uint8_t x, y;
+			int32_t WAVELENGTH;
+			int32_t AMPLITUDE;
+			int32_t FREQUENCY;
+
+			// Modifies the wave.
+			if (thiscam->postimgflags & POSTIMG_WATER)
 			{
-				// Change X position based on its Y position.
-				v[x][y][0] = (x/((float)(SCREENVERTS-1.0f)/9.0f))-4.5f + (float)sin((disStart+(y*WAVELENGTH))/FREQUENCY)/AMPLITUDE;
-				v[x][y][1] = (y/((float)(SCREENVERTS-1.0f)/9.0f))-4.5f;
+				WAVELENGTH = 5;
+				AMPLITUDE = 40;
+				FREQUENCY = 8;
 			}
-		}
-		GL_PostImgRedraw(v);
+			else
+			{
+				WAVELENGTH = 10;
+				AMPLITUDE = 60;
+				FREQUENCY = 4;
+			}
 
-		// Capture the screen again for screen waving on the intermission
-		if (gamestate != GS_INTERMISSION)
-			GL_MakeScreenTexture(HWD_SCREENTEXTURE_GENERIC1);
+			for (x = 0; x < SCREENVERTS; x++)
+			{
+				for (y = 0; y < SCREENVERTS; y++)
+				{
+					// Change X position based on its Y position.
+					v[x][y][0] = (x/((float)(SCREENVERTS-1.0f)/9.0f))-4.5f + (float)sin((disStart+(y*WAVELENGTH))/FREQUENCY)/AMPLITUDE;
+					v[x][y][1] = (y/((float)(SCREENVERTS-1.0f)/9.0f))-4.5f;
+				}
+			}
+			GL_PostImgRedraw(v);
+
+			// Capture the screen again for screen waving on the intermission
+			if (gamestate != GS_INTERMISSION)
+				GL_MakeScreenTexture(HWD_SCREENTEXTURE_GENERIC1);
+		}
 	}
+
 	// Flipping of the screen isn't done here anymore
 }
 
@@ -1356,9 +1360,9 @@ void HWR_DoTintedWipe(uint8_t wipenum, uint8_t scrnnum)
 	HWR_DoWipe(wipenum, scrnnum);
 }
 
-void HWR_RenderVhsEffect(fixed_t upbary, fixed_t downbary, uint8_t updistort, uint8_t downdistort, uint8_t barsize)
+void HWR_RenderVhsEffect(fixed_t upbary, fixed_t downbary, uint8_t updistort, uint8_t downdistort, uint8_t barsize, dboolean rewind)
 {
-	GL_RenderVhsEffect(upbary, downbary, updistort, downdistort, barsize);
+	GL_RenderVhsEffect(upbary, downbary, updistort, downdistort, barsize, rewind);
 }
 
 void HWR_MakeScreenFinalTexture(void)

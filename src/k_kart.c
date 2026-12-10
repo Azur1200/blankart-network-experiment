@@ -86,6 +86,14 @@ static CV_PossibleValue_t driftsparkpulse_cons_t[] = {{0, "MIN"}, {FRACUNIT*3, "
 consvar_t cv_driftsparkpulse = CVAR_INIT ("driftsparkpulse", "1.4", CV_SAVE|CV_FLOAT, driftsparkpulse_cons_t, NULL);
 consvar_t cv_karthitemdialog = CVAR_INIT ("karthitemdialog", "On", CV_SAVE, CV_OnOff, NULL);
 
+consvar_t cv_coloredsneakertrail =  CVAR_INIT ("sneakertrailcolor", "Off", CV_SAVE, CV_OnOff, NULL);
+
+consvar_t cv_bananajitter = CVAR_INIT ("bananadragjitter", "On", CV_SAVE, CV_OnOff, NULL);
+static CV_PossibleValue_t bananthrowroll_cons_t[] = {{0, "Off"}, {1, "Throw"}, {2, "+Onground"}, {0, NULL}};
+consvar_t cv_bananthrowroll = CVAR_INIT ("bananthrowroll", "0", CV_SAVE, bananthrowroll_cons_t, NULL);
+
+consvar_t cv_reducevfx = CVAR_INIT ("reducevfx", "Off", CV_SAVE, CV_OnOff, NULL);
+
 // funn-E streeetch
 static CV_PossibleValue_t stretchfactor_t[] = {{0, "MIN"}, {FRACUNIT, "MAX"}, {0, NULL}};
 consvar_t cv_gravstretch = CVAR_INIT ("gravstretch", "MIN", CV_SAVE|CV_FLOAT, stretchfactor_t, NULL);
@@ -384,7 +392,6 @@ angle_t K_ReflectAngle(angle_t yourangle, angle_t theirangle, fixed_t yourspeed,
 }
 
 //{ SRB2kart Net Variables
-
 void K_RegisterKartStuff(void)
 {
 	CV_RegisterVar(&cv_kartminimap);
@@ -644,6 +651,7 @@ void K_RegisterKartStuff(void)
 	CV_RegisterVar(&cv_kartrank_partimehelper);
 
 	// experimental stuff
+	CV_RegisterVar(&cv_kartbubble_health);
 	CV_RegisterVar(&cv_kartbubble_defense_canidle);
 	CV_RegisterVar(&cv_kartbubble_defense_damagerate);
 	CV_RegisterVar(&cv_kartbubble_pierceshield);
@@ -697,6 +705,7 @@ void K_RegisterKartStuff(void)
 
 	CV_RegisterVar(&cv_naturalcamera);
 	CV_RegisterVar(&cv_lookbackinreplays);
+	CV_RegisterVar(&cv_cameraslopetilt);
 	CV_RegisterVar(&cv_gptest);
 
 	CV_RegisterVar(&cv_kartexplosion_limitlifetime);
@@ -716,6 +725,13 @@ void K_RegisterKartStuff(void)
 	CV_RegisterVar(&cv_rockshove);
 
 	CV_RegisterVar(&cv_panelcollide);
+
+	CV_RegisterVar(&cv_coloredsneakertrail);
+
+	CV_RegisterVar(&cv_bananajitter);
+	CV_RegisterVar(&cv_bananthrowroll);
+
+	CV_RegisterVar(&cv_reducevfx);
 }
 
 //}
@@ -1819,6 +1835,9 @@ grazespecials_t K_GetGrazeSpecialsForSector(sector_t* sec,
 	grazespecials_t totalflag = 0;
 	int32_t pic = 0;
 
+	if (!sec)
+		return 0;
+
 	pic = (ceiling ? sec->ceilingpic : sec->floorpic);
 
 	terrain = K_GetTerrainForFlatNum(pic);
@@ -1842,23 +1861,66 @@ grazespecials_t K_GetGrazeSpecialsForSector(sector_t* sec,
 			totalflag |= GRS_TERRAINPOGOSPRING;
 		}
 	}
-	else
+
+	// You know... I forget terraindefs and sector specials can mix...
+	if ((sec->specialflags & specialflagstohunt) & SSF_WATERPANEL)
 	{
-		if ((sec->specialflags & specialflagstohunt) & SSF_WATERPANEL)
+		totalflag |= GRS_WATERPANEL;
+	}
+	if ((sec->specialflags & specialflagstohunt) & SSF_SNEAKERPANEL)
+	{
+		totalflag |= GRS_SNEAKERPANEL;
+	}
+	if ((sec->specialflags & specialflagstohunt) & SSF_REDPOGOSPRING)
+	{
+		totalflag |= GRS_POGOSRINGRED;
+	}
+	if ((sec->specialflags & specialflagstohunt) & SSF_YELLOWPOGOSPRING)
+	{
+		totalflag |= GRS_POGOSRINGYELLOW;
+	}
+
+	// People use special shifting to remap some effects on the fly, we need to support more then on race start.
+	if (mapnamespace == MNS_SRB2KART)
+	{
+		switch (GETSECSPECIAL(sec->special, 3))
 		{
-			totalflag |= GRS_WATERPANEL;
+			case 1: // SRB2kart: Spring Panel
+			{
+				if (!((sec->specialflags & specialflagstohunt) & SSF_REDPOGOSPRING))
+				{
+					totalflag |= GRS_POGOSRINGRED;
+				}
+				break;
+			}
+			case 3: // SRB2kart: Spring Panel (capped speed)
+			{
+				if (!((sec->specialflags & specialflagstohunt) & SSF_YELLOWPOGOSPRING))
+				{
+					totalflag |= GRS_POGOSRINGYELLOW;
+				}
+				break;
+			}
+			default:
+			{
+				break;
+			}
 		}
-		if ((sec->specialflags & specialflagstohunt) & SSF_SNEAKERPANEL)
+
+		switch (GETSECSPECIAL(sec->special, 4))
 		{
-			totalflag |= GRS_SNEAKERPANEL;
-		}
-		if ((sec->specialflags & specialflagstohunt) & SSF_REDPOGOSPRING)
-		{
-			totalflag |= GRS_POGOSRINGRED;
-		}
-		if ((sec->specialflags & specialflagstohunt) & SSF_YELLOWPOGOSPRING)
-		{
-			totalflag |= GRS_POGOSRINGYELLOW;
+			case 6: // SRB2kart 190117 - Sneaker Panel
+			{
+				if (!((sec->specialflags & specialflagstohunt) & SSF_SNEAKERPANEL))
+				{
+					totalflag |= GRS_SNEAKERPANEL;
+				}
+				break;
+			}
+			default:
+			{
+				break;
+			}
 		}
 	}
 
@@ -1994,9 +2056,30 @@ grazespecials_t K_GetTouchingSectorTerrainFlags(mobj_t* mo,
 			// we will do essentially the same checks as above instead of bothering with
 			// top/bottom height of the FOF. Reminder that an FOF's floor is its bottom,
 			// silly!
-			if (((s2->flags & MSF_FLIPSPECIAL_FLOOR) && mo->z == cel)  // "floor" check
-			    || ((s2->flags & MSF_FLIPSPECIAL_CEILING) &&
-				(mo->z + mo->height) == flr))  // "ceiling" check.
+
+			// We need to check for "intersections" for FOFs; many a SRB2Kart map sets
+			// up intagible panels you're meant to phase through. So, all the
+			// flipspecials do here is swap the check order!
+			dboolean touching_fof = false;
+
+			if ((s2->flags & MSF_FLIPSPECIAL_FLOOR) && (mo->z <= cel))  // "floor" check
+			{
+				if ((mo->z + mo->height) >= flr)
+				{
+					touching_fof = true;
+				}
+			}
+
+			if ((s2->flags & MSF_FLIPSPECIAL_CEILING) &&
+			    ((mo->z + mo->height) >= flr))  // "ceiling" check.
+			{
+				if (mo->z <= cel)
+				{
+					touching_fof = true;
+				}
+			}
+
+			if (touching_fof)
 			{
 				// For FOFs, *ceilings* are floors, *floors* are ceilings
 				// Eeeeevery thing you know is wrong, black is white, up is down,
@@ -2949,6 +3032,7 @@ static void K_RespawnChecker(player_t *player)
 			player->mo->colorized = false;
 			player->dropdash = 0;
 			player->respawn = 0;
+			player->pflags &= ~(PF_KILLBIND); // Remove the "KILLBIND" flag if the player force-respawned
 		}
 	}
 
@@ -3415,11 +3499,16 @@ dboolean K_ApplyOffroad(const player_t *player)
 	return true;
 }
 
+dboolean K_PlayerInOffroad(const player_t *player)
+{
+	return ((player->applyoffroad) && (player->offroad > 0));
+}
+
 fixed_t K_PlayerTripwireSpeedThreshold(const player_t *player)
 {
 	fixed_t required_speed = 2 * K_GetKartSpeed(player, false, false); // 200%
 
-	if (player->offroad && K_ApplyOffroad(player))
+	if (K_PlayerInOffroad(player))
 	{
 		// Increase to 300% if you're lawnmowering.
 		required_speed = (required_speed * 3) / 2;
@@ -3569,7 +3658,7 @@ dboolean K_CanPlayerMaintainWaterRun(player_t *player)
 		return true;
 	}
 
-	return false;
+	return player->dowaterrun;
 }
 
 void K_SpawnWaterTrail(mobj_t *mobj)
@@ -3933,7 +4022,7 @@ static void K_UpdateSlopeBoost(player_t *player)
 		brake = SLOPEBRAKEMOD;
 	}
 
-	if (!slope || (player->offroad && K_ApplyOffroad(player)) || !player->speed)
+	if (!slope || (K_PlayerInOffroad(player)) || !player->speed)
 	{
 		K_DoSlopeBrake(player, player->prevslopeboost, brake);
 		return;
@@ -4015,7 +4104,7 @@ static void K_GetKartBoostPower(player_t *player)
 	}
 
 	// Offroad is separate, it's difficult to factor it in with a variable value anyway.
-	if (K_ApplyOffroad(player) && player->offroad >= 0)
+	if (K_PlayerInOffroad(player))
 		boostpower = FixedDiv(boostpower, player->offroad + FRACUNIT);
 
 	if (player->bananadrag > TICRATE)
@@ -4213,7 +4302,7 @@ static void K_GetKartBoostPower(player_t *player)
 	// value smoothing
 	if (K_StackingActive())
 	{
-		if (player->offroad && K_ApplyOffroad(player) && !player->flamestore)
+		if (K_PlayerInOffroad(player) && !player->flamestore)
 		{
 			player->speedboost = max(finalspeedboost, player->speedboost)/2;
 			player->accelboost = max(finalaccelboost, player->accelboost)/2;
@@ -6079,6 +6168,13 @@ void K_SpawnBoostTrail(player_t *player)
 		flame->angle = travelangle;
 		flame->fuse = TICRATE*2;
 		flame->destscale = player->mo->scale;
+
+		if (cv_coloredsneakertrail.value)
+		{
+			flame->colorized = true;
+			flame->color = player->skincolor;
+		}
+
 		P_SetScale(flame, player->mo->scale);
 		// not K_MatchGenericExtraFlags so that a stolen sneaker can be seen
 		K_FlipFromObject(flame, player->mo);
@@ -6426,6 +6522,13 @@ mobj_t *K_ThrowKartItem(player_t *player, dboolean missile, mobjtype_t mapthing,
 
 				if (mo->eflags & MFE_UNDERWATER)
 					mo->momz = (117 * mo->momz) / 200;
+
+				if (cv_bananthrowroll.value && (mapthing == MT_BANANA))
+				{
+					const angle_t speen = (angle_t)FixedAngle(M_RandomRange(-180, 180) << FRACBITS);
+					//mo->angle = speen;
+					mo->rollangle = speen;
+				}
 			}
 
 			// this is the small graphic effect that plops in you when you throw an item:
@@ -7865,6 +7968,21 @@ static void K_MoveHeldObjects(player_t *player)
 					}
 					*/
 
+					// "jitter" dragged bananas around
+					if (cv_bananajitter.value &&
+						player->speed > 0 && P_IsObjectOnGround(player->mo) && player->bananadrag > TICRATE)
+					{
+						const fixed_t halfpspeed = FixedDiv(player->speed, K_GetKartSpeed(player, false, false))/2;
+
+						if (M_RandomChance(min(FRACUNIT/2, halfpspeed)))
+						{
+							if (leveltime & 1)
+								cur->spriteyoffset += 8*(2*FRACUNIT)/7;
+							else
+								cur->spriteyoffset -= 8*(2*FRACUNIT)/7;
+						}
+					}
+
 					if (speed > dist)
 					{
 						P_InstaThrust(cur, cur->angle, speed-dist);
@@ -8604,7 +8722,11 @@ int32_t K_ChainOrDeincrementTime(player_t *player, int32_t timer, int32_t deincr
 	if (K_BoostChain(player, timer, chainsound))
 	{
 		// Its time to chain.
-		return max(1, timer);
+
+		// People actually had an issue with stalling the timer at the last tick, due to how it messes with timers:
+		// "sneaker timer is stuck at 0.02 instead of = to your mt which increases the duration of the chain and stack"
+		// So: let's just do this and hope for the best...
+		return max(player->chaintimer, timer);
 	}
 
 	// Continue to drain the timer as normal.
@@ -8657,7 +8779,7 @@ static void K_HandleRingDeincrement(player_t *player, dboolean chainnerf)
 			finalringtimer += subring;
 		}
 
-		player->chaintimer = max(player->ringboost, player->chaintimer);
+		player->chaintimer = max(1, player->chaintimer);
 	}
 
 	player->ringboost = max(0, player->ringboost - finalringtimer);
@@ -9029,7 +9151,7 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	if (!P_IsPredicting())
 		K_UpdateDraft(player);
 
-	if (player->offroad && K_ApplyOffroad(player) && !(cv_kartflame_offroadburn.value && player->flameoverheat))
+	if (K_PlayerInOffroad(player) && !(cv_kartflame_offroadburn.value && player->flameoverheat))
 	{
 		// Log offroad tics
 		player->ranklog.timeoffroadcurrent++;
@@ -9824,6 +9946,13 @@ void K_KartPlayerThink(player_t *player, ticcmd_t *cmd)
 	}
 
 	player->prevonground = P_IsObjectOnGround(player->mo);
+
+	// Make sure we can even APPLY offroad...
+	// We do this after all the main logic so Lua can hijack this!
+	player->applyoffroad = K_ApplyOffroad(player);
+
+	// Cull water-run here for the same reasons
+	player->dowaterrun = false;
 
 	// Update SPB timer...
 	if (!P_IsPredicting())
@@ -12044,7 +12173,7 @@ static void K_KartDrift(player_t *player, dboolean onground)
 
 		// Disable drift-sparks until you're going fast enough
 		if (!(player->pflags & PF_GETSPARKS)
-			|| (player->offroad && K_ApplyOffroad(player) && !(cv_kartflame_offroadburn.value && player->flameoverheat)))
+			|| (K_PlayerInOffroad(player) && !(cv_kartflame_offroadburn.value && player->flameoverheat)))
 			driftadditive = 0;
 
 		if (player->speed > minspeed*2)
@@ -13122,7 +13251,7 @@ static uint32_t K_UpdateDistanceFromCluster(player_t* player)
 
 #undef FARTHESTCLUSDIS
 
-uint32_t K_GetClusterDistanceForPlayer(player_t * player)
+uint32_t K_GetClusterDistanceForPlayer(const player_t * player)
 {
 	if (clusterjustchanged)
 	{
@@ -14785,7 +14914,21 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 	if (player->growshrinktimer <= 0)
 		player->growcancel = -1;
 
-	if (player->hyudorotimer > 0)
+	if (cv_reducevfx.value && player->hyudorotimer > 0)
+	{
+		int32_t hyu = hyudorotime;
+
+		player->mo->renderflags |= RF_DONTDRAW | RF_MODULATE;
+		player->mo->renderflags &= ~K_GetPlayerDontDrawFlag(player);
+
+		if (!(leveltime & 1) && (player->hyudorotimer < (TICRATE/2) || player->hyudorotimer > hyu-(TICRATE/2)))
+		{
+			player->mo->renderflags &= ~(RF_DONTDRAW | RF_BLENDMASK);
+		}
+
+		player->flashing = player->hyudorotimer; // We'll do this for now, let's people know about the invisible people through subtle hints
+	}
+	else if (player->hyudorotimer > 0)
 	{
 		int32_t hyu = hyudorotime;
 
@@ -14806,6 +14949,7 @@ void K_MoveKartPlayer(player_t *player, dboolean onground)
 	else if (player->hyudorotimer == 0)
 	{
 		player->mo->renderflags &= ~RF_DONTDRAW;
+		player->mo->renderflags &= ~RF_BLENDMASK;
 	}
 
 	if ((gametypes[gametype]->rules & GTR_BUMPERS) && player->bumper <= 0) // dead in match? you da bomb

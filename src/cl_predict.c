@@ -560,6 +560,7 @@ typedef struct cl_pred_lua_snap_s
 	fixed_t pre_boostpower, pre_speedboost, pre_accelboost;
 	fixed_t pre_scale;
 	fixed_t pre_momx, pre_momy, pre_momz;
+	dboolean pre_applyoffroad, pre_dowaterrun;
 
 	// Captured right after native P_PlayerThink (before Lua PlayerThink)
 	angle_t nat_drawangle;
@@ -578,6 +579,7 @@ typedef struct cl_pred_lua_snap_s
 	fixed_t nat_scale;
 	fixed_t nat_momx, nat_momy, nat_momz;
 	dboolean nat_onground;
+	dboolean nat_applyoffroad, nat_dowaterrun;
 
 	// Captured right after Lua PlayerThink (isolates PlayerThink changes from P_MobjThinker)
 	dboolean luapt_changed_sprite;
@@ -595,6 +597,7 @@ typedef struct cl_pred_lua_snap_s
 	fixed_t prev_post_boostpower, prev_post_speedboost, prev_post_accelboost;
 	fixed_t prev_post_scale;
 	fixed_t prev_post_momx, prev_post_momy, prev_post_momz;
+	dboolean prev_post_applyoffroad, prev_post_dowaterrun;
 } cl_pred_lua_snap_t;
 
 typedef struct cl_pred_lua_vis_s
@@ -651,6 +654,10 @@ typedef struct cl_pred_lua_vis_s
 	fixed_t post_speedboost_delta;
 	dboolean has_post_accelboost;
 	fixed_t post_accelboost_delta;
+	dboolean has_applyoffroad;
+	dboolean applyoffroad_override;
+	dboolean has_dowaterrun;
+	dboolean dowaterrun_override;
 } cl_pred_lua_vis_t;
 
 #define CLPRED_SEQ_SLOTS 4
@@ -1260,6 +1267,10 @@ static inline dboolean CL_PredApplyLuaPreBoost(player_t *p, mobj_t *mo, const cl
 	*saved_scale = mo->scale;
 	if (!lvis || P_PlayerInPain(p))
 		return false;
+	if (lvis->has_applyoffroad)
+		p->applyoffroad = lvis->applyoffroad_override;
+	if (lvis->has_dowaterrun)
+		p->dowaterrun = lvis->dowaterrun_override;
 	if (lvis->has_pre_accelboost)
 		p->accelboost += lvis->pre_accelboost_delta;
 	if (lvis->has_pre_scale && lvis->pre_scale_override > 0 && mo->scale > lvis->pre_scale_override)
@@ -1288,6 +1299,10 @@ static inline void CL_PredApplyLuaPostBoost(player_t *p, const cl_pred_lua_vis_t
 	}
 	if (lvis->has_post_accelboost)
 		p->accelboost += lvis->post_accelboost_delta;
+	if (lvis->has_applyoffroad)
+		p->applyoffroad = lvis->applyoffroad_override;
+	if (lvis->has_dowaterrun)
+		p->dowaterrun = lvis->dowaterrun_override;
 }
 
 // Mirrors the P_PlayerAfterThink ground and conveyor cleanup (SECTORSPECIALSAFTERTHINK order).
@@ -1713,6 +1728,8 @@ void CL_PredCapturePreNativePlayer(player_t *player)
 	snap->pre_momx = player->mo->momx;
 	snap->pre_momy = player->mo->momy;
 	snap->pre_momz = player->mo->momz;
+	snap->pre_applyoffroad = (player->applyoffroad != false);
+	snap->pre_dowaterrun = (player->dowaterrun != false);
 }
 
 void CL_PredCapturePostNativePlayer(player_t *player)
@@ -1749,6 +1766,8 @@ void CL_PredCapturePostNativePlayer(player_t *player)
 	snap->nat_momy = mo->momy;
 	snap->nat_momz = mo->momz;
 	snap->nat_onground = P_IsObjectOnGround(mo);
+	snap->nat_applyoffroad = (player->applyoffroad != false);
+	snap->nat_dowaterrun = (player->dowaterrun != false);
 	snap->post_luapt_valid = false;
 	snap->luapt_changed_sprite = false;
 	snap->luapt_launch = false;
@@ -1920,15 +1939,35 @@ void CL_PredFinalizeLuaDeltas(void)
 				vis->has_pre_scale = true;
 				vis->pre_scale_override = snap->pre_scale;
 			}
+			if (snap->pre_applyoffroad != snap->prev_post_applyoffroad)
+			{
+				vis->has_applyoffroad = true;
+				vis->applyoffroad_override = snap->pre_applyoffroad;
+			}
+			if (snap->pre_dowaterrun != snap->prev_post_dowaterrun)
+			{
+				vis->has_dowaterrun = true;
+				vis->dowaterrun_override = snap->pre_dowaterrun;
+			}
 		}
 
-		// 7. Post-native Lua boost tweaks (e.g. Acrobatics trickboost/augment, Frontrun comeback)
+		// 7. Post-native Lua boost and per-tic terrain flag tweaks (e.g. Acrobatics, Frontrun, custom offroad/water-run)
 		DIFF_CLAMPED(has_post_boostpower, post_boostpower_delta,
 			p->boostpower - snap->nat_boostpower, -(FRACUNIT >> 1), 2 * FRACUNIT);
 		DIFF_CLAMPED(has_post_speedboost, post_speedboost_delta,
 			p->speedboost - snap->nat_speedboost, -(FRACUNIT >> 1), 2 * FRACUNIT);
 		DIFF_CLAMPED(has_post_accelboost, post_accelboost_delta,
 			p->accelboost - snap->nat_accelboost, -2 * FRACUNIT, 4 * FRACUNIT);
+		if ((p->applyoffroad != false) != snap->nat_applyoffroad)
+		{
+			vis->has_applyoffroad = true;
+			vis->applyoffroad_override = (p->applyoffroad != false);
+		}
+		if ((p->dowaterrun != false) != snap->nat_dowaterrun)
+		{
+			vis->has_dowaterrun = true;
+			vis->dowaterrun_override = (p->dowaterrun != false);
+		}
 
 #undef DIFF_FIELD
 #undef DIFF_CLAMPED
@@ -1956,6 +1995,8 @@ void CL_PredFinalizeLuaDeltas(void)
 		snap->prev_post_momx = mo->momx;
 		snap->prev_post_momy = mo->momy;
 		snap->prev_post_momz = mo->momz;
+		snap->prev_post_applyoffroad = (p->applyoffroad != false);
+		snap->prev_post_dowaterrun = (p->dowaterrun != false);
 		CL_PredClearSnapFlags(snap);
 	}
 }

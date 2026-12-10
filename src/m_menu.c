@@ -4,7 +4,7 @@
 // Copyright (C) 1998-2000 by DooM Legacy Team.
 // Copyright (C) 2011-2016 by Matthew "Kaito Sinclaire" Walsh.
 // Copyright (C) 1999-2025 by Sonic Team Junior.
-// Copyright (C) 2026 by Team BlanKart.
+// Copyright (C) 2026 by BlanKart Team.
 //
 // This program is free software distributed under the
 // terms of the GNU General Public License, version 2.
@@ -438,9 +438,7 @@ static dboolean M_ItemSelectable(const menuitem_t *item)
 // TODO this ought to be controlled by the item argument...
 static uint32_t M_StringCvarLength(consvar_t *cv)
 {
-	if (cv == &cv_dummyip)
-		return 28;
-	else if (cv == &cv_dummyname || cv == &cv_playername[0] || cv == &cv_playername[1] || cv == &cv_playername[2] || cv == &cv_playername[3])
+	if (cv == &cv_dummyname || cv == &cv_playername[0] || cv == &cv_playername[1] || cv == &cv_playername[2] || cv == &cv_playername[3])
 		return MAXPLAYERNAME + 1;
 	else if (cv == &cv_dummyreplaysave)
 		return 65;
@@ -831,14 +829,20 @@ fixed_t M_GetMapThumbnail(mapnum_t mapnum, patch_t **out)
 }
 
 // Options
+int32_t MR_Options(int32_t choice)
+{
+	(void)choice;
+
+	if (gamestate == GS_MENU || menustack[1] == MN_PLAYBACK)
+		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MAIN].fadestrength;
+	else
+		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MPAUSE].fadestrength;
+
+	return true;
+}
 
 void MP_TickOptions(menupanelinst_t *pi)
 {
-	if (gamestate == GS_MENU)
-		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MAIN].fadestrength;
-	else
-		menudefs[MN_OP_MAIN].fadestrength = menudefs[MN_MPAUSE].fadestrength;;
-
 	M_SetItemDisabled(pi, "CUSTOM", menudefs[MN_OP_CUSTOM].numpanels == 0);
 }
 
@@ -982,7 +986,7 @@ void Screenshot_option_Onchange(void)
 	Reinitialize();
 }
 
-void Moviemode_mode_Onchange(void)
+void Lossless_Recorder_mode_Onchange(void)
 {
 	Reinitialize();
 }
@@ -990,11 +994,6 @@ void Moviemode_mode_Onchange(void)
 void Addons_option_Onchange(void)
 {
 	Reinitialize();
-}
-
-void Moviemode_option_Onchange(void)
-{
-	;
 }
 
 //width now 9 so we can make moe's "2D" grid just an option in the normal grid
@@ -1379,13 +1378,13 @@ static void M_ChangeCvar(menuitem_t *item, int8_t direction)
 {
 	consvar_t *cv = item->cvar;
 	int32_t amount = item->argument ? item->argument : cv->flags & CV_FLOAT ? FRACUNIT/16 : 1;
-	amount *= direction;
+	amount *= direction > 0 ? 1 : -1;
 
 	if (cv->flags & CV_FLOAT)
 	{
 		char s[20];
-		float n = FIXED_TO_FLOAT(cv->value + amount);
-		snprintf(s, sizeof(s), "%ld%s", (long)n, M_Ftrim(n));
+		float n = FIXED_TO_FLOAT(CLAMP(cv->value + amount, cv->PossibleValue[0].value, cv->PossibleValue[1].value));
+		snprintf(s, sizeof(s), "%.4f", n);
 		CV_Set(cv, s);
 	}
 	else
@@ -1961,7 +1960,7 @@ void M_Drawer(void)
 			else if (fastcmp(curbgname, "SRB2KTTL") && (!curbghide || !titlemapinaction))
 				F_TitleBGScroll(5, menuanimtimer);
 			else if (fastcmp(curbgname, "BLANKTTL") && (!curbghide || !titlemapinaction))
-				F_BlanTitleBG(menuanimtimer);
+				F_BlanTitleBG(menuanimtimer, SKINCOLOR_NAVY);
 			else if ((!curbghide || !titlemapinaction))
 				F_SkyScroll(curbgxspeed, curbgyspeed, curbgname);
 			if (curfadevalue)
@@ -2545,6 +2544,29 @@ static void handle_dpad(event_t* ev, int32_t device, dboolean keyup)
 	if (pid == -1)
 		return;
 
+	if (keyboardcontrolled)
+	{
+		switch (ev->data1)
+		{
+			case KEY_UPARROW:
+				menucmd[0].ev_dpad_ud =  keyup ? 0 : -1;
+				break;
+			case KEY_DOWNARROW:
+				menucmd[0].ev_dpad_ud = keyup ? 0 : 1;
+				break;;
+			case KEY_LEFTARROW:
+				menucmd[0].ev_dpad_lr = keyup ? 0 : -1;
+				break;
+			case KEY_RIGHTARROW:
+				menucmd[0].ev_dpad_lr = keyup ? 0 : 1;
+				break;
+			default:
+				break;
+		}
+
+		return;
+	}
+
 	switch (ev->data1)
 	{
 		case KEY_HAT1+0:
@@ -2568,7 +2590,7 @@ void M_HandleDpadEvent(event_t* ev)
 {
 	int32_t device = ev->device;
 
-	if (ev->data1 < KEY_JOY1 || ev->data1 >= JOYINPUTEND)
+	if (ev->data1 < 0 || ev->data1 >= JOYINPUTEND)
 		return;
 
 	switch (ev->type)
@@ -2614,23 +2636,16 @@ void M_UpdateMenuCMD(uint8_t i, dboolean bailrequired)
 
 	if (keyboardcontrolled && i == 0 && (menustack[0] || messagebox.active))
 	{
+		if (menucmd[i].ev_dpad_ud < 0) { menucmd[i].dpad_ud--; }
+
+		if (menucmd[i].ev_dpad_ud > 0) { menucmd[i].dpad_ud++; }
+
+		if (menucmd[i].ev_dpad_lr < 0) { menucmd[i].dpad_lr--; }
+
+		if (menucmd[i].ev_dpad_lr > 0) { menucmd[i].dpad_lr++; }
+
 		switch (thisMenuKey)
 		{
-			case KEY_UPARROW:
-				menucmd[i].dpad_ud--;
-				break;
-			case KEY_DOWNARROW:
-				menucmd[i].dpad_ud++;
-				break;
-
-			case KEY_LEFTARROW:
-				menucmd[i].dpad_lr--;
-				break;
-
-			case KEY_RIGHTARROW:
-				menucmd[i].dpad_lr++;
-				break;
-
 			case KEY_ENTER:
 				menucmd[i].buttons |= MBT_CONFIRM;
 				break;
@@ -2762,11 +2777,23 @@ sfxenum_t M_MenuTypingSounds(int32_t key)
 	}
 }
 
-void M_OpenVirtualKeyboard(textinput_t *textinput, char *buffer, menuitem_t *item)
+void M_OpenVirtualKeyboard(textinput_t *textinput, char *buffer, uint32_t buffersize, menuitem_t *item)
 {
 	if (item == NULL)
 	{
 		M_StartMessage2("Failed to open Keyboard", "Failed to open Keyboard dialog.\nSupplied item does not exist.\n", MB_NONE, MM_NOTHING, "Press any key", NULL);
+		return;
+	}
+
+	if (item->cvar == NULL)
+	{
+		M_StartMessage2("Failed to open Keyboard", "Failed to open Keyboard dialog.\nItem does not contain CVAR.\n", MB_NONE, MM_NOTHING, "Press any key", NULL);
+		return;
+	}
+
+	if (M_StringCvarLength(item->cvar) > buffersize)
+	{
+		M_StartMessage2("Failed to open Keyboard", "Failed to open Keyboard dialog.\nSize of CVAR string longer than buffer size.\n", MB_NONE, MM_NOTHING, "Press any key", NULL);
 		return;
 	}
 
@@ -2782,6 +2809,7 @@ void M_OpenVirtualKeyboard(textinput_t *textinput, char *buffer, menuitem_t *ite
 
 	M_TextInputInit(menutyping.textinput, buffer, M_StringCvarLength(menutyping.item->cvar));
 	M_TextInputSetString(menutyping.textinput, menutyping.item->cvar->string);
+
 	I_SetTextInput(true);
 }
 
@@ -3211,7 +3239,7 @@ static void M_HandleMenuInput(void)
 				return;
 
 			menutyping.keyboardtyping = thisMenuKey != 0 ? true : false;	// If we entered this menu by pressing a menu Key, default to keyboard typing, otherwise use controller.
-			M_OpenVirtualKeyboard(&menuinput, menu_text_input_buf, item);
+			M_OpenVirtualKeyboard(&menuinput, menu_text_input_buf, MAXSTRINGLENGTH, item);
 			return;
 		}
 	}
@@ -3445,6 +3473,7 @@ void M_Ticker(void)
 		const char *item2 = M_ButtonName(0, gc_brake, keyboardcontrolled);
 
 		memset(&ConfirmString, 0, sizeof(ConfirmString));
+		memset(&DeclineString, 0, sizeof(DeclineString));
 
 		if (messagequit)
 			snprintf(ConfirmString, 64, "%s to quit", item1);
@@ -5358,16 +5387,34 @@ fallback:
 	}
 }
 
-char *M_MessageConfirmText(dboolean gamequit, dboolean forcekeyboard)
+const char *M_MessageConfirmText(dboolean gamequit)
 {
 	messagequit = gamequit;
+
+	const char *item1 = M_ButtonName(0, gc_accelerate, keyboardcontrolled);
+
+	memset(&ConfirmString, 0, sizeof(ConfirmString));
+
+	if (messagequit)
+		snprintf(ConfirmString, 64, "%s to quit", item1);
+	else
+		snprintf(ConfirmString, 64, "%s to confirm", item1);
 
 	return "[CONFIRMSTRING]";
 }
 
-char *M_MessageCancelText(dboolean gamequit, dboolean forcekeyboard)
+const char *M_MessageCancelText(dboolean gamequit)
 {
 	messagequit = gamequit;
+
+	const char *item2 = M_ButtonName(0, gc_brake, keyboardcontrolled);
+
+	memset(&DeclineString, 0, sizeof(DeclineString));
+
+	if (messagequit)
+		snprintf(DeclineString, 64, "%s to return", item2);
+	else
+		snprintf(DeclineString, 64, "%s to cancel", item2);
 
 	return "[DECLINESTRING]";
 }
@@ -6282,7 +6329,7 @@ int32_t MR_HandleAddons(int32_t choice)
 				Reinitialize();
 				break;
 			case EXT_TXT:
-				M_StartMessage2("Addons", va("%c%s\x80\nThis file may not be a console script.\nAttempt to run anyways?\n", ('\x80' + (highlightflags>>V_CHARCOLORSHIFT)), filename), MB_ROUTINE(M_AddonExec) ,MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+				M_StartMessage2("Addons", va("%c%s\x80\nThis file may not be a console script.\nAttempt to run anyways?\n", ('\x80' + (highlightflags>>V_CHARCOLORSHIFT)), filename), MB_ROUTINE(M_AddonExec) ,MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 				break;
 			case EXT_CFG:
 				M_AddonExec(MA_YES);
@@ -6302,7 +6349,7 @@ int32_t MR_HandleAddons(int32_t choice)
 	}
 	else if (M_MenuButtonPressed(0, MBT_INFO2))
 	{
-		M_OpenVirtualKeyboard(&menusearch, menusearchbuf, &addonsearch);
+		M_OpenVirtualKeyboard(&menusearch, menusearchbuf, MAXSTRINGLENGTH+1,  &addonsearch);
 	}
 	else
 	{
@@ -6712,7 +6759,7 @@ int32_t MR_HandleReplayHutList(int32_t choice)
 		return false;
 	else if (M_MenuButtonPressed(0, MBT_INFO2))
 	{
-		M_OpenVirtualKeyboard(&replayqueryinput, replayqueryinput_buffer, &replaysearch);
+		M_OpenVirtualKeyboard(&replayqueryinput, replayqueryinput_buffer, MAXREPLAYQUERY+1, &replaysearch);
 	}
 
 	if (replayquerycheck != sizedirmenu)
@@ -7267,7 +7314,7 @@ int32_t MR_HutStartReplay(int32_t choice)
 	}
 
 	if (warningpopup)
-		M_StartMessage2(loadheader, warning, MB_ROUTINE(M_LoadAddonsResponse), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+		M_StartMessage2(loadheader, warning, MB_ROUTINE(M_LoadAddonsResponse), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	else
 		M_LoadAddonsResponse(MA_YES);
 	return true;
@@ -7745,7 +7792,7 @@ static void M_RetryResponse(int32_t ch)
 int32_t MR_Retry(int32_t choice)
 {
 	(void)choice;
-	M_StartMessage2("Retry?", va("Start this %s over?\n", (gametypes[gametype]->rules & GTR_CIRCUIT) ? "race" : "battle"), MB_ROUTINE(M_RetryResponse),MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+	M_StartMessage2("Retry?", va("Start this %s over?\n", (gametypes[gametype]->rules & GTR_CIRCUIT) ? "race" : "battle"), MB_ROUTINE(M_RetryResponse),MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	return true;
 }
 
@@ -8941,12 +8988,12 @@ int32_t MR_SetGuestReplay(int32_t arg)
 		break;
 	case 3: // guest
 	default:
-		M_StartMessage2("Guest", M_GetText("Are you sure you want to\ndelete the guest replay data?\n"), MB_ROUTINE(M_EraseGuest), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+		M_StartMessage2("Guest", M_GetText("Are you sure you want to\ndelete the guest replay data?\n"), MB_ROUTINE(M_EraseGuest), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 		return true;
 	}
 	CLEANUP(pfree) char *gpath = G_GetRecordReplayFolder(true, levellistmode == LLM_ITEMBREAKER);
 	if (G_CheckRecordReplay(gpath, cv_nextmap.value, UINT16_MAX, REPLAY_GUEST))
-		M_StartMessage2("Guest", M_GetText("Are you sure you want to\noverwrite the guest replay data?\n"), MB_ROUTINE(which), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+		M_StartMessage2("Guest", M_GetText("Are you sure you want to\noverwrite the guest replay data?\n"), MB_ROUTINE(which), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	else
 		which(MA_YES);
 	return true;
@@ -9001,7 +9048,7 @@ int32_t MR_EndGame(int32_t choice)
 	if (!Playing())
 		return false;
 
-	M_StartMessage2("End Game", M_GetText("Are you sure you want to end the game?\n"), MB_ROUTINE(M_ExitGameResponse), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+	M_StartMessage2("End Game", M_GetText("Are you sure you want to end the game?\n"), MB_ROUTINE(M_ExitGameResponse), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	return true;
 }
 
@@ -9129,8 +9176,6 @@ int32_t MR_Connect(int32_t arg)
 {
 	// do not call menuexitfunc
 	M_ClearMenusEx(false, true);
-
-	CV_Set(&cv_lastserver, I_GetNodeAddress(serverlist[arg + cv_dummyserverpage.value * M_ServersPerPage()].node));
 
 	COM_BufAddText(va("connect node %d\n", serverlist[arg + cv_dummyserverpage.value * M_ServersPerPage()].node));
 	return true;
@@ -9470,18 +9515,44 @@ static void M_ConnectMenu(int32_t choice)
 #endif/*defined (MASTERSERVER) && defined (HAVE_THREADS)*/
 }
 
-int32_t MR_ConnectMenuModChecks(int32_t choice)
+static void M_LastServerMenu(int32_t choice)
 {
 	(void)choice;
+	M_MessageboxClose(false);
+	// modified game check: no longer handled
+	// we don't request a restart unless the filelist differs
+
+	M_EnterMenu(MN_MP_LASTSERVER, false, 0);
+}
+
+int32_t MR_ConnectMenuModChecks(int32_t choice)
+{
 	// okay never mind we want to COMMUNICATE to the player pre-emptively instead of letting them try and then get confused when it doesn't work
 
-	if (modifiedgame)
+	if (choice == 0)
 	{
-		M_StartMessage2("Notice", M_GetText("You have addons loaded.\nYou won't be able to join netgames!\n\nTo play online, restart the game\nand don't load any addons.\nBlanKart will automatically add\neverything you need when you join.\n"), MB_ROUTINE(M_ConnectMenu), MM_NOTHING, "Press any key", NULL);
+		if (modifiedgame)
+		{
+			M_StartMessage2("Notice", M_GetText("You have addons loaded.\nYou won't be able to join new netgames!\nIf you left a server rejoining should be fine.\n\nTo play online, restart the game\nand don't load any addons.\nBlanKart will automatically add\neverything you need when you join.\n"), MB_ROUTINE(M_ConnectMenu), MM_NOTHING, "Press any key", NULL);
+			return true;
+		}
+
+		M_ConnectMenu(-1);
+		return true;
+
+	}
+	else if (choice == 1)
+	{
+		if (modifiedgame)
+		{
+			M_StartMessage2("Notice", M_GetText("You have addons loaded.\nYou won't be able to join new netgames!\nIf you left a server rejoining should be fine.\n\nTo play online, restart the game\nand don't load any addons.\nBlanKart will automatically add\neverything you need when you join.\n"), MB_ROUTINE(M_LastServerMenu), MM_NOTHING, "Press any key", NULL);
+			return true;
+		}
+
+		M_LastServerMenu(0);
 		return true;
 	}
 
-	M_ConnectMenu(-1);
 	return true;
 }
 
@@ -9561,7 +9632,6 @@ int32_t MR_ConnectIP(int32_t choice)
 
 	M_ClearMenusEx(true, true);
 
-	CV_Set(&cv_lastserver,cv_dummyip.string);
 	COM_BufAddText(va("connect \"%s\"\n", cv_dummyip.string));
 
 	// A little "please wait" message.
@@ -9574,20 +9644,75 @@ int32_t MR_ConnectIP(int32_t choice)
 	return true;
 }
 
-//Join Last server
+// Join Last server
 int32_t MR_ConnectLastServer(int32_t choice)
 {
 	(void)choice;
 
-	if (!*cv_lastserver.string)
+	menupanelinst_t *pi = &curpanels[panelOn];
+	menuitem_t *item = &pi->items[pi->itemon];
+
+	if (item->extra)
 	{
-		M_StartMessage2("Connect", "You haven't previosuly joined a server.\n", MB_NONE, MM_NOTHING, "Press any key", NULL);
-		return false;
+		COM_BufAddText(va("connect \"%s\"\n", item->extra));
+		M_ClearMenusEx(true, true);
 	}
 
-	M_ClearMenusEx(true, true);
-	COM_BufAddText(va("connect \"%s\"\n", cv_lastserver.string));
 	return true;
+}
+
+void MP_PrepLastServerList(menupanelinst_t *pi)
+{
+	size_t index, listsize = 0;
+
+	M_ClearPanelItems(pi);
+
+	for (index = 0; index < NUMLOGIP; index++)
+	{
+		if (*joinedIPlist[index][0])
+		{
+			menuitem_t *item = M_AppendMenuItem(pi, 0, 0, IT_INTERACT);
+			item->routine = MR_ConnectLastServer;
+			// Name + date
+			M_SetItemTextRaw(item, va("%s %s", joinedIPlist[index][2], joinedIPlist[index][1]));
+			// ip
+			M_SetItemExtraRaw(item, joinedIPlist[index][0]);
+			M_SetItemTooltipRaw(item, joinedIPlist[index][0]);
+			listsize++;
+		}
+	}
+
+	if (listsize > 0)
+	{
+		M_RawSetItemOn(pi, 0);
+	}
+	else
+	{
+		M_ReturnToConnectMenu();
+		M_StartMessage2("Last Server", "You haven't previously joined a server.\n", MB_NONE, MM_NOTHING, "Press any key", NULL);
+	}
+}
+
+void MP_TickLastServerList(menupanelinst_t *pi)
+{
+	size_t i;
+
+	menuitemstyle_t *style = DEH_FindMenuItemStyle("LASTSERVERSELECT");
+	if (style == NULL)
+		return;
+
+	style->parts[0].xofs = 0;
+	for (i = 0; i < pi->numitems; i++)
+	{
+		if (pi->items[i].style == style)
+			pi->items[i].style = NULL;
+
+		if (i != pi->itemon)
+			continue;
+
+		pi->items[i].style = style;
+		style->parts[0].xofs = -M_ReplayHutScroll(M_ItemWidth(pi, i) - vid.scaledwidth*FRACUNIT + pi->x*2, cursortimer);
+	}
 }
 
 // ========================
@@ -10652,19 +10777,19 @@ int32_t MR_EraseData(int32_t arg)
 	else
 		eschoice = M_GetText("ALL game data");
 
-	M_StartMessage2("Delete Data?", va(esstr, eschoice), MB_ROUTINE(M_EraseDataResponse), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+	M_StartMessage2("Delete Data?", va(esstr, eschoice), MB_ROUTINE(M_EraseDataResponse), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	return true;
 }
 
 void MP_ScreenshotOptions(menupanelinst_t *pi)
 {
 	M_SetItemVisible(pi, "FOLDER", cv_screenshot_option.value == 3);
-	M_SetItemVisible(pi, "GIFOPTIMIZE", cv_moviemode.value == MM_GIF);
-	M_SetItemVisible(pi, "GIFDOWNSCALE", cv_moviemode.value == MM_GIF);
-	M_SetItemVisible(pi, "APNGMEMORY", cv_moviemode.value == MM_APNG);
-	M_SetItemVisible(pi, "APNGCOMPRESSION", cv_moviemode.value == MM_APNG);
-	M_SetItemVisible(pi, "APNGSTRATEGY", cv_moviemode.value == MM_APNG);
-	M_SetItemVisible(pi, "APNGWINDOW", cv_moviemode.value == MM_APNG);
+	M_SetItemVisible(pi, "GIFOPTIMIZE", cv_lossless_recorder.value == MM_GIF);
+	M_SetItemVisible(pi, "GIFDOWNSCALE", cv_lossless_recorder.value == MM_GIF);
+	M_SetItemVisible(pi, "APNGMEMORY", cv_lossless_recorder.value == MM_APNG);
+	M_SetItemVisible(pi, "APNGCOMPRESSION", cv_lossless_recorder.value == MM_APNG);
+	M_SetItemVisible(pi, "APNGSTRATEGY", cv_lossless_recorder.value == MM_APNG);
+	M_SetItemVisible(pi, "APNGWINDOW", cv_lossless_recorder.value == MM_APNG);
 }
 
 // =============
@@ -10814,7 +10939,8 @@ void MP_SetupControls(menupanelinst_t *pi)
 	//M_SetItemVisible(pi, "VIEWPOINT", player1); // Viewpoint
 	// 19 is Reset Camera, 20 is Toggle Chasecam
 	M_SetItemVisible(pi, "SCREENSHOT", player1); // Screenshot
-	M_SetItemVisible(pi, "RECORDGIF", player1); // GIF
+	M_SetItemVisible(pi, "STARTMOVIE", player1); // Movie
+	M_SetItemVisible(pi, "STARTLOSSLESS", player1); // Lossless
 	M_SetItemVisible(pi, "SYSTEMMENU", player1); // System Menu
 	M_SetItemVisible(pi, "CONSOLE", player1); // Console
 	/*
@@ -10957,7 +11083,7 @@ static void M_ResetControlsResponse(int32_t ch)
 int32_t MR_ResetControls(int32_t choice)
 {
 	(void)choice;
-	M_StartMessage2("Cnntrols", va(M_GetText("Reset Player %d's controls to defaults?\n"), setupcontrolplayer), MB_ROUTINE(M_ResetControlsResponse), MM_YESNO, M_MessageConfirmText(false, false), M_MessageCancelText(false, false));
+	M_StartMessage2("Cnntrols", va(M_GetText("Reset Player %d's controls to defaults?\n"), setupcontrolplayer), MB_ROUTINE(M_ResetControlsResponse), MM_YESNO, M_MessageConfirmText(false), M_MessageCancelText(false));
 	return true;
 }
 
@@ -11838,7 +11964,7 @@ int32_t MR_QuitSRB2(int32_t choice)
 	// We pick index 0 which is language sensitive, or one at random,
 	// between 1 and maximum number.
 	(void)choice;
-	M_StartMessage2("Leave Game?", quitmsg[M_RandomKey(NUM_QUITMESSAGES)], MB_ROUTINE(M_QuitResponse), MM_YESNO, M_MessageConfirmText(true, false), M_MessageCancelText(true, false));
+	M_StartMessage2("Leave Game?", quitmsg[M_RandomKey(NUM_QUITMESSAGES)], MB_ROUTINE(M_QuitResponse), MM_YESNO, M_MessageConfirmText(true), M_MessageCancelText(true));
 	return true;
 }
 

@@ -1517,7 +1517,11 @@ void G_ReadDemoExtraData(void)
 				if (player->mo)
 				{
 					// Is this how this should work..?
-					P_DamageMobj(player->mo, NULL, NULL, 1, DMG_INSTAKILL);
+					if (LUA_HookPlayerKillbind(player))
+					{
+						P_DamageMobj(player->mo, NULL, NULL, 1, DMG_INSTAKILL);
+						player->pflags |= PF_KILLBIND;
+					}
 				}
 			}
 			if (extra.flags & DXD_WEAPONPREF)
@@ -3063,7 +3067,7 @@ void G_BeginRecording(void)
 	// Full replay title
 	demobuf.p += 64;
 	{
-		char demotitlename[65];
+		char demotitlename[MAXDEMOTITLENAME];
 		char *title = G_BuildMapTitle(gamemap);
 		// Print to a separate temp buffer instead of demo.titlename, so we can use it in M_TextInputSetString
 		snprintf(demotitlename, sizeof(demotitlename), "%s - %s", title, modeattacking ? "Time Attack" : connectedservername);
@@ -3392,6 +3396,8 @@ static void G_LoadDemoExtraFiles(demoheader_t *header)
 
 	if (P_PartialAddGetStage() >= 0)
 		P_MultiSetupWadFiles(true); // in case any partial adds were done
+
+	W_ResFreeWadBuffer();
 }
 
 // G_CheckDemoExtraFiles: checks if our loaded WAD list matches the demo's.

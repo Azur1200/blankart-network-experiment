@@ -55,7 +55,8 @@ applications may follow different packet versions.
 #define DEFAULTDESCSTRING "Welcome to my BlanKart server!\n"
 
 // Sends over info via packets to client players.
-void ServerInfoUpdateSend(void);
+void ServerInfoUpdateAll(void);
+void ServerInfoUpdateNode(int8_t node);
 
 // Networking and tick handling related.
 #define BACKUPTICS 512 // more than enough for most timeouts....
@@ -142,6 +143,7 @@ typedef enum
 	PT_PING,          // Packet sent to tell clients the other client's latency to server.
 
 	PT_SERVERINFOUPDATE, // Update server info for clients.
+	PT_ADMINSERVERINFOUPDATE, // An admin requested server info update for clients.
 
 	PT_SAY,				// "Hey server, please send this chat message to everyone via XD_SAY"
 	PT_REQMAPQUEUE,		// Client requesting a roundqueue operation
@@ -284,7 +286,7 @@ struct filetx_pak
 	uint8_t iteration;
 	uint32_t position;
 	uint16_t size;
-	uint8_t data[]; // Size is variable using hardware_MAXPACKETLENGTH
+	uint8_t data[]; // Size is variable using hardware_maxpacketlength
 } ATTRPACK;
 
 struct fileacksegment_t
@@ -363,7 +365,13 @@ struct serverinfoupdate_pak
 	char servername[MAXSERVERNAME];
 	char servercontact[MAXSERVERCONTACT];
 	char serverdescription[MAXSERVERDESCRIPTION];
-};
+} ATTRPACK;
+
+struct adminserverinfoupdate_pak
+{
+	char servermotd[MAXSERVERMOTD];
+	char serverdescription[MAXSERVERDESCRIPTION];
+} ATTRPACK;
 
 struct serverrefuse_pak
 {
@@ -479,7 +487,8 @@ struct doomdata_t
 		uint8_t sha256sum[32]; // 32 bytes
 		serverinfo_pak serverinfo; // 1311 bytes
 		serverrefuse_pak serverrefuse; // 255 bytes
-		serverinfoupdate_pak serverinfoupdate; // 1662 bytes
+		serverinfoupdate_pak serverinfoupdate; // 1663 bytes
+		adminserverinfoupdate_pak adminserverinfoupdate; // 1280 bytes
 		askinfo_pak askinfo; // 5 bytes
 		msaskinfo_pak msaskinfo; // 26 bytes
 		plrinfo playerinfo[MAXPLAYERINFO]; // 1056 bytes
@@ -519,7 +528,7 @@ extern consvar_t cv_playbackspeed;
 
 extern consvar_t cv_connectawaittime;
 extern consvar_t cv_serverinfoscreen;
-
+extern consvar_t cv_serveraddoninfo;
 
 #define BASEPACKETSIZE      offsetof(doomdata_t, u)
 #define FILETXHEADER        offsetof(filetx_pak, data)
@@ -556,7 +565,7 @@ extern dboolean serverrunning;
 #define client (!server)
 extern dboolean dedicated; // For dedicated server
 extern dboolean connectedtodedicated; // Client that is connected to a dedicated server.
-extern uint16_t software_MAXPACKETLENGTH;
+extern uint16_t software_maxpacketlength;
 extern dboolean acceptnewnode;
 extern int8_t servernode;
 extern char connectedservermotd[MAXSERVERMOTD];

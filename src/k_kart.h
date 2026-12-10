@@ -23,6 +23,10 @@ extern consvar_t cv_kartchainingsound;
 extern consvar_t cv_kartdriftsounds;
 extern consvar_t cv_kartdriftefx;
 
+extern consvar_t cv_coloredsneakertrail;
+extern consvar_t cv_bananajitter;
+extern consvar_t cv_bananthrowroll;
+
 #define KART_FULLTURN 800
 
 /*
@@ -117,13 +121,17 @@ extern tic_t clusterjustchanged;
 extern vector3_t clusterpoint, clusterdtf;
 
 // Bubble Shield's maximum health (determines how many times it can be fully inflated)
-#define MAXBUBBLEHEALTH (bubbletime * 3)
+#define MAXBUBBLEHEALTH CV_Get(&cv_kartbubble_health)
+
+// Default maximum health of a Bubble Shield. Used only for the damage macros
+// If you change this, CHANGE THE CVAR TOO, STUPID!!
+#define MAXBUBBLEHEALTH_DEFAULT (51)
 
 // Chip damage done to a Bubble Shield upon bumping a player when not inflated (rounded up)
-#define BUBBLEBUMPCHIP ((MAXBUBBLEHEALTH + 1) / 2)
+#define BUBBLEBUMPCHIP ((MAXBUBBLEHEALTH_DEFAULT + 1) / 2)
 
 // Damage done to an inflated Bubble Shield (rounded up)
-#define BUBBLEITMDAMAGE ((MAXBUBBLEHEALTH + 8) / 9)
+#define BUBBLEITMDAMAGE ((MAXBUBBLEHEALTH_DEFAULT + 8) / 9)
 
 // Bump weight for a Bubble Shield
 #define BUBBLEMINWEIGHT (5 * FRACUNIT)
@@ -455,7 +463,7 @@ fixed_t K_GetPositionMultiplier(int32_t position);
 void K_KartUpdatePosition(player_t *player);
 void K_KartLegacyUpdatePosition(player_t *player);
 void K_UpdateClusterPoints(void);
-uint32_t K_GetClusterDistanceForPlayer(player_t * player);
+uint32_t K_GetClusterDistanceForPlayer(const player_t * player);
 dboolean K_SMonitorNoDecay(uint16_t pingame, uint8_t pos, uint32_t usedist);
 void K_UpdateAllPlayerPositions(void);
 void K_GetPlayerNumber(void);
@@ -467,6 +475,7 @@ void K_StripItems(player_t *player);
 void K_StripOther(player_t *player);
 void K_MomentumToFacing(player_t *player);
 dboolean K_ApplyOffroad(const player_t *player);
+dboolean K_PlayerInOffroad(const player_t *player);
 fixed_t K_GetSneakerBoostSpeed(void);
 fixed_t K_PlayerTripwireSpeedThreshold(const player_t *player);
 tripwirepass_t K_TripwirePassConditions(const player_t *player);

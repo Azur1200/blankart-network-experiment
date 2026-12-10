@@ -730,21 +730,16 @@ void K_ProcessTerrainEffect(mobj_t *mo)
 		P_DamageMobj(mo, NULL, NULL, 1, dmg);
 	}
 
-	const panelcollide_t panelcoltype = K_GetPanelGrazeType();
-
-	if ((panelcoltype == PANELCOL_CENTER) || (panelcoltype == PANELCOL_GRAZE))
+	// Sneaker panel
+	if (terrain->flags & TRF_SNEAKERPANEL)
 	{
-		// Sneaker panel
-		if (terrain->flags & TRF_SNEAKERPANEL)
-		{
-			K_DoSneakerPanel(player, false);
-		}
+		K_DoSneakerPanel(player, false);
+	}
 
-		// WaterRun Panel
-		if (terrain->flags & TRF_WATERRUNPANEL)
-		{
-			K_DoSneakerPanel(player, true);
-		}
+	// WaterRun Panel
+	if (terrain->flags & TRF_WATERRUNPANEL)
+	{
+		K_DoSneakerPanel(player, true);
 	}
 
 	// Speed pad
@@ -813,10 +808,7 @@ void K_ProcessTerrainEffect(mobj_t *mo)
 		}
 	}
 
-	if ((panelcoltype == PANELCOL_CENTER) || (panelcoltype == PANELCOL_GRAZE))
-	{
-		K_ProcessSpringTerrainEffect(player, terrain);
-	}
+	K_ProcessSpringTerrainEffect(player, terrain);
 
 	// (Offroad is handled elsewhere!)
 }
@@ -1138,7 +1130,7 @@ offroadhandle:
 
 	// - Being affected by offroad
 	// Using acutal offroad check here to prevent lua boostpower modifications from spawning the offroad particles - Nep
-	if (!(mo->player->bananadrag > TICRATE) && !(K_ApplyOffroad(mo->player) && mo->player->offroad > 0))
+	if (!(mo->player->bananadrag > TICRATE) && !(K_PlayerInOffroad(mo->player)))
 	{
 		return;
 	}

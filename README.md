@@ -73,18 +73,27 @@ On Linux, CMake uses your system's installed development libraries by default:
   - `OpenAL-Soft`
   - `libopenmpt`
   - `libgme` (can be skipped with `-DSRB2_CONFIG_USE_GME=OFF`)
+- **WebM video recording libraries (client only, enabled by default; skip with `-DSRB2_CONFIG_ENABLE_WEBM_MOVIES=OFF`):**
+  - `make` (required even when using another build system if building `libvpx` from source)
+  - `nasm` or `yasm` (required when building `libvpx` from source)
+  - `libogg`
+  - `libvorbis` (with `libvorbisenc`)
+  - `libvpx`
+  - `libyuv`
+  - *(`libwebm` is already bundled under `thirdparty/libwebm`.)*
 - **Optional:**
   - `libbacktrace` (for detailed crash backtraces)
   - `ccache` (speeds up rebuilds)
 
 ### Windows (MSYS2)
 
-On Windows, CMake automatically downloads and builds most third-party libraries (SDL3, zlib-ng, libpng, curl, OpenMPT, libgme, OpenAL-Soft, and miniupnpc) internally. You only need an **MSYS2 MinGW64 (or UCRT64)** environment with:
+On Windows, CMake automatically downloads and builds most third-party libraries (`SDL3`, `zlib-ng`, `libpng`, `curl`, `OpenMPT`, `libgme`, `OpenAL-Soft`, `miniupnpc`, plus `libogg`, `libvorbis`, `libvpx`, and `libyuv` when WebM recording is enabled) internally (`libwebm` is bundled). You only need an **MSYS2 MinGW64 (or UCRT64)** environment with:
 
 - `git`
 - `cmake`
 - `make` (MSYS Makefiles)
 - MinGW-w64 `gcc` / `g++` (or `clang`)
+- `nasm` or `yasm` (client only, when building with WebM recording enabled; skip with `-DSRB2_CONFIG_ENABLE_WEBM_MOVIES=OFF`)
 - `libsndfile` (e.g., `mingw-w64-x86_64-libsndfile` or `mingw-w64-ucrt-x86_64-libsndfile`)
 - `patch` (MSYS2 `patch` package, used while preparing internal libraries)
 

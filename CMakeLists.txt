@@ -50,6 +50,7 @@ cmake_dependent_option(
 	OFF "NOT SRB2_CONFIG_SYSTEM_LIBRARIES"
 	OFF
 )
+option(SRB2_CONFIG_ENABLE_WEBM_MOVIES "Enable WebM recording support" ON)
 option(SRB2_CONFIG_ENABLE_DISCORDRPC "Enable Discord RPC features" ON)
 option(SRB2_CONFIG_STATIC_STDLIB "Link static version of standard library. All dependencies must also be static" ON)
 option(SRB2_CONFIG_HWRENDER "Enable hardware render (OpenGL) support" ON)
@@ -75,11 +76,16 @@ option(SRB2_CONFIG_LTO "Enable link time optimizations, improves performance at 
 option(SRB2_CONFIG_TIDY "Enable clang tiny, checks compiled code for issues at the cost of longer compile times." OFF)
 option(SRB2_CONFIG_UPNP "Enable UPnP support for networking." ON)
 option(SRB2_CONFIG_NOAPPENDBUILD "Don't append the build type to the executable name" OFF)
+option(SRB2_CONFIG_STD23 "Compiles the game under c23 and cxx23 instead c11 and cxx17." OFF)
+option(SRB2_CONFIG_COMPILEAPPIMAGE "Compiles the game then attempts turning it into an appimage." OFF)
+option(SRB2_CONFIG_COMPILEAPPIMAGE_PACKASSETS "Decides if assets should be packed with the appimage." OFF)
+option(SRB2_CONFIG_JEMALLOC "Links jemalloc Allocator to replace GLibc malloc." OFF)
 
 option(SRB2_CONFIG_DEDICATED "Build a dedicated server that requires less resources." OFF)
 
 if (SRB2_CONFIG_DEDICATED)
 	set(SRB2_CONFIG_HWRENDER "OFF")
+	set(SRB2_CONFIG_ENABLE_WEBM_MOVIES "OFF")
 endif()
 
 
@@ -127,26 +133,38 @@ endif()
 # Dependencies
 add_subdirectory(thirdparty)
 
-if("${SRB2_CONFIG_SYSTEM_LIBRARIES}")
+if(SRB2_CONFIG_SYSTEM_LIBRARIES)
 	find_package(ZLIB REQUIRED)
 	find_package(PNG REQUIRED)
 	find_package(CURL REQUIRED)
 
 	if (NOT SRB2_CONFIG_DEDICATED)
 		find_package(OPENMPT REQUIRED)
-		if("${SRB2_CONFIG_USE_GME}")
+		if(SRB2_CONFIG_USE_GME)
 			find_package(libgme QUIET)
 		endif()
 		find_package(SDL3 REQUIRED)
+
+		find_package(VPX REQUIRED)
+		find_package(Vorbis REQUIRED)
+		find_package(VorbisEnc REQUIRED)
 	endif()
 
-	if("${SRB2_CONFIG_UPNP}")
+	if(SRB2_CONFIG_UPNP)
 		find_package(miniupnpc REQUIRED)
 	endif()
 endif()
 
 if (NOT SRB2_CONFIG_DEDICATED)
 	find_package(sndfile REQUIRED)
+endif()
+
+if (SRB2_CONFIG_ENABLE_WEBM_MOVIES AND SRB2_CONFIG_SYSTEM_LIBRARIES)
+	find_package(YUV REQUIRED)
+	find_package(VPX REQUIRED)
+	find_package(Ogg REQUIRED)
+	find_package(Vorbis REQUIRED)
+	find_package(VorbisEnc REQUIRED)
 endif()
 
 if(${SRB2_CONFIG_LIBBACKTRACE})
@@ -220,7 +238,7 @@ if("${BLANKART_EXE_NAME}" STREQUAL "")
 		list(APPEND EXE_NAME_PARTS ${SRB2_GIT_BRANCH})
 	endif()
 
-	if(NOT "${SRB2_CONFIG_NOAPPENDBUILD}")
+	if(NOT "${SRB2_CONFIG_NOAPPENDBUILD}" AND NOT SRB2_CONFIG_COMPILEAPPIMAGE)
 		string(TOLOWER "${CMAKE_BUILD_TYPE}" BLDTYPE_READOUT)
 		list(APPEND EXE_NAME_PARTS ${BLDTYPE_READOUT})
 	endif()

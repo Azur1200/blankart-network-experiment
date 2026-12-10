@@ -4,7 +4,7 @@
 // Copyright (C) 1998-2000 by DooM Legacy Team.
 // Copyright (C) 2011-2016 by Matthew "Kaito Sinclaire" Walsh.
 // Copyright (C) 1999-2025 by Sonic Team Junior.
-// Copyright (C) 2026 by Team BlanKart.
+// Copyright (C) 2026 by BlanKart Team.
 //
 // This program is free software distributed under the
 // terms of the GNU General Public License, version 2.
@@ -149,7 +149,7 @@ sfxenum_t M_MenuTypingSounds(int32_t key);
 void M_MenuTypingInput(int32_t key);
 void M_SwitchVirtualKeyboard(dboolean gamepad);
 void M_AbortVirtualKeyboard(void);
-void M_OpenVirtualKeyboard(textinput_t *textinput, char *buffer, menuitem_t *item);
+void M_OpenVirtualKeyboard(textinput_t *textinput, char *buffer, uint32_t buffersize, menuitem_t *item);
 
 void M_DoItemRoutine(menuitem_t *item, int32_t thisMenuKey);
 
@@ -225,8 +225,8 @@ extern messagebox_t messageboxqueue[NUMMENULEVELS];
 #define MB_NONE (messagebox_callback){0}
 
 const char *M_ButtonName(uint8_t p, gamecontrols_e gc, dboolean forcekeyboard);
-char *M_MessageConfirmText(dboolean gamequit, dboolean forcekeyboard);
-char *M_MessageCancelText(dboolean gamequit, dboolean forcekeyboard);
+const char *M_MessageConfirmText(dboolean gamequit);
+const char *M_MessageCancelText(dboolean gamequit);
 
 void M_MessageboxClose(dboolean clearstack);
 
@@ -478,7 +478,7 @@ MP_PrepReplayList, MP_ReplayHutStart, MP_VideoModeList, MP_MultiplayerPause,
 MP_PlayerSplitscreen, MP_SetupJoystick, MP_PrepareLevelPlatter, MP_LevelPlatterOptions,
 MP_TimeAttackMenu, MP_TimeAttackPresets, MP_SetupViewServer, MP_ViewServerPlayers,
 MP_ViewServerAddons, MP_PrepAddonList, MP_StatsRecords, MP_StatsRecordsBG,
-MP_StatsPlaytime, MP_StatsExtra, MP_UnlockablesChecklist
+MP_StatsPlaytime, MP_StatsExtra, MP_UnlockablesChecklist, MP_PrepLastServerList
 ;
 int32_t MR_Addons(int32_t choice);
 int32_t MR_QuitAddons(int32_t choice);
@@ -555,6 +555,7 @@ int32_t MR_LevelPlatterRandom(int32_t choice);
 #ifdef HAVE_DISCORDRPC
 int32_t MR_HandleDiscordRequests(int32_t choice);
 #endif
+int32_t MR_Options(int32_t choice);
 
 void MD_DrawLevelStats(menupanelinst_t *pi);
 void MD_DrawReplayHut(menupanelinst_t *pi);
@@ -597,6 +598,8 @@ void MP_TickReplayHutRankings(menupanelinst_t *pi);
 void MP_TickReplayHutDemoTitle(menupanelinst_t *pi);
 
 void MP_TickOptions(menupanelinst_t *pi);
+
+void MP_TickLastServerList(menupanelinst_t *pi);
 
 // Maybe this goes here????? Who knows.
 dboolean M_MouseNeeded(void);
@@ -656,7 +659,7 @@ extern int16_t char_on, startchar;
 char *M_AppendGametypeAndModName(void);
 
 // Screenshot menu updating
-void Moviemode_mode_Onchange(void);
+void Lossless_Recorder_mode_Onchange(void);
 void Screenshot_option_Onchange(void);
 
 // Addons menu updating
@@ -670,9 +673,6 @@ void M_RefreshPauseMenu(void);
 int32_t HU_GetHighlightColor(void);
 
 fixed_t M_GetMapThumbnail(mapnum_t mapnum, patch_t **out);
-
-// Moviemode menu updating
-void Moviemode_option_Onchange(void);
 
 void Skinsort_option_Onchange(void);
 void Skinselectstyle_option_Onchange(void);

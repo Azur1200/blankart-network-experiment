@@ -46,6 +46,9 @@
 #include "am_map.h"
 
 #include "m_anigif.h"
+#ifdef SRB2_CONFIG_ENABLE_WEBM_MOVIES
+#include "m_avrecorder.h"
+#endif
 
 // So that the screenshot menu auto-updates...
 #include "m_menu.h"
@@ -114,11 +117,8 @@ consvar_t cv_screenshot_folder = CVAR_INIT ("screenshot_folder", "", CV_SAVE, NU
 
 consvar_t cv_screenshot_colorprofile = CVAR_INIT ("screenshot_colorprofile", "Yes", CV_SAVE, CV_YesNo, NULL);
 
-static CV_PossibleValue_t moviemode_cons_t[] = {{MM_GIF, "GIF"}, {MM_APNG, "aPNG"}, {MM_SCREENSHOT, "Screenshots"}, {0, NULL}};
-consvar_t cv_moviemode = CVAR_INIT ("moviemode_mode", "GIF", CV_SAVE|CV_CALL|CV_NOINIT, moviemode_cons_t, Moviemode_mode_Onchange);
-
-consvar_t cv_movie_option = CVAR_INIT ("movie_option", "Default", CV_SAVE|CV_CALL, screenshot_cons_t, Moviemode_option_Onchange);
-consvar_t cv_movie_folder = CVAR_INIT ("movie_folder", "", CV_SAVE, NULL, NULL);
+CV_PossibleValue_t lossless_recorder_cons_t[] = {{MM_GIF, "GIF"}, {MM_APNG, "aPNG"}, {MM_SCREENSHOT, "Screenshots"}, {0, NULL}};
+consvar_t cv_lossless_recorder = CVAR_INIT ("lossless_recorder", "GIF", CV_SAVE|CV_CALL, lossless_recorder_cons_t, Lossless_Recorder_mode_Onchange);
 
 static CV_PossibleValue_t zlib_mem_level_t[] = {
 	{1, "(Min Memory) 1"},
@@ -179,6 +179,59 @@ static dboolean apng_downscale = false; // So nobody can do something dumb like 
 dboolean takescreenshot = false; // Take a screenshot this tic
 
 moviemode_t moviemode = MM_OFF;
+
+char joinedIPlist[NUMLOGIP][3][MAX_LOGIP];
+char joinedIP[MAX_LOGIP];
+
+// This initializes the above array to have NULL everywhere it should.
+void M_InitJoinedIPArray(void)
+{
+	for (uint8_t index = 0; index < NUMLOGIP; index++)
+		joinedIPlist[index][0][0] = joinedIPlist[index][1][0] = joinedIPlist[index][2][0] = '\0';
+}
+
+// This adds an entry to the above array
+void M_AddToJoinedIPs(char *address, char *date, char *servname)
+{
+	uint8_t index = 0;
+	if ((stricmp(address, "localhost") == 0) || (stricmp(address, "self") == 0) || (stricmp(address, "last") == 0))
+		return;
+
+	for (index = 0; index < (NUMLOGIP - 1); index++)
+	{
+		if (strcmp(joinedIPlist[index][0], address) == 0)
+			break;
+	}
+
+	CONS_Printf("Adding %s (%s) to list of joined servers - %s\n", servname, address, date);
+
+	// Start by moving every IP up 1 slot (dropping the last IP in the table)
+	for (; index; index--)
+	{
+		strlcpy(joinedIPlist[index][0], joinedIPlist[index - 1][0], MAX_LOGIP);
+		strlcpy(joinedIPlist[index][1], joinedIPlist[index - 1][1], MAX_LOGIP);
+		strlcpy(joinedIPlist[index][2], joinedIPlist[index - 1][2], MAX_LOGIP);
+	}
+
+	// and add the new IP at the start of the table!
+	strlcpy(joinedIPlist[0][0], address, MAX_LOGIP);
+	strlcpy(joinedIPlist[0][1], date, MAX_LOGIP);
+	strlcpy(joinedIPlist[0][2], servname, MAX_LOGIP);
+	M_SaveJoinedIPs();
+}
+
+dboolean M_RemoveJoinedIP(uint8_t index)
+{
+	// Nothing in this slot
+	if (!(joinedIPlist[index][0][0] && joinedIPlist[index][1][0]))
+	{
+		return false;
+	}
+
+	joinedIPlist[index][0][0] = joinedIPlist[index][1][0] = '\0';
+	M_SaveJoinedIPs();
+	return true;
+}
 
 // ==========================================================================
 //                         FILE INPUT / OUTPUT
@@ -454,6 +507,73 @@ dboolean FIL_CheckExtension(const char *in)
 	return false;
 }
 
+void M_SaveJoinedIPs(void)
+{
+	FILE *file = NULL;
+	uint8_t index;
+	const char *filepath = va("%s" PATHSEP "%s", srb2home, IPLOGFILE);
+	if (!*joinedIPlist[0][0])
+		return;
+
+	file = fopen(filepath, "w");
+	if (!file)
+	{
+		CONS_Alert(CONS_WARNING, "Could not save recent IP list into %s\n", IPLOGFILE);
+		return;
+	}
+
+	for (index = 0; index < NUMLOGIP; index++)
+	{
+		if (*joinedIPlist[index][0])
+		{
+			fprintf(file, "%s%s%s%s%s\n", joinedIPlist[index][0], IPLOGFILESEP, joinedIPlist[index][1], IPLOGFILESEP, joinedIPlist[index][2]);
+		}
+	}
+	fclose(file);
+}
+
+void M_LoadJoinedIPs(void)
+{
+	FILE *file = NULL;
+	uint8_t index = 0;
+	char *filepath;
+	char *string;
+	char buffer[2 * (MAX_LOGIP + 1)];
+	filepath = va("%s" PATHSEP "%s", srb2home, IPLOGFILE);
+	file = fopen(filepath, "r");
+	if (file == NULL)
+		return;
+
+	for (index = 0; fgets(buffer, (int)sizeof(buffer), file); index++)
+	{
+		if (index >= NUMLOGIP)
+			break;
+
+		if (!*buffer || (*buffer == '\n'))
+			break;
+
+		for (size_t sub = 0; sub < sizeof(buffer); sub++)
+		{
+			if (buffer[sub] == '\n')
+			{
+				buffer[sub] = '\0';
+				break;
+			}
+		}
+
+		string = strtok(buffer, IPLOGFILESEP);
+		strlcpy(joinedIPlist[index][0], string, MAX_LOGIP);
+		string = strtok(NULL, IPLOGFILESEP);
+		if (string)
+			strlcpy(joinedIPlist[index][1], string, MAX_LOGIP);
+
+		string = strtok(NULL, IPLOGFILESEP);
+		if (string)
+			strlcpy(joinedIPlist[index][2], string, MAX_LOGIP);
+	}
+	fclose(file);
+}
+
 // ==========================================================================
 //                        CONFIGURATION FILE
 // ==========================================================================
@@ -709,7 +829,7 @@ static void M_CreateScreenShotPalette(void)
 #if NUMSCREENS > 2
 static const char *Newsnapshotfile(const char *pathname, const char *ext)
 {
-	static char freename[13] = "blanXXXX.ext";
+	static char freename[14] = "blanXXXX.exte";
 	int i = 5000; // start in the middle: num screenshots divided by 2
 	int add = i; // how much to add or subtract if wrong; gets divided by 2 each time
 	int result; // -1 = guess too high, 0 = correct, 1 = guess too low
@@ -1126,33 +1246,59 @@ static inline moviemode_t M_StartMovieGIF(const char *pathname)
 }
 #endif
 
-void M_StartMovie(void)
+static inline moviemode_t M_StartMovieAVRecorder(const char *pathname)
+{
+#ifndef SRB2_CONFIG_ENABLE_WEBM_MOVIES
+	return MM_OFF;
+#else
+	const char *ext = M_AVRecorder_GetFileExtension();
+	const char *freename;
+
+	if (!(freename = Newsnapshotfile(pathname, ext)))
+	{
+		CONS_Alert(CONS_ERROR, "Couldn't create %s file: no slots open in %s\n", ext, pathname);
+		return MM_OFF;
+	}
+
+	if (!M_AVRecorder_Open(va(pandf,pathname,freename)))
+	{
+		return MM_OFF;
+	}
+
+	return MM_AVRECORDER;
+#endif
+}
+
+void M_StartMovie(moviemode_t mode)
 {
 #if NUMSCREENS > 2
+	const char *folder;
 	char pathname[MAX_WADPATH];
 
 	if (moviemode)
 		return;
 
-	if (cv_movie_option.value == 0)
-		strcpy(pathname, usehome ? srb2home : srb2path);
-	else if (cv_movie_option.value == 1)
-		strcpy(pathname, srb2home);
-	else if (cv_movie_option.value == 2)
-		strcpy(pathname, srb2path);
-	else if (cv_movie_option.value == 3 && *cv_movie_folder.string != '\0')
-		strcpy(pathname, cv_movie_folder.string);
-
-	if (cv_movie_option.value != 3)
+	switch (mode)
 	{
-		strcat(pathname, PATHSEP "media" PATHSEP "movies" PATHSEP);
-		M_MkdirEach(pathname, M_PathParts(pathname) - 2, 0755);
+	case MM_GIF:
+		folder = "gifs";
+		break;
+
+	case MM_AVRECORDER:
+		folder = "movies";
+		break;
+
+	default:
+		folder = "slideshows";
 	}
+
+	sprintf(pathname, "%s" PATHSEP "media" PATHSEP "%s" PATHSEP, srb2home, folder);
+	M_MkdirEach(pathname, M_PathParts(pathname) - 2, 0755);
 
 	if (rendermode == render_none)
 		I_Error("Can't make a movie without a render system\n");
 
-	switch (cv_moviemode.value)
+	switch (mode)
 	{
 		case MM_GIF:
 			moviemode = M_StartMovieGIF(pathname);
@@ -1162,6 +1308,9 @@ void M_StartMovie(void)
 			break;
 		case MM_SCREENSHOT:
 			moviemode = MM_SCREENSHOT;
+			break;
+		case MM_AVRECORDER:
+			moviemode = M_StartMovieAVRecorder(pathname);
 			break;
 		default: //???
 			return;
@@ -1173,6 +1322,13 @@ void M_StartMovie(void)
 		CONS_Printf(M_GetText("Movie mode enabled (%s).\n"), "GIF");
 	else if (moviemode == MM_SCREENSHOT)
 		CONS_Printf(M_GetText("Movie mode enabled (%s).\n"), "screenshots");
+#ifdef SRB2_CONFIG_ENABLE_WEBM_MOVIES
+	else if (moviemode == MM_AVRECORDER)
+	{
+		CONS_Printf(M_GetText("Movie mode enabled (%s).\n"), M_AVRecorder_GetCurrentFormat());
+		M_AVRecorder_PrintCurrentConfiguration();
+	}
+#endif
 
 	//singletics = (moviemode != MM_OFF);
 #endif
@@ -1184,6 +1340,27 @@ void M_SaveFrame(void)
 	// paranoia: should be unnecessary without singletics
 	static tic_t oldtic = 0;
 
+#ifdef SRB2_CONFIG_ENABLE_WEBM_MOVIES
+	if (moviemode == MM_AVRECORDER)
+	{
+		if (rendermode == render_soft)
+		{
+			M_AVRecorder_CopySoftwareScreen();
+		}
+		else if (rendermode ==  render_opengl)
+		{
+			M_AVRecorder_CopyOpenGLScreen();
+		}
+
+		if (M_AVRecorder_IsExpired())
+		{
+			M_StopMovie();
+		}
+		return;
+	}
+#endif
+
+	// skip interpolated frames for other modes
 	if (oldtic == I_GetTime())
 		return;
 	else
@@ -1271,6 +1448,11 @@ void M_StopMovie(void)
 #endif
 		case MM_SCREENSHOT:
 			break;
+#ifdef SRB2_CONFIG_ENABLE_WEBM_MOVIES
+		case MM_AVRECORDER:
+			M_AVRecorder_Close();
+			break;
+#endif
 		default:
 			return;
 	}
@@ -1578,8 +1760,28 @@ dboolean M_ScreenshotResponder(event_t *ev)
 
 	if (G_ControlBoundToKey(0, gc_screenshot, ch, true))
 		M_ScreenShot();
-	else if (G_ControlBoundToKey(0, gc_recordgif, ch, true))
-		((moviemode) ? M_StopMovie : M_StartMovie)();
+	else if (G_ControlBoundToKey(0, gc_startmovie, ch, true))
+	{
+			if (moviemode)
+			{
+				M_StopMovie();
+			}
+			else
+			{
+				M_StartMovie(MM_AVRECORDER);
+			}
+	}
+	else if (G_ControlBoundToKey(0, gc_startlossless, ch, true))
+	{
+		if (moviemode)
+		{
+			M_StopMovie();
+		}
+		else
+		{
+			M_StartMovie(static_cast<moviemode_t>(cv_lossless_recorder.value));
+		}
+	}
 	else
 		return false;
 	return true;
@@ -1690,6 +1892,7 @@ void M_StartupLocale(void)
 
 	// Do not set numeric locale as that affects atof
 	setlocale(LC_NUMERIC, "C");
+	setlocale(LC_CTYPE, "C");
 
 #ifdef GETTEXT
 	// FIXME: global name define anywhere?

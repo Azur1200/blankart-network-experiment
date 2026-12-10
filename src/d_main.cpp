@@ -97,7 +97,7 @@
 #define ASSET_HASH_TEXTURES_KART       0xb4211b2f32b6a291
 #define ASSET_HASH_CHARS_KART          0x1e68a3e01aa5c68b
 #define ASSET_HASH_MAPS_KART           0x38558ed00da41ce9
-#define ASSET_HASH_MAIN_PK3            0xa448ab021f6214a3
+#define ASSET_HASH_MAIN_PK3            0x21ee18a2b388f9c0
 #define ASSET_HASH_MAPPATCH_PK3        0xa279dcd392d0cfc9
 #define ASSET_HASH_BONUSCHARS_KART     0x60e6f13d822a7461
 #ifdef USE_PATCH_FILE
@@ -172,6 +172,7 @@ dboolean usehome = true;
 const char *pandf = "%s" PATHSEP "%s";
 static char addonsdir[MAX_WADPATH];
 char downloaddir[sizeof addonsdir + sizeof DOWNLOADDIR_PART] = "DOWNLOAD";
+int32_t addontypes[NUMADDONTYPES] = {0};
 
 //
 // EVENT HANDLING
@@ -1150,7 +1151,9 @@ void D_SRB2Loop(void)
 
 			const dboolean lagging = ((deltatics >= 1.0) || hu_stopped);
 
-			R_SetTimeFrac(lagging ? FRACUNIT : I_GetTimeFrac());
+			I_UpdateTime(cv_timescale.value);
+
+			R_SetTimeFrac(lagging ? FRACUNIT : g_time.timefrac);
 		}
 		else
 		{
@@ -1540,7 +1543,7 @@ void D_SRB2Main(void)
 	// Print GPL notice for our console users (Linux)
 	CONS_Printf(
 	"\n\nBlanKart\n"
-	"Copyright (C) 2026 by Team BlanKart\n\n"
+	"Copyright (C) 2026 by BlanKart Team\n\n"
 	"Based and expands on code by:\n"
 	"Copyright (C) 2018-2026 by Kart Krew Dev for SRB2Kart + Ring Racers\n"
 	"Copyright (C) 1998-2026 by Sonic Team Junior\n\n"
@@ -1597,6 +1600,9 @@ void D_SRB2Main(void)
 	// default savegame
 	strcpy(savegamename, SAVEGAMENAME"%u.ssg");
 	strcpy(liveeventbackup, "live" SAVEGAMENAME".bkp"); // intentionally not ending with .ssg
+
+	// Init the joined IP table for quick rejoining of past games.
+	M_InitJoinedIPArray();
 
 	{
 		const char *userhome = D_Home(); //Alam: path to home
@@ -1671,6 +1677,8 @@ void D_SRB2Main(void)
 			remove(testfile);
 		}
 	}
+
+	M_LoadJoinedIPs();	// load joined ips
 
 	// Create addons dir
 	snprintf(addonsdir, sizeof addonsdir, "%s%s%s", srb2home, PATHSEP, "addons");
@@ -1751,7 +1759,7 @@ void D_SRB2Main(void)
 	M_Init();
 	if (!dedicated)
 	{
-		CV_RegisterVar(&cv_highreshudscale);
+		CV_RegisterVar(&cv_hudscale);
 		CV_RegisterVar(&cv_ticrate);
 		CV_RegisterVar(&cv_accuratefps);
 		CV_RegisterVar(&cv_constextsize);

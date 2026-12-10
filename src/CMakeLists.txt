@@ -167,6 +167,10 @@ add_executable(BLANKART MACOSX_BUNDLE WIN32
 	lonesha256.c
 )
 
+if(SRB2_CONFIG_ENABLE_WEBM_MOVIES)
+	target_sources(BLANKART PRIVATE m_avrecorder.cpp)
+endif()
+
 if (SRB2_CONFIG_DEDICATED)
 	target_compile_definitions(BLANKART PRIVATE -DDEDICATED_BUILD)
 endif()
@@ -193,22 +197,21 @@ if(("${CMAKE_COMPILER_IS_GNUCC}" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang") AND 
 	endif()
 endif()
 
-set(SRB2_CONFIG_STD23 OFF CACHE BOOL
-	"Compiles the game under c23 and cxx23 instead c11 and cxx17.")
-
-set(SRB2_CONFIG_COMPILEAPPIMAGE OFF CACHE BOOL
-	"Compiles the game then attempts turning it into an appimage.")
-
-set(SRB2_CONFIG_JEMALLOC OFF CACHE BOOL
-	"Links jemalloc Allocator to replace GLibc malloc.")
-
 if(SRB2_CONFIG_COMPILEAPPIMAGE AND "${CMAKE_SYSTEM_NAME}" MATCHES "Linux")
 message("-- Generating Appimage at build time.")
+
+if (SRB2_CONFIG_COMPILEAPPIMAGE_PACKASSETS)
+	set(SRB2_BUILDAPPIMAGE_COMMAND ${CMAKE_SOURCE_DIR}/appimage_build.sh)
+else()
+	set(SRB2_BUILDAPPIMAGE_COMMAND ${CMAKE_SOURCE_DIR}/appimage_build.sh -s)
+endif()
+
+
 add_custom_command(
 	TARGET BLANKART
 	POST_BUILD
 	WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/bin/
-	COMMAND ${CMAKE_SOURCE_DIR}/appimage_build.sh -s
+	COMMAND ${SRB2_BUILDAPPIMAGE_COMMAND}
 )
 endif()
 
@@ -316,6 +319,10 @@ add_subdirectory(core)
 add_subdirectory(acs)
 add_subdirectory(monocypher)
 
+if (SRB2_CONFIG_ENABLE_WEBM_MOVIES)
+	add_subdirectory(media)
+endif()
+
 # OS macros
 if (UNIX)
 	target_compile_definitions(BLANKART PRIVATE -DUNIXCOMMON)
@@ -369,10 +376,16 @@ target_link_libraries(BLANKART PRIVATE fmt::fmt-header-only)
 target_link_libraries(BLANKART PRIVATE Tracy::TracyClient)
 
 if(NOT "${SRB2_CONFIG_SYSTEM_LIBRARIES}" AND NOT SRB2_CONFIG_DEDICATED)
-target_link_libraries(BLANKART PRIVATE sndfile)
-#target_link_libraries(BLANKART PRIVATE Vorbis::vorbis Vorbis::vorbisenc)
-#target_link_libraries(BLANKART PRIVATE Opus::opus)
-#target_link_libraries(BLANKART PRIVATE Ogg::ogg)
+	target_link_libraries(BLANKART PRIVATE sndfile)
+	#target_link_libraries(BLANKART PRIVATE Opus::opus)
+endif()
+
+if(SRB2_CONFIG_ENABLE_WEBM_MOVIES)
+	target_link_libraries(BLANKART PRIVATE webm::libwebm_mkvmuxer)
+	target_link_libraries(BLANKART PRIVATE libvpx::libvpx)
+	target_link_libraries(BLANKART PRIVATE libyuv::libyuv)
+	target_link_libraries(BLANKART PRIVATE Vorbis::vorbis Vorbis::vorbisenc)
+	target_compile_definitions(BLANKART PRIVATE -DSRB2_CONFIG_ENABLE_WEBM_MOVIES)
 endif()
 
 if(SRB2_CONFIG_UPNP)

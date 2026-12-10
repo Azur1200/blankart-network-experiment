@@ -506,7 +506,9 @@ static int lib_lenLocalplayers(lua_State *L)
 	X(cansliptide) \
 	X(pitblame) \
 	X(panelgraze) \
-	X(accelprompt)
+	X(accelprompt) \
+	X(applyoffroad) \
+	X(dowaterrun)
 
 enum player_e
 {
@@ -1381,6 +1383,12 @@ static int player_get(lua_State *L)
 		break;
 	case player_accelprompt:
 		lua_pushdboolean(L, plr->accelprompt);
+		break;
+	case player_applyoffroad:
+		lua_pushdboolean(L, plr->applyoffroad);
+		break;
+	case player_dowaterrun:
+		lua_pushdboolean(L, plr->dowaterrun);
 		break;
 #ifdef HWRENDER
 	case player_fovadd:
@@ -2285,6 +2293,12 @@ static int player_set(lua_State *L)
 		break;
 	case player_accelprompt:
 		plr->accelprompt = lua_todboolean(L, 3);
+		break;
+	case player_applyoffroad:
+		plr->applyoffroad = lua_todboolean(L, 3);
+		break;
+	case player_dowaterrun:
+		plr->dowaterrun = lua_todboolean(L, 3);
 		break;
 #ifdef HWRENDER
 	case player_fovadd:

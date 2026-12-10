@@ -77,6 +77,10 @@
 #include "k_items.h"
 #include "k_itemlist.hpp"
 #include "k_vote.h"
+#ifdef SRB2_CONFIG_ENABLE_WEBM_MOVIES
+#include "m_avrecorder.h"
+#endif
+
 
 #define CV_RESTRICT CV_NETVAR
 
@@ -208,6 +212,7 @@ static void Command_Playdemo_f(void);
 static void Command_Timedemo_f(void);
 static void Command_Stopdemo_f(void);
 static void Command_StartMovie_f(void);
+static void Command_StartLossless_f(void);
 static void Command_StopMovie_f(void);
 static void Command_Map_f(void);
 static void Command_RandomMap(void);
@@ -467,7 +472,6 @@ consvar_t cv_controllerscale[MAXSPLITSCREENPLAYERS] = { //Alam: Dummy for save
 #endif
 
 // SRB2kart
-consvar_t cv_lastserver = CVAR_INIT ("lastserver", "", CV_SAVE, NULL, NULL);
 static CV_PossibleValue_t kartminimap_cons_t[] = {{0, "MIN"}, {10, "MAX"}, {0, NULL}};
 consvar_t cv_kartminimap = CVAR_INIT ("kartminimap", "4", CV_SAVE, kartminimap_cons_t, NULL);
 consvar_t cv_kartcheck = CVAR_INIT ("kartcheck", "Yes", CV_SAVE, CV_YesNo, NULL);
@@ -693,7 +697,7 @@ consvar_t cv_kartbumpspark = CVAR_INIT("kartbumpspark",
 
 consvar_t cv_kartbumpspring = CVAR_INIT ("kartbumpspring", "Yes", CV_NETVAR, CV_YesNo, NULL);
 
-consvar_t cv_kartexplosion_limitlifetime = CVAR_INIT ("kartexplosion_limitlifetime", "Off", CV_NETVAR, CV_OnOff, NULL);
+consvar_t cv_kartexplosion_limitlifetime = CVAR_INIT ("kartexplosion_limitlifetime", "On", CV_NETVAR, CV_OnOff, NULL);
 consvar_t cv_kartexplosion_limitlifetime_cap = CVAR_INIT ("kartexplosion_limitlifetime_cap", "12", CV_NETVAR, CV_Natural, NULL);
 
 consvar_t cv_kartslipdash = CVAR_INIT ("kartslipdash", "No", CV_NETVAR|CV_CALL|CV_NOINIT|CV_GUARD, CV_YesNo, KartSlipdash_OnChange);
@@ -876,6 +880,9 @@ static CV_PossibleValue_t smonitordecaytime_cons_t[] = {{1, "MIN"}, {6, "MAX"}, 
 consvar_t cv_kartsmonitor_decaytime = CVAR_INIT ("smonitor_decaytime", "2", CV_NETVAR|CV_CHEAT|CV_GUARD, smonitordecaytime_cons_t, NULL);
 
 consvar_t cv_kartsmonitor_intangible = CVAR_INIT ("smonitor_intangible", "On", CV_NETVAR|CV_CHEAT|CV_GUARD, CV_OnOff, NULL);
+
+static CV_PossibleValue_t bubble_health_cons_t[] = {{12, "MIN"}, {255, "MAX"}, {0, NULL}};
+consvar_t cv_kartbubble_health = CVAR_INIT ("kartbubble_health", "51", CV_NETVAR|CV_CHEAT|CV_GUARD, bubble_health_cons_t, NULL);
 
 // opinionated stuff for testing balance tweaks on the shields
 consvar_t cv_kartbubble_defense_canidle = CVAR_INIT ("kartbubble_defense_canidle", "On", CV_NETVAR, CV_OnOff, NULL);
@@ -1118,6 +1125,8 @@ consvar_t cv_neospringrightz = CVAR_INIT ("srz", "0", 0, CV_Signed, NULL);
 
 // NOTE: this should be in hw_main.c, but we can't put it there as it breaks dedicated build
 consvar_t cv_glallowshaders = CVAR_INIT ("gr_allowclientshaders", "On", CV_NETVAR, CV_OnOff, NULL);
+
+consvar_t cv_randomizeplayerstarts = CVAR_INIT ("randomizeplayerstarts", "Off", CV_NETVAR, CV_OnOff, NULL);
 
 char timedemo_name[256];
 dboolean timedemo_csv;
@@ -1371,6 +1380,7 @@ void D_RegisterServerCommands(void)
 	CV_RegisterVar(&cv_forceskin);
 	CV_RegisterVar(&cv_downloading);
 	CV_RegisterVar(&cv_votemaxrows);
+	CV_RegisterVar(&cv_randomizeplayerstarts);
 
 	CV_RegisterVar(&cv_rngpeek);
 
@@ -1570,15 +1580,17 @@ void D_RegisterClientCommands(void)
 
 	COM_AddCommand("screenshot", M_ScreenShot);
 	COM_AddCommand("startmovie", Command_StartMovie_f);
+	COM_AddCommand("startlossless", Command_StartLossless_f);
 	COM_AddCommand("stopmovie", Command_StopMovie_f);
 	COM_AddCommand("minigen", M_MinimapGenerate);
 
 	CV_RegisterVar(&cv_screenshot_option);
 	CV_RegisterVar(&cv_screenshot_folder);
 	CV_RegisterVar(&cv_screenshot_colorprofile);
-	CV_RegisterVar(&cv_moviemode);
-	CV_RegisterVar(&cv_movie_option);
-	CV_RegisterVar(&cv_movie_folder);
+	CV_RegisterVar(&cv_lossless_recorder);
+#ifdef SRB2_CONFIG_ENABLE_WEBM_MOVIES
+	M_AVRecorder_AddCommands();
+#endif
 	// PNG variables
 	CV_RegisterVar(&cv_zlib_level);
 	CV_RegisterVar(&cv_zlib_memory);
@@ -1594,6 +1606,7 @@ void D_RegisterClientCommands(void)
 	// GIF variables
 	CV_RegisterVar(&cv_gif_optimize);
 	CV_RegisterVar(&cv_gif_downscale);
+	CV_RegisterVar(&cv_gif_downscale_div);
 	CV_RegisterVar(&cv_gif_dynamicdelay);
 	CV_RegisterVar(&cv_gif_localcolortable);
 
@@ -1802,9 +1815,6 @@ void D_RegisterClientCommands(void)
 	CV_RegisterVar(&cv_ps_descriptor);
 	CV_RegisterVar(&cv_lua_profile);
 
-	//Value used to store last server player has joined
-	CV_RegisterVar(&cv_lastserver);
-
 	CV_RegisterVar(&cv_laglesscam);
 
 	CV_RegisterVar(&cv_demodateformat);
@@ -1857,6 +1867,7 @@ void D_RegisterClientCommands(void)
 
 	CV_RegisterVar(&cv_connectawaittime);
 	CV_RegisterVar(&cv_serverinfoscreen);
+	CV_RegisterVar(&cv_serveraddoninfo);
 }
 
 static void RestatForPlayer(uint32_t ssplayer)
@@ -3830,7 +3841,12 @@ static void Command_Stopdemo_f(void)
 
 static void Command_StartMovie_f(void)
 {
-	M_StartMovie();
+	M_StartMovie(MM_AVRECORDER);
+}
+
+static void Command_StartLossless_f(void)
+{
+	M_StartMovie(cv_lossless_recorder.value);
 }
 
 static void Command_StopMovie_f(void)
@@ -5145,7 +5161,14 @@ static void Got_Respawn(uint8_t **cp, int32_t playernum)
 		if (!P_IsObjectOnGround(players[respawnplayer].mo))
 			return;
 
-		P_DamageMobj(players[respawnplayer].mo, NULL, NULL, 1, DMG_INSTAKILL);
+		if (LUA_HookPlayerKillbind(&players[respawnplayer]))
+		{
+			// If Lua lets us, kill the player!
+			P_DamageMobj(players[respawnplayer].mo, NULL, NULL, 1, DMG_INSTAKILL);
+			players[respawnplayer].pflags |= PF_KILLBIND;
+		}
+
+		// Set the demo data regardless
 		demo_extradata[respawnplayer] |= DXD_RESPAWN;
 	}
 }
@@ -5219,9 +5242,9 @@ static void Got_Clearscores(uint8_t **cp, int32_t playernum)
 
 static void Command_ScoreboardAdd(void)
 {
-	if (!server)
+	if (!server && !IsPlayerAdmin(consoleplayer))
 	{
-		CONS_Printf(M_GetText("Only the server can use this.\n"));
+		CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
 		return;
 	}
 
@@ -5276,21 +5299,21 @@ static void Command_ScoreboardAdd(void)
 			CONS_Printf(M_GetText("Scoreboard text line has been added.\n"));
 		}
 
-		ServerInfoUpdateSend();
+		ServerInfoUpdateAll();
 		Z_Free(finalstring);
 	}
 }
 
 static void Command_ScoreboardClear(void)
 {
-	if (!server)
+	if (!server && !IsPlayerAdmin(consoleplayer))
 	{
-		CONS_Printf(M_GetText("Only the server can use this.\n"));
+		CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
 		return;
 	}
 
 	memset(&connectedserverdescription, 0, sizeof(connectedserverdescription));
-	ServerInfoUpdateSend();
+	ServerInfoUpdateAll();
 	CONS_Printf(M_GetText("Scoreboard text have been reset by the server.\n"));
 }
 
@@ -6160,11 +6183,9 @@ static void Command_MotD_f(void)
 		return;
 	}
 
-	// TODO: make PT_ServerInfoUpdate support external admin players.
-	if (!(server /*|| (IsPlayerAdmin(consoleplayer))*/))
+	if (!(server || (IsPlayerAdmin(consoleplayer))))
 	{
-		//CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
-		CONS_Printf(M_GetText("Only the server can use this.\n"));
+		CONS_Printf(M_GetText("Only the server or a remote admin can use this.\n"));
 		return;
 	}
 
@@ -6194,7 +6215,7 @@ static void Command_MotD_f(void)
 	}
 
 	strcpy(connectedservermotd, mymotd);
-	ServerInfoUpdateSend();
+	ServerInfoUpdateAll();
 	CONS_Printf(M_GetText("Message of the day set.\n"));
 
 	Z_Free(mymotd);
@@ -6312,6 +6333,7 @@ static void Command_Addfilelocal(void)
 	// lua. Great for complex but client-side customizations, like different
 	// level cards or anything like that.
 	P_AddWadFile(fn, compat, true);
+	W_ResFreeWadBuffer();
 }
 
 /** Adds a pwad at runtime.
@@ -6465,6 +6487,8 @@ static void Command_Addfile(void)
 		else
 			SendNetXCmd(XD_ADDFILE, buf, buf_p - buf);
 	}
+	
+	W_ResFreeWadBuffer();
 }
 
 static void Got_RequestAddfilecmd(uint8_t **cp, int32_t playernum)

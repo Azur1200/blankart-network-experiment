@@ -1182,10 +1182,11 @@ void LUA_HookNetArchive(lua_CFunction archFunc, savebuffer_t *save)
 		begin_hook_values(&hook);
 
 		// tables becomes an upvalue of archFunc
-		lua_pushvalue(gL, -1);
+		lua_pushvalue(gL, -2);
+		lua_pushvalue(gL, -2);
 		lua_pushlightuserdata(gL, save);
-		lua_pushcclosure(gL, archFunc, 2);
-		// stack: tables, savebuffer_t, archFunc
+		lua_pushcclosure(gL, archFunc, 3);
+		// stack: tables, userdata tables, savebuffer_t, archFunc
 
 		// Manually set the hook's variables here since we don't call prepare_hook
 		hook.hook_type = HOOK(NetVars);
@@ -1638,6 +1639,19 @@ int LUA_HookPlayerFinish(player_t *player, dboolean dnf, dboolean losing)
 		lua_pushdboolean(gL, dnf);
 
 		call_hooks(&hook, 1, res_force);
+	}
+
+	return hook.status;
+}
+
+int LUA_HookPlayerKillbind(player_t *player)
+{
+	Hook_State hook = {};
+	if (prepare_hook(&hook, true, HOOK(PlayerKillbind)))
+	{
+		LUA_PushUserdata(gL, player, META_PLAYER);
+
+		call_hooks(&hook, 1, res_false);
 	}
 
 	return hook.status;

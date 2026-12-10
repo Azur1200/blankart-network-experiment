@@ -379,7 +379,7 @@ const char *const PLAYERFLAG_LIST[] = {
 	"GODMODE",			 // Immortal.
 
 	"\x01",
-	"\x01",
+	"KILLBIND",			 // Successful respawn with the `respawn` command
 
 	// Look back VFX has been spawned
 	// TODO: Is there a better way to track this?
@@ -899,6 +899,7 @@ struct menu_routine_s const MENU_ROUTINES[] = {
 #ifdef HAVE_DISCORDRPC
 	{ "HANDLEDISCORDREQUESTS", &MR_HandleDiscordRequests },
 #endif
+	{ "OPTIONS", &MR_Options },
 	// Start tickers
 	{"TICKSTATS", &MR_TickStats},
 #ifdef HAVE_DISCORDRPC
@@ -951,6 +952,7 @@ struct panel_func_s const PANEL_FUNCS[] = {
 	{ "VIEWSERVERPLAYERS", &MP_ViewServerPlayers },
 	{ "VIEWSERVERADDONS", &MP_ViewServerAddons },
 	{ "PREPADDONLIST", &MP_PrepAddonList },
+	{ "PREPLASTSERVERLIST", &MP_PrepLastServerList },
 	{ "STATSRECORDS", &MP_StatsRecords },
 	{ "STATSRECORDSBG", &MP_StatsRecordsBG },
 	{ "STATSPLAYTIME", &MP_StatsPlaytime },
@@ -970,6 +972,7 @@ struct panel_func_s const PANEL_FUNCS[] = {
 	{"TICKREPLAYHUTRANKINGS", &MP_TickReplayHutRankings},
 	{"TICKREPLAYHUTDEMOTITLE", &MP_TickReplayHutDemoTitle},
 	{"TICKOPTIONS", &MP_TickOptions},
+	{"TICKLASTSERVERLIST", &MP_TickLastServerList},
 
 	{ NULL, NULL }
 };
@@ -1677,7 +1680,9 @@ struct int_const_s const INT_CONST[] = {
 	{"GC_PAUSE",gc_pause},
 	{"GC_SYSTEMMENU",gc_systemmenu},
 	{"GC_SCREENSHOT",gc_screenshot},
-	{"GC_RECORDGIF",gc_recordgif},
+	{"GC_STARTMOVIE",gc_startmovie},
+	{"GC_STARTLOSSLESS",gc_startlossless},
+	{"GC_RECORDGIF",gc_startlossless},
 	{"GC_VIEWPOINT",gc_viewpoint},
 	{"GC_CUSTOM1",gc_custom1},
 	{"GC_CUSTOM2",gc_custom2},
@@ -1938,6 +1943,7 @@ struct int_const_s const INT_CONST[] = {
 	//{"MAXBUBBLEHEALTH", MAXBUBBLEHEALTH},
 	//{"BUBBLEBUMPCHIP", BUBBLEBUMPCHIP},
 	//{"BUBBLEITMDAMAGE", BUBBLEITMDAMAGE},
+	{"MAXBUBBLEHEALTH_DEFAULT", MAXBUBBLEHEALTH_DEFAULT},
 	{"BUBBLEMINWEIGHT", BUBBLEMINWEIGHT},
 
 	// ring visual/audio stuff
