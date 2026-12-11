@@ -2570,47 +2570,44 @@ W_VerifyName (const char *name, lumpchecklist_t *checklist, dboolean status)
 static int W_VerifyWADBuffer(uint8_t *filebuf, size_t filesize, lumpchecklist_t *checklist, dboolean status)
 {
 	size_t i;
+	wadinfo_t header;
+	filelump_t lumpinfo;
 
-	// assume wad file
-	wadinfo_t *header;
-	filelump_t *lumpinfo;
+	if (filebuf == NULL || filesize < sizeof header)
+		return true;
 
 	// read the header
-	header = (wadinfo_t *)filebuf;
-	if (header != NULL
-			&& header->numlumps < INT16_MAX
-			&& nfastncmp(header->identification, "ZWAD", 4)
-			&& nfastncmp(header->identification, "IWAD", 4)
-			&& nfastncmp(header->identification, "PWAD", 4)
-			&& nfastncmp(header->identification, "SDLL", 4))
+	memcpy(&header, filebuf, sizeof header);
+	if (header.numlumps < INT16_MAX
+			&& nfastncmp(header.identification, "ZWAD", 4)
+			&& nfastncmp(header.identification, "IWAD", 4)
+			&& nfastncmp(header.identification, "PWAD", 4)
+			&& nfastncmp(header.identification, "SDLL", 4))
 	{
 		return true;
 	}
 
-	header->numlumps = LSBF_LONG(header->numlumps);
-	header->infotableofs = LSBF_LONG(header->infotableofs);
+	header.numlumps = LSBF_LONG(header.numlumps);
+	header.infotableofs = LSBF_LONG(header.infotableofs);
 
-	// let seek to the lumpinfo list
-	if (header->infotableofs > filesize)
+	// seek to the lumpinfo directory table
+	if ((size_t)header.infotableofs > filesize)
 		return true;
 
-	for (i = 0; i < header->numlumps; i++)
+	for (i = 0; i < (size_t)header.numlumps; i++)
 	{
-		// fill in lumpinfo for this wad file directory
-		lumpinfo = (filelump_t *)(filebuf + sizeof *header + (i * sizeof *lumpinfo));
-		if (lumpinfo == NULL)
-			return true;
-			
-		lumpinfo->filepos = LSBF_LONG(lumpinfo->filepos);
-		lumpinfo->size = LSBF_LONG(lumpinfo->size);
-
-		if (lumpinfo->filepos + lumpinfo->size >= filesize)
+		size_t entryofs = (size_t)header.infotableofs + (i * sizeof lumpinfo);
+		if (entryofs > filesize || filesize - entryofs < sizeof lumpinfo)
 			return true;
 
-		if (lumpinfo->size == 0)
+		// copy directory entry without mutating the loaded WAD buffer in place
+		memcpy(&lumpinfo, filebuf + entryofs, sizeof lumpinfo);
+		lumpinfo.size = LSBF_LONG(lumpinfo.size);
+
+		if (lumpinfo.size == 0)
 			continue;
 
-		if (!W_VerifyName(lumpinfo->name, checklist, status))
+		if (!W_VerifyName(lumpinfo.name, checklist, status))
 			return false;
 	}
 
