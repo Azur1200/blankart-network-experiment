@@ -30,6 +30,16 @@ struct timestate_t {
 extern timestate_t g_time;
 extern consvar_t cv_timescale;
 
+// A little more than the minimum sleep duration on Windows.
+// May be incorrect for other platforms, but we don't currently have a way to
+// query the scheduler granularity. SDL will do what's needed to make this as
+// low as possible though.
+#if defined(_WIN32)
+#define MIN_SLEEP_DURATION_MS 1.6
+#else
+#define MIN_SLEEP_DURATION_MS 2.1
+#endif
+
 /**	\brief  Called by D_SRB2Loop, returns current time in game tics.
 */
 tic_t I_GetTime(void);
