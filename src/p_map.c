@@ -3082,13 +3082,34 @@ static dboolean P_SlopeWedgeHit(const mobj_t *thing, fixed_t tryx, fixed_t tryy,
 	return true;
 }
 
+static dboolean is_phantom_height_block(const mobj_t *thing, const TryMoveResult_t *result)
+{
+	return (thing->player != NULL
+		&& result != NULL
+		&& !(thing->flags & MF_NOCLIP)
+		&& !(thing->eflags & MFE_SPRUNG)
+		&& !P_MobjWasRemoved(thing)
+		&& result->line == NULL
+		&& result->mo == NULL
+		&& result->normal.x == 0
+		&& result->normal.y == 0
+		&& g_tm.floorslope == NULL
+		&& g_tm.ceilingslope == NULL
+		&& g_tm.hitthing == NULL
+		&& g_tm.floorthing == NULL);
+}
+
 static dboolean
-increment_move
+increment_move_step
 (		mobj_t * thing,
 		fixed_t x,
 		fixed_t y,
 		dboolean allowdropoff,
-		TryMoveResult_t * result)
+		TryMoveResult_t * result,
+		fixed_t step_cap,
+		int * phantom_block,
+		fixed_t * last_ok_x,
+		fixed_t * last_ok_y)
 {
 	fixed_t tryx = thing->x;
 	fixed_t tryy = thing->y;
@@ -3096,12 +3117,19 @@ increment_move
 	fixed_t thingtop;
 	g_tm.floatok = false;
 
+	if (phantom_block != NULL)
+		*phantom_block = 0;
+	if (last_ok_x != NULL)
+		*last_ok_x = tryx;
+	if (last_ok_y != NULL)
+		*last_ok_y = tryy;
+
 	// This makes sure that there are no freezes from computing extremely small movements.
 	// Originally was MAXRADIUS/2, but that causes some inconsistencies for small players.
 	radius = max(radius, mapobjectscale);
 
 	// And Big Large (tm) movements can skip over slopes.
-	radius = min(radius, 8*mapobjectscale);
+	radius = min(radius, step_cap);
 
 	// (This whole "step" system is flawed; it was OK before, but the addition of slopes has
 	// exposed the problems with doing it like this. The right thing to do would be to use
@@ -3180,6 +3208,9 @@ increment_move
 				if (result != NULL && result->line == NULL && result->mo == NULL)
 					P_SlopeWedgeHit(thing, tryx, tryy, &result->normal);
 
+				if (phantom_block != NULL && is_phantom_height_block(thing, result))
+					*phantom_block = (tryx == x && tryy == y) ? 2 : 1;
+
 				return false; // doesn't fit
 			}
 
@@ -3198,6 +3229,9 @@ increment_move
 				}
 				else
 				{
+					if (phantom_block != NULL && is_phantom_height_block(thing, result))
+						*phantom_block = (tryx == x && tryy == y) ? 2 : 1;
+
 					return false; // mobj must raise itself to fit
 				}
 			}
@@ -3211,6 +3245,9 @@ increment_move
 				}
 				else
 				{
+					if (phantom_block != NULL && is_phantom_height_block(thing, result))
+						*phantom_block = (tryx == x && tryy == y) ? 2 : 1;
+
 					return false; // mobj must lower itself to fit
 				}
 			}
@@ -3249,9 +3286,24 @@ increment_move
 					return false; // don't stand over a dropoff
 			}
 		}
+		if (last_ok_x != NULL)
+			*last_ok_x = tryx;
+		if (last_ok_y != NULL)
+			*last_ok_y = tryy;
 	} while (tryx != x || tryy != y);
 
 	return true;
+}
+
+static dboolean
+increment_move
+(		mobj_t * thing,
+		fixed_t x,
+		fixed_t y,
+		dboolean allowdropoff,
+		TryMoveResult_t * result)
+{
+	return increment_move_step(thing, x, y, allowdropoff, result, 8*mapobjectscale, NULL, NULL, NULL);
 }
 
 //
@@ -3397,6 +3449,29 @@ static dboolean P_CheckLandingOnSlopedSpringPanel(mobj_t* thing,
 
 //
 // P_TryMove
+typedef struct
+{
+	fixed_t z, floorz, ceilingz, floordrop, ceilingdrop;
+	ffloor_t *floorrover, *ceilingrover;
+	uint32_t eflags;
+	size_t spechitint;
+	TryMoveResult_t result;
+} trymove_saved_t;
+
+static void restore_trymove_state(mobj_t *thing, TryMoveResult_t *result, const trymove_saved_t *saved)
+{
+	thing->z = saved->z;
+	thing->floorz = saved->floorz;
+	thing->ceilingz = saved->ceilingz;
+	thing->floorrover = saved->floorrover;
+	thing->ceilingrover = saved->ceilingrover;
+	thing->eflags = saved->eflags;
+	thing->floordrop = saved->floordrop;
+	thing->ceilingdrop = saved->ceilingdrop;
+	numspechitint = saved->spechitint;
+	*result = saved->result;
+}
+
 // Attempt to move to a new position.
 //
 dboolean P_TryMove(mobj_t *thing, fixed_t x, fixed_t y, dboolean allowdropoff, TryMoveResult_t *result)
@@ -3405,9 +3480,67 @@ dboolean P_TryMove(mobj_t *thing, fixed_t x, fixed_t y, dboolean allowdropoff, T
 	fixed_t oldy = thing->y;
 	fixed_t startingonground = P_IsObjectOnGround(thing);
 	sector_t *oldsector = thing->subsector->sector;
+	trymove_saved_t saved = {
+		thing->z, thing->floorz, thing->ceilingz, thing->floordrop, thing->ceilingdrop,
+		thing->floorrover, thing->ceilingrover, thing->eflags, numspechitint, {0}
+	};
+	int phantom_block = 0;
+	fixed_t last_ok_x = oldx;
+	fixed_t last_ok_y = oldy;
+	dboolean moved;
+
+	if (result != NULL)
+		saved.result = *result;
 
 	// Is the move OK?
-	if (!increment_move(thing, x, y, allowdropoff, result))
+	moved = increment_move_step(thing, x, y, allowdropoff, result, 8*mapobjectscale,
+		&phantom_block, &last_ok_x, &last_ok_y);
+	if (!moved && phantom_block != 0)
+	{
+		// Retry with slightly tighter sub-steps when a player hits a phantom BSP sliver
+		// (height rejected with no blocking wall line, object, or slope). If the exact end
+		// point sits inside the sliver, stop at the last clear sub-step so the next tic passes.
+		static const fixed_t retry_scales[2] = { 7, 6 };
+		size_t attempt;
+		fixed_t prev_step = max(min(thing->radius, 8*mapobjectscale), mapobjectscale);
+		fixed_t fallback_x = last_ok_x;
+		fixed_t fallback_y = last_ok_y;
+		fixed_t fallback_cap = 8*mapobjectscale;
+
+		for (attempt = 0; attempt < 2 && phantom_block == 1; attempt++)
+		{
+			fixed_t cap = retry_scales[attempt] * mapobjectscale;
+			fixed_t step = max(min(thing->radius, cap), mapobjectscale);
+			if (step == prev_step)
+				continue;
+			prev_step = step;
+
+			restore_trymove_state(thing, result, &saved);
+			moved = increment_move_step(thing, x, y, allowdropoff, result, cap,
+				&phantom_block, &last_ok_x, &last_ok_y);
+			if (moved)
+				break;
+			if (phantom_block == 2)
+			{
+				fallback_x = last_ok_x;
+				fallback_y = last_ok_y;
+				fallback_cap = cap;
+			}
+		}
+
+		if (!moved && phantom_block == 2 && (fallback_x != oldx || fallback_y != oldy))
+		{
+			restore_trymove_state(thing, result, &saved);
+			if (increment_move_step(thing, fallback_x, fallback_y, allowdropoff, result,
+				fallback_cap, NULL, NULL, NULL))
+			{
+				x = fallback_x;
+				y = fallback_y;
+				moved = true;
+			}
+		}
+	}
+	if (!moved)
 	{
 		if (result != NULL)
 			result->success = false;
