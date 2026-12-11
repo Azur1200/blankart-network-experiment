@@ -48,7 +48,7 @@ struct multifilesearch_t
 	DIR *dirhandle;
 
 	// more like a circular buffer of paths here
-	char filesearchpathqueue[MAXFILEPATH][UINT8_MAX];
+	char filesearchpathqueue[UINT8_MAX + 1][MAXFILEPATH];
 	char* currentpath;
 
 	int maxsearchdepth;

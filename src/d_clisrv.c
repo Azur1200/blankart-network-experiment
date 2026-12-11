@@ -1914,6 +1914,20 @@ static void M_ConfirmConnect(int32_t choice)
 	}
 }
 
+static void CL_FreeFileSearch(void)
+{
+	if (mfsinfo != NULL)
+	{
+		if (mfsinfo->dirhandle != NULL)
+		{
+			closedir(mfsinfo->dirhandle);
+			mfsinfo->dirhandle = NULL;
+		}
+		free(mfsinfo);
+		mfsinfo = NULL;
+	}
+}
+
 static dboolean CL_FinishedFileList(void)
 {
 	int32_t i = 0;
@@ -1929,11 +1943,7 @@ static dboolean CL_FinishedFileList(void)
 	}
 	else if (i == 3) // too many files
 	{
-		if (mfsinfo != NULL)
-		{
-			free(mfsinfo);
-			mfsinfo = NULL;
-		}
+		CL_FreeFileSearch();
 		D_QuitNetGame();
 		CL_Reset();
 		M_ReturnToConnectMenu();
@@ -1946,11 +1956,7 @@ static dboolean CL_FinishedFileList(void)
 	}
 	else if (i == 2) // cannot join for some reason
 	{
-		if (mfsinfo != NULL)
-		{
-			free(mfsinfo);
-			mfsinfo = NULL;
-		}
+		CL_FreeFileSearch();
 		D_QuitNetGame();
 		CL_Reset();
 		M_ReturnToConnectMenu();
@@ -1965,11 +1971,7 @@ static dboolean CL_FinishedFileList(void)
 	}
 	else if (i == 1)
 	{
-		if (mfsinfo != NULL)
-		{
-			free(mfsinfo);
-			mfsinfo = NULL;
-		}
+		CL_FreeFileSearch();
 
 		if (serverisfull)
 		{
@@ -1986,11 +1988,7 @@ static dboolean CL_FinishedFileList(void)
 	}
 	else
 	{
-		if (mfsinfo != NULL)
-		{
-			free(mfsinfo);
-			mfsinfo = NULL;
-		}
+		CL_FreeFileSearch();
 
 		// must download something
 		// can we, though?
@@ -2149,8 +2147,8 @@ static dboolean CL_ServerConnectionSearchTicker(tic_t *asksent)
 				return true;
 			}
 
-			if (mfsinfo != NULL) free(mfsinfo);
-			mfsinfo = malloc(sizeof(multifilesearch_t));
+			CL_FreeFileSearch();
+			mfsinfo = calloc(1, sizeof(multifilesearch_t));
 			if (mfsinfo == NULL) 
 				I_Error("Failed to allocate mfsinfo");
 
@@ -2205,8 +2203,8 @@ static dboolean CL_ServerConnectionTicker(const char *tmpsave, tic_t *oldtic, ti
 		case CL_ASKFULLFILELIST:
 			if (cl_lastcheckedfilecount == UINT16_MAX) // All files retrieved
 			{
-				if (mfsinfo != NULL) free(mfsinfo);
-				mfsinfo = malloc(sizeof(multifilesearch_t));
+				CL_FreeFileSearch();
+				mfsinfo = calloc(1, sizeof(multifilesearch_t));
 				if (mfsinfo == NULL) 
 					I_Error("Failed to allocate mfsinfo");
 				
@@ -3164,6 +3162,8 @@ void CL_RemovePlayer(int32_t playernum, kickreason_t reason)
 
 void CL_Reset(void)
 {
+	CL_FreeFileSearch();
+
 	if (metalrecording)
 		G_StopMetalRecording(false);
 	if (metalplayback)

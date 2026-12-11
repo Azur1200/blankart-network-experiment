@@ -1949,7 +1949,7 @@ int32_t multifindfile(fileneeded_t neededfiles[], int32_t neededfilesnum, dboole
 	}
 	else if (searchresult == 0) // some files are missing or have bad hashes
 	{
-		if (mfsinfo->stage >= 3) // we have nowhere left to look
+		if (mfsinfo->stage > 3) // we have nowhere left to look
 		{
 			return 0;
 		}

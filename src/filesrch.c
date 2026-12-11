@@ -235,7 +235,12 @@ static char filesearchpath[MAXFILEPATH];
 
 static void addtofilesearchqueue(const char *path, multifilesearch_t *currmfsinfo)
 {
-	strcpy(currmfsinfo->filesearchpathqueue[currmfsinfo->filesearchqueuehead], path);
+	// Keep one slot unused so the queue stays distinct from empty and never overwrites currentpath
+	if ((uint8_t)(currmfsinfo->filesearchqueuehead + 1) == currmfsinfo->filesearchqueuetail)
+		return;
+	if (strlen(path) >= MAXFILEPATH)
+		return;
+	strlcpy(currmfsinfo->filesearchpathqueue[currmfsinfo->filesearchqueuehead], path, MAXFILEPATH);
 	currmfsinfo->filesearchqueuehead++;
 }
 
@@ -249,6 +254,11 @@ static char* popfromfilesearchqueue(multifilesearch_t *minfo)
 // starts a new multifile search
 multifilesearch_t *initmultifilesearch(const char *startpath, dboolean completepath, int maxsearchdepth, int depthleft, multifilesearch_t *minfo)
 {
+	if (minfo->dirhandle != NULL)
+	{
+		closedir(minfo->dirhandle);
+		minfo->dirhandle = NULL;
+	}
 	minfo->filesearchqueuehead = 0;
 	minfo->filesearchqueuetail = 0;
 	minfo->filesfound = 0;
@@ -284,7 +294,7 @@ int32_t multifilesearch(fileneeded_t neededfiles[], int32_t numneededfiles, mult
 
 	precise_t enterprecise = I_GetPreciseTime();
 	
-	while (minfo->filesearchqueuetail != minfo->filesearchqueuehead)
+	while (minfo->filesearchqueuetail != minfo->filesearchqueuehead || minfo->iscontinuing)
 	{
 		// if the search is continuing from a previous tick just pick up where we left off
 		if (!minfo->iscontinuing)
@@ -415,6 +425,7 @@ int32_t multifilesearch(fileneeded_t neededfiles[], int32_t numneededfiles, mult
 					if (minfo->dirhandle)
 					{
 						closedir(minfo->dirhandle);
+						minfo->dirhandle = NULL;
 					}
 					return 1;
 				}
@@ -430,6 +441,7 @@ int32_t multifilesearch(fileneeded_t neededfiles[], int32_t numneededfiles, mult
 		if (minfo->dirhandle)
 		{
 			closedir(minfo->dirhandle);
+			minfo->dirhandle = NULL;
 		}
 	}
 
