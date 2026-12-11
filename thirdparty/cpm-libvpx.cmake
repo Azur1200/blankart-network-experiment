@@ -10,10 +10,23 @@ if(libvpx_ADDED)
 	include(ExternalProject)
 
 	# Windows moment
-	if(${CMAKE_SYSTEM} MATCHES Windows)
+	if(CMAKE_HOST_WIN32)
 		set(LIBVPX_MAKECOMMAND "mingw32-make")
-	elseif()
+	else()
 		set(LIBVPX_MAKECOMMAND "make")
+	endif()
+
+	cmake_host_system_information(RESULT LIBVPX_JOBS QUERY NUMBER_OF_LOGICAL_CORES)
+	set(LIBVPX_ENV)
+	set(LIBVPX_TARGET_ARG)
+	if(CMAKE_CROSSCOMPILING AND MINGW)
+		if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+			set(LIBVPX_TARGET_ARG "--target=x86_64-win64-gcc")
+		else()
+			set(LIBVPX_TARGET_ARG "--target=x86-win32-gcc")
+		endif()
+		string(REGEX REPLACE "gcc(\\.exe)?$" "" LIBVPX_CROSS_PREFIX "${CMAKE_C_COMPILER}")
+		set(LIBVPX_ENV "${CMAKE_COMMAND}" -E env "CROSS=${LIBVPX_CROSS_PREFIX}")
 	endif()
 
 	# libvpx configure script does CPU detection. So lets just
@@ -22,11 +35,12 @@ if(libvpx_ADDED)
 		PREFIX "${libvpx_BINARY_DIR}"
 		SOURCE_DIR "${libvpx_SOURCE_DIR}"
 		BINARY_DIR "${libvpx_BINARY_DIR}"
-		CONFIGURE_COMMAND sh "${libvpx_SOURCE_DIR}/configure"
+		CONFIGURE_COMMAND ${LIBVPX_ENV} sh "${libvpx_SOURCE_DIR}/configure"
+		${LIBVPX_TARGET_ARG}
 		--enable-vp8 --disable-vp9 --disable-vp8-decoder
 		--disable-examples --disable-tools --disable-docs
 		--disable-webm-io --disable-libyuv --disable-unit-tests
-		BUILD_COMMAND "${LIBVPX_MAKECOMMAND}"
+		BUILD_COMMAND ${LIBVPX_ENV} "${LIBVPX_MAKECOMMAND}" "-j${LIBVPX_JOBS}"
 		BUILD_BYPRODUCTS "${libvpx_BINARY_DIR}/libvpx.a"
 		INSTALL_COMMAND ""
 		USES_TERMINAL_CONFIGURE ON
